@@ -157,12 +157,15 @@ function toolResultText(content) {
 // The model to run (the bridge's default if none is given) and its context size.
 async function modelInfo(requested) {
   const q = requested ? `&model=${encodeURIComponent(requested)}` : '';
-  const r = await fetch(`${BRIDGE}/api/claude-code?load=1${q}`, { headers: H, signal: AbortSignal.timeout(240000) });
+  // The bridge may have to load the model first (up to ~7 minutes when another one is swapped out).
+  const r = await fetch(`${BRIDGE}/api/claude-code?load=1${q}`, { headers: H, signal: AbortSignal.timeout(480000) });
   if (!r.ok) throw new Error(`The bridge returned ${r.status} when asked for the model.`);
   const text = await r.text();
   const model = (/^MODEL=(.*)$/m.exec(text) || [])[1];
-  const ctx = Number((/^CONTEXT=(\d+)/m.exec(text) || [])[1]) || 32768;
+  const ctx = Number((/^CONTEXT=(\d+)/m.exec(text) || [])[1]) || 0;
   if (!model) throw new Error('The bridge has no model available in LM Studio.');
+  // Guessing a context would make Claude Code compact far too early or too late: say so instead.
+  if (!ctx) throw new Error(`${model} didn't finish loading in LM Studio, so its context size is unknown. Send the message again in a minute.`);
   return { model: model.trim(), ctx };
 }
 

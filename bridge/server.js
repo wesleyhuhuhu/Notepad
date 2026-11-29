@@ -2208,7 +2208,11 @@ const server = http.createServer(async (req, res) => {
             body: JSON.stringify({ model, max_tokens: 1, reasoning_effort: 'none', messages: [{ role: 'user', content: 'hi' }] }),
             signal: AbortSignal.timeout(180000),
           }).catch(() => {});
-          ctx = (await loadedContext(model)) || 0;
+          // LM Studio may still be loading it (swapping out another 27B takes a minute or two):
+          // wait for the real context rather than reporting 0, which made sessions fall back to 32k.
+          const until = Date.now() + 240000;
+          while (!(ctx = (await loadedContext(model)) || 0) && Date.now() < until) await new Promise((r) => setTimeout(r, 2000));
+          if (!ctx) log(`Claude Code: couldn't learn ${model}'s context (not loaded after 4 minutes)`);
         }
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end(`MODEL=${model || ''}\nCONTEXT=${ctx}\n`);
