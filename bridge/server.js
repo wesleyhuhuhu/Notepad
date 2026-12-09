@@ -97,10 +97,11 @@ function loadConfig() {
 
 const cfg = loadConfig();
 const second = require('./second-model')(cfg, log);
+const basalt = require('./basalt')(cfg, log, (...a) => lms(...a));
 const { shrinkImages } = require('./images');
 const { loopWatcher, LOOP_NOTE } = require('./loops');
-// Where requests for `model` go: the second model's llama-server, or LM Studio.
-const baseUrl = (model) => (second.has(model) ? second.url : cfg.lmStudioUrl);
+// Where requests for `model` go: the second model's llama-server, Basalt, or LM Studio.
+const baseUrl = (model) => (second.has(model) ? second.url : basalt.has(model) ? basalt.url : cfg.lmStudioUrl);
 
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -734,6 +735,7 @@ function calibrate(est, promptTokens) {
 
 async function loadedContext(model) {
   if (second.has(model)) return second.context();
+  if (basalt.has(model)) return basalt.context();
   try {
     const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(5000) });
     const m = ((await r.json()).data || []).find((x) => x.id === model);
@@ -1090,14 +1092,8 @@ async function chatCore(body, send, signal) {
 
   {
     const model = await resolveModel(body.model);
-    // The second model: loads it if it was unloaded for being idle; an error if it was unloaded.
-    if (second.has(model) && (await second.ensureReady((text) => send({ type: 'status', text })))) send({ type: 'status', text: '' });
-    try {
-      if (await ensureModelLoaded(model, (text) => send({ type: 'status', text }))) send({ type: 'status', text: '' });
-    } catch (e) {
-      log('model load: ' + e.message);
-      send({ type: 'status', text: '' });
-    }
+    // Loads the model if needed (an error for the second model if someone unloaded it).
+    if (await prepareModel(model, (text) => send({ type: 'status', text }))) send({ type: 'status', text: '' });
     const ctxLen = await loadedContext(model);
 
     let summary = lastSummary(body.messages);
@@ -1531,17 +1527,10 @@ async function handleAnthropic(req, res, route) {
   const searchTool = (body.tools || []).find(isWebSearchTool);
   if (searchTool) return handleWebSearch(req, res, body, searchTool);
 
-  if (second.has(model)) {
-    try {
-      await second.ensureReady();
-    } catch (e) {
-      return json(res, e.status || 503, { type: 'error', error: { type: 'api_error', message: e.message } });
-    }
-  }
   try {
-    await ensureModelLoaded(model, () => {});
+    await prepareModel(model);
   } catch (e) {
-    log('model load: ' + e.message);
+    return json(res, e.status || 503, { type: 'error', error: { type: 'api_error', message: e.message } });
   }
   // Big screenshots would need more GPU memory than the model has left (bridge/images.js).
   const shrunk = await shrinkImages(body.messages).catch(() => 0);
@@ -1690,19 +1679,13 @@ async function handleNoteChat(req, res) {
   const model = alias === NOTE_LITE ? second.id : await resolveModel(null);
   body.model = model;
   body.messages = foldOpenAiSystem(body.messages);
-  if (second.has(model)) {
-    try {
-      await second.ensureReady();
-    } catch (e) {
-      // Says "the lite model" rather than the real name: Note never shows it.
-      const msg = e.status === 409 ? 'The lite model is unloaded. Load it on the website (Load, next to the Model menu, or in Settings), or run .\\second-model.ps1 on on the PC.' : 'The lite model could not be loaded.';
-      return json(res, e.status || 503, { error: { message: msg, type: 'api_error' } });
-    }
-  }
   try {
-    await ensureModelLoaded(model, () => {});
+    await prepareModel(model);
   } catch (e) {
-    log('model load: ' + e.message);
+    // Says "the lite model" / "the model" rather than the real name: Note never shows it.
+    const msg = !second.has(model) ? 'The model could not be loaded on the PC.'
+      : e.status === 409 ? 'The lite model is unloaded. Load it on the website (Load, next to the Model menu, or in Settings), or run .\\second-model.ps1 on on the PC.' : 'The lite model could not be loaded.';
+    return json(res, e.status || 503, { error: { message: msg, type: 'api_error' } });
   }
   const shrunk = await shrinkImages(body.messages).catch(() => 0);
   if (shrunk) log(`Note: shrank ${shrunk} image${shrunk === 1 ? '' : 's'}`);
@@ -1826,10 +1809,7 @@ async function compactCore(body, send, signal) {
   const instructions = typeof body.instructions === 'string' ? body.instructions.trim().slice(0, 2000) : '';
 
   const model = await resolveModel(body.model);
-  if (second.has(model) && (await second.ensureReady((text) => send({ type: 'status', text })))) send({ type: 'status', text: '' });
-  try {
-    if (await ensureModelLoaded(model, (text) => send({ type: 'status', text }))) send({ type: 'status', text: '' });
-  } catch {}
+  if (await prepareModel(model, (text) => send({ type: 'status', text }))) send({ type: 'status', text: '' });
   const ctxLen = (await loadedContext(model)) || 16384;
   const before = estimate([...(previous ? [{ content: previous }] : []), ...history]).tokens;
   const args = { messages: history, previous, instructions, model, ctxLen, signal, onStatus: (text) => send({ type: 'status', text }) };
@@ -1879,6 +1859,7 @@ async function handleStatus(res) {
     projectsRoot: cfg.projectsRootAbs || null,
     globalClaudeMd: cfg.claudeMdAbs,
     secondModel: await second.status(),
+    basalt: await basalt.status(),
   });
 }
 
@@ -1913,6 +1894,27 @@ function lms(args, timeoutMs = 300000) {
 }
 
 let loadLock = Promise.resolve();
+
+// Before every request: gets `model` ready on its GPU. Returns true if something had to load.
+// Basalt and LM Studio share the main GPU, so a request for one moves the other off it.
+// Errors for the second model and Basalt are thrown (the request can't work); LM Studio's are
+// only logged, since LM Studio loads the model itself when the request arrives.
+async function prepareModel(model, onStatus = () => {}) {
+  if (second.has(model)) return second.ensureReady(onStatus);
+  if (basalt.has(model)) return basalt.ensureReady(onStatus);
+  let changed = false;
+  try {
+    if (basalt.wanted()) {
+      onStatus('Switching the GPU from Basalt to LM Studio…');
+      changed = await basalt.stop();
+    }
+    return (await ensureModelLoaded(model, onStatus)) || changed;
+  } catch (e) {
+    log('model load: ' + e.message);
+    onStatus('');
+    return false;
+  }
+}
 
 // Make sure `model` is in memory with a context that fits on the GPU. Returns true if it (re)loaded.
 function ensureModelLoaded(model, onLoading) {
@@ -1975,7 +1977,8 @@ async function watchLmStudio() {
       already = ((await r.json()).data || []).some((m) => m.state === 'loaded' && m.type !== 'embeddings');
     } catch {}
     if (already) log('The model is still loaded.');
-    else if (model) {
+    else if (basalt.wanted()) log('Basalt has the GPU: not loading an LM Studio model.');
+    else if (model && !basalt.has(model)) {
       const ctx = cfg.contextLength || (lastLoaded && lastLoaded.context) || 0;
       log(`Loading ${model}${ctx ? ` with context ${ctx}` : " with LM Studio's saved settings"}`);
       await lms(['load', model, '-y', ...(ctx ? ['--context-length', String(ctx)] : [])]);
@@ -1989,10 +1992,17 @@ async function watchLmStudio() {
   }
 }
 
-// LM Studio's models, then the second model (if there is one).
+// Basalt's model (if it's set up), LM Studio's models, then the second model (if there is one).
+// LM Studio being down doesn't hide Basalt's model.
 async function listModels() {
-  const lm = await lmStudioModels();
-  return [...lm, ...(await second.models())];
+  const b = await basalt.models();
+  let lm = [];
+  try {
+    lm = await lmStudioModels();
+  } catch (e) {
+    if (!b.length) throw e;
+  }
+  return [...b, ...lm, ...(await second.models())];
 }
 
 async function lmStudioModels() {
@@ -2022,7 +2032,9 @@ async function lmStudioModels() {
 function friendlyError(e) {
   const msg = String((e && e.message) || e);
   if (/ECONNREFUSED|fetch failed|TimeoutError|aborted due to timeout/i.test(msg + (e && e.cause ? e.cause.code : '')))
-    return 'Cannot reach LM Studio at ' + cfg.lmStudioUrl + '. Is the LM Studio server running?';
+    return basalt.wanted()
+      ? 'Cannot reach Basalt at ' + basalt.url + '. The bridge starts it again within a minute; see bridge/logs/basalt.log if it keeps failing.'
+      : 'Cannot reach LM Studio at ' + cfg.lmStudioUrl + '. Is the LM Studio server running?';
   if (/context|n_ctx|too long|exceeds/i.test(msg) && /token|context/i.test(msg))
     return 'The conversation no longer fits in the model\'s context window. Start a new chat, or load the model with a larger context.';
   return msg;
@@ -2200,8 +2212,7 @@ const server = http.createServer(async (req, res) => {
         let ctx = (await loadedContext(model)) || 0;
         if (!ctx && model && url.searchParams.get('load') === '1') {
           // Not in memory: load it (the bridge's cap if set, else LM Studio's saved settings) to learn its context.
-          await ensureModelLoaded(model, () => {}).catch(() => {});
-          if (second.has(model)) await second.ensureReady().catch(() => {});
+          await prepareModel(model).catch(() => {});
           await fetch(baseUrl(model) + '/v1/chat/completions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2258,6 +2269,8 @@ if (require.main === module) chats.init().then(() => hosts.adoptExisting()).then
     hosts.startLocalHost({ port: cfg.port, token: cfg.accessToken, root: cfg.projectsRootAbs, name: cfg.codeHostName || os.hostname() });
   if (second.enabled) log(`Second model:     ${second.id} at ${second.url}`);
   second.start();
+  if (basalt.enabled) log(`Basalt:           ${basalt.id} at ${basalt.url}`);
+  basalt.start(basalt.has(cfg.model));
   // Restart LM Studio if it stops (turn off with "watchLmStudio": false).
   if (cfg.watchLmStudio !== false) {
     watchLmStudio();

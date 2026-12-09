@@ -163,9 +163,9 @@ async function modelInfo(requested) {
   const text = await r.text();
   const model = (/^MODEL=(.*)$/m.exec(text) || [])[1];
   const ctx = Number((/^CONTEXT=(\d+)/m.exec(text) || [])[1]) || 0;
-  if (!model) throw new Error('The bridge has no model available in LM Studio.');
+  if (!model) throw new Error('The bridge has no model available (LM Studio or Basalt).');
   // Guessing a context would make Claude Code compact far too early or too late: say so instead.
-  if (!ctx) throw new Error(`${model} didn't finish loading in LM Studio, so its context size is unknown. Send the message again in a minute.`);
+  if (!ctx) throw new Error(`${model} didn't finish loading, so its context size is unknown. Send the message again in a minute.`);
   return { model: model.trim(), ctx };
 }
 

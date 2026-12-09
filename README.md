@@ -271,6 +271,30 @@ The limit moves with whatever else is using the GPU. If replies suddenly crawl, 
 
 While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then treats 16,384 as a cap: on the next message, if the model is loaded with a bigger context (or not loaded), it reloads it at 16,384. You can also set a permanent cap with `"contextLength"` in `config.json`. The chat shows "Loading the model…" while that happens, which takes about 20 seconds. Set `"contextLength": 0` to leave loading to LM Studio.
 
+## The main model in Basalt (Qwen4-35B-A3B)
+
+[Basalt](https://github.com/jesdga95/basalt) is an inference engine for NVIDIA Blackwell cards (RTX 50 series). It keeps the experts of a mixture-of-experts model that don't fit in VRAM in system RAM, and serves the OpenAI and Anthropic APIs itself. Since 2026-12-08 the default model is **Qwen4-35B-A3B** in Basalt (`"model": "qwen4-35b-a3b"` and the `"basalt"` block in `config.json`; see `config.example.json`). The bridge code is `bridge/basalt.js`.
+
+**Files (outside this repo):**
+- `C:\basalt\basalt-v0.7.2-windows-x64\`: the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`). LM Studio's CUDA 12 runtime is separate and untouched.
+- `C:\basalt\models\Qwen4-35B-A3B-NVFP4.basalt` (34.4 GB, from `jesdga/Qwen4-35B-A3B-Basalt`).
+- `C:\basalt\basalt_config.json`: the model's alias (must match `"id"` in the bridge config), `--kv int8`, 131,072 context, `"vision": "dynamic"`.
+- `C:\basalt\start-basalt.ps1` runs it by hand (unload LM Studio first). The bridge doesn't use it.
+
+**How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for `qwen4-35b-a3b` to it on port 8090. The 5070 Ti holds one big model, so Basalt and LM Studio take turns:
+- a request for Qwen4 unloads LM Studio's models, then starts Basalt (about 20 s);
+- a request for an LM Studio model (`/model heretic`, or picking it on the website) stops Basalt first, and LM Studio loads its model as usual;
+- while Qwen4 is the one in use, the bridge starts Basalt again if it stops. Basalt left running by an earlier bridge is reused.
+
+**Measured on this PC (2026-12-08):**
+- **`basalt-bench --community`:** prompt read 7,518 tok/s (16k) and 11,860 tok/s (64k); decode 163 tok/s on conversation, 199 on prose, 652 on structured output (drafting with DFlash 2, 62–93% accepted).
+- **Through the server:** 228–302 tok/s on short replies.
+- **Fit:** 13.5 GB of the model on the card plus 6.1 GB of experts in RAM, peaking at 15.2 GB at 128k context.
+- **Bottleneck:** the card runs at PCIe 3.0 x8 here (the 5700X3D's board), and experts that miss the GPU cache cross that link. Other 5070 Ti owners on PCIe 5.0 report about 270–325 tok/s on conversation.
+- **API checks:** the reasoning puzzle, a tool call, reading an image and Claude Code's streaming format all worked.
+
+**Sampling:** Basalt uses the model's own defaults (temperature 1.0, top-p 0.95, top-k 20), which is what Qwen recommends for thinking. LM Studio's saved settings don't apply. The loop breaker works the same way, since it reads the streamed reply.
+
 ## A second model on the other GPU
 
 The RTX 5070 Ti runs the 27B in LM Studio; the RX 6800 XT (which drives the screens and games) runs a smaller model at the same time, with room left for a game.
