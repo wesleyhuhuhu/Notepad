@@ -280,7 +280,7 @@ While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then tre
 **Files (outside this repo):**
 - `C:\basalt\basalt-v0.7.2-windows-x64\`: the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`). LM Studio's CUDA 12 runtime is separate and untouched.
 - `C:\basalt\models\Qwen4-35B-A3B-NVFP4.basalt` (34.4 GB, from `jesdga/Qwen4-35B-A3B-Basalt`).
-- `C:\basalt\basalt_config.json`: the model's alias (must match `"id"` in the bridge config), `--kv int8`, 262,144 context, `"vision": "dynamic"`.
+- `C:\basalt\basalt_config.json`: the model's alias (must match `"id"` in the bridge config), `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`. The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
 - `C:\basalt\start-basalt.ps1` runs it by hand (unload LM Studio first). The bridge doesn't use it.
 
 **How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for `qwen4-35b-a3b` to it on port 8090. The 5070 Ti holds one big model, so Basalt and LM Studio take turns:
@@ -299,6 +299,12 @@ While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then tre
   - Decoding at that length ran at 77 tok/s, because the KV cache takes expert-cache room (cache hits fell from ~98% to 75%).
   - Short replies right after were back at 267–300 tok/s.
   - Claude Code compacts at about 240k.
+- **524k context with an NVFP4 KV cache (since 2026-12-08, later the same day):** NVFP4 halves the KV cache, so 524k fits in about the room 262k took with int8 (3.6 GB at full length).
+  - Measured with real source code and three facts planted at 10%, 50% and 90% depth. Each reply quoted all three in order, then wrote ~300 words.
+  - 369k-token prompt: read in 28 s, generated at 200 tok/s. 444k-token prompt: read in 40 s, 194 tok/s (expert cache hits 91%).
+  - int8 at 262k, same test at 108k tokens: 8.6 s, 207 tok/s. So NVFP4 at 444k generates as fast as int8 did at 108k; short replies stayed at 310–350 tok/s.
+  - Cost: Basalt measured NVFP4 KV at KLD +0.006 and top-1 agreement −0.23 points against int8 (its quality suite, ordinary-length conversations). Not measured at very long context.
+  - Claude Code compacts at about 490k (with the 32,768 reply cap). Reading a whole 450k conversation again after a compaction or restart takes about 40 s.
 
 **Sampling:** Basalt uses the model's own defaults (temperature 1.0, top-p 0.95, top-k 20), which is what Qwen recommends for thinking. LM Studio's saved settings don't apply. The loop breaker works the same way, since it reads the streamed reply.
 
