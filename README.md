@@ -278,7 +278,7 @@ While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then tre
 **Files (outside this repo):**
 - `C:\basalt\basalt-v0.7.2-windows-x64\`: the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`). LM Studio's CUDA 12 runtime is separate and untouched.
 - `C:\basalt\models\Qwen4-35B-A3B-NVFP4.basalt` (34.4 GB, from `jesdga/Qwen4-35B-A3B-Basalt`).
-- `C:\basalt\basalt_config.json`: the model's alias (must match `"id"` in the bridge config), `--kv int8`, 131,072 context, `"vision": "dynamic"`.
+- `C:\basalt\basalt_config.json`: the model's alias (must match `"id"` in the bridge config), `--kv int8`, 262,144 context, `"vision": "dynamic"`.
 - `C:\basalt\start-basalt.ps1` runs it by hand (unload LM Studio first). The bridge doesn't use it.
 
 **How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for `qwen4-35b-a3b` to it on port 8090. The 5070 Ti holds one big model, so Basalt and LM Studio take turns:
@@ -292,6 +292,11 @@ While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then tre
 - **Fit:** 13.5 GB of the model on the card plus 6.1 GB of experts in RAM, peaking at 15.2 GB at 128k context.
 - **Bottleneck:** the card runs at PCIe 3.0 x8 here (the 5700X3D's board), and experts that miss the GPU cache cross that link. Other 5070 Ti owners on PCIe 5.0 report about 270–325 tok/s on conversation.
 - **API checks:** the reasoning puzzle, a tool call, reading an image and Claude Code's streaming format all worked.
+- **262k context (raised from 131k the same day):** the KV cache is elastic: it takes GPU memory only as a conversation grows, up to 3.0 GB at 262k. GPU memory stayed at 15.2 GB throughout.
+  - A 194,154-token prompt (real source code with one planted fact) was read in 14.5 s (13,631 tok/s) and the fact was found.
+  - Decoding at that length ran at 77 tok/s, because the KV cache takes expert-cache room (cache hits fell from ~98% to 75%).
+  - Short replies right after were back at 267–300 tok/s.
+  - Claude Code compacts at about 240k.
 
 **Sampling:** Basalt uses the model's own defaults (temperature 1.0, top-p 0.95, top-k 20), which is what Qwen recommends for thinking. LM Studio's saved settings don't apply. The loop breaker works the same way, since it reads the streamed reply.
 
