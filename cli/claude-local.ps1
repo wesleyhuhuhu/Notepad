@@ -11,7 +11,7 @@
     claude-local --continue
     claude-local --all-tools             every Claude Code tool (~16.5k tokens of setup instead of ~5.3k)
     claude-local --context 32768         tell Claude Code a smaller context than the loaded model's
-    claude-local --max-output 12000      longest reply, thinking included (default 16384)
+    claude-local --max-output 12000      longest reply, thinking included (default: 32768 with a 192k+ context, else 16384)
     claude-local --reserve 3000          tokens kept free before auto-compaction (default 3000; lower compacts later)
     claude-local --setup                 change the saved address or token
 
@@ -25,7 +25,7 @@ $cfgFile = Join-Path $cfgDir 'config.json'
 $coreTools = 'Bash,Edit,Glob,Grep,Read,Write,WebFetch,WebSearch'
 
 # --- our own options (double-dash, so they never clash with claude's short flags) ---
-$setup = $false; $allTools = $false; $context = 0; $maxOutput = 16384; $reserve = 3000
+$setup = $false; $allTools = $false; $context = 0; $maxOutput = 0; $reserve = 3000
 $pass = New-Object System.Collections.Generic.List[string]
 for ($i = 0; $i -lt $args.Count; $i++) {
   switch ($args[$i]) {
@@ -102,7 +102,9 @@ try {
   # a turn that overflows $ctx makes LM Studio silently cut the middle of the conversation. See host/claude-remote.mjs.
   $over = [Math]::Max(0, [Math]::Min(10000, 13000 - $reserve))
   $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "$($ctx + $over)"
-  # reply cap 16384 leaves room for long thinking; auto-compact fires at about ctx - maxOutput - reserve.
+  # Reply cap (thinking included): 32768 with a 192k+ context, else 16384, which leaves room for long
+  # thinking. Auto-compact fires at about ctx - maxOutput - reserve.
+  if (-not $maxOutput) { $maxOutput = if ($ctx -ge 196608) { 32768 } else { 16384 } }
   $env:CLAUDE_CODE_MAX_OUTPUT_TOKENS = "$maxOutput"
   if ($ctx - $maxOutput - $reserve -lt 10000) {
     Write-Host ("A {0:N0}-token context leaves Claude Code almost no room before it compacts. It works best with 32k or more." -f $ctx) -ForegroundColor Yellow

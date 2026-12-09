@@ -194,8 +194,9 @@ module.exports = function createHosts(d) {
   // the same conversation (from the next message). If the conversation is past the point where
   // Claude Code would compact on the new model, it is compacted on the current model first, as
   // its own turn, and the switch happens when that turn finishes.
-  // Claude Code compacts at about context − 16,384 (reply cap) − 3,000 (claude-remote's reserve).
-  const COMPACT_MARGIN = 16384 + 3000;
+  // Claude Code compacts at about context − reply cap − 3,000 (claude-remote's reserve). The cap is
+  // 32,768 with a 192k+ context, else 16,384 (host/claude-remote.mjs replyCap).
+  const compactMargin = (ctx) => (ctx >= 196608 ? 32768 : 16384) + 3000;
 
   // How big the conversation is now: the size of its last model call (recorded by the bridge
   // from the call itself, server.js handleAnthropic) or what the latest turn reported, whichever
@@ -217,7 +218,7 @@ module.exports = function createHosts(d) {
     if (model === (chat.model || '')) return { ok: true, model, compacting: false };
     const ctx = await d.contextOf(model || (await d.listModels().then((l) => (l.find((m) => m.loaded) || {}).id).catch(() => '')));
     const used = lastUsed(chat);
-    if (ctx && used > ctx - COMPACT_MARGIN) {
+    if (ctx && used > ctx - compactMargin(ctx)) {
       // Too big for the new model: compact first (on the current model), then switch.
       const { assistantId } = await message(chat, { content: '/compact' });
       chat.pendingModel = { model, turnId: assistantId };

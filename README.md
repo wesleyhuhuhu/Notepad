@@ -127,7 +127,7 @@ Both are saved (Windows: `%APPDATA%\claude-local\config.json`, macOS/Linux: `~/.
 | Option | What it does |
 |---|---|
 | `--all-tools` | Every Claude Code tool. By default only Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch are sent, which keeps the setup at ~5.3k tokens instead of ~16.5k. |
-| `--max-output N` | Longest reply, thinking included (default 16384). Lower leaves more room before compaction; higher allows longer thinking. |
+| `--max-output N` | Longest reply, thinking included (default 32768 with a 192k+ context, as with Qwen4 in Basalt; else 16384). Lower leaves more room before compaction; higher allows longer thinking. |
 | `--context N` | Tell Claude Code a smaller context than the loaded model's. |
 | `--reserve N` | Tokens kept free before Claude Code auto-compacts, beyond room for one full reply (default 3000). Lower compacts later. But if a turn overflows the real context, LM Studio silently cuts the middle of the conversation, so don't go much lower. |
 | `--setup` | Change the saved address or token. |
@@ -138,7 +138,7 @@ Both are saved (Windows: `%APPDATA%\claude-local\config.json`, macOS/Linux: `~/.
   - `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` pointing at the bridge;
   - every model setting set to that model;
   - **`CLAUDE_CODE_MAX_CONTEXT_TOKENS`** set to the model's real context, which is what makes Claude Code auto-compact before it overflows. (The `--autocompact` flag and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` only accept 100k–1M.)
-  - `CLAUDE_CODE_MAX_OUTPUT_TOKENS` set to 16384.
+  - `CLAUDE_CODE_MAX_OUTPUT_TOKENS` set to 32768 with a 192k+ context (Qwen4 in Basalt, 262k), else 16384.
 
 **Web access.**
 - **WebFetch** reads a page at an address (it asks before each new site). Bash can also use `curl`, `git clone` and `gh`.
@@ -147,13 +147,15 @@ Both are saved (Windows: `%APPDATA%\claude-local\config.json`, macOS/Linux: `~/.
 - **Cost:** Exa's free balance is $10 a month. With the defaults (`"webSearchType": "auto"`, 8 results, 1,500-character excerpts) a search costs about $0.007, so roughly 1,400 searches a month; `"lite"` costs about $0.004. The bridge window logs each search with its cost.
 - **Other services:** `"webSearchProvider"` picks the service. `exa` is the only one so far; others can be added to `searchProviders` in `bridge/server.js`.
 
-**Room to work.** Claude Code compacts once the next request would pass its declared context minus its reply cap (16,384) minus ~13k of its own margin. The launchers and website sessions declare the real context plus 10k, which leaves a ~3k reserve. With the current 88k context, sessions compact at about **68.7k**: the size of the next request, conversation plus new tool results. The website's meter shows only the last call's prompt, so it reads a few thousand lower.
+**Room to work.** Claude Code compacts once the next request would pass its declared context minus its reply cap (32,768 at a 192k+ context, else 16,384) minus ~13k of its own margin. With Qwen4 in Basalt at 262k that is about **226k**.
+
+The numbers below are for heretic in LM Studio at 88k. The launchers and website sessions declare the real context plus 10k, which leaves a ~3k reserve. With the current 88k context, sessions compact at about **68.7k**: the size of the next request, conversation plus new tool results. The website's meter shows only the last call's prompt, so it reads a few thousand lower.
 - Worst case: 68.7k sent + a full 16,384-token reply = ~85k, inside the real 88,064. Until 2026-11-27 the reserve was 7k, which compacted at ~64.7k (the meter showed ~60k).
 - Later than this isn't safe without a smaller reply cap. A turn that overflows doesn't fail: LM Studio silently cuts the middle of the conversation ("truncateMiddle"). Replies in a real session reached 11.9k tokens.
 
 **Token counts from LM Studio are corrected.** LM Studio reports the whole prompt as `input_tokens` and repeats the part it reused from its cache as `cache_read_input_tokens`. Claude Code adds them up, so before 2026-11-26 it saw sessions at nearly twice their size: 74,305 "used" for a 40,226-token prompt. It compacted at about half the real limit, and right after each compaction the next call looked full again, so it compacted every few calls (14 times in one session). The bridge now subtracts the reused part before passing the numbers on (`fixAnthropicUsage` in `bridge/server.js`). Checked: the same 6,524-token prompt sent again now reports 256 + 6,268 cached = 6,524, where it used to report 12,792. The website's context meter, which used the same numbers, is right too.
 
-The reply cap covers thinking too. At 8,192 a long think, for example while weighing several pages of web search results, could hit it ("API Error: Claude's response exceeded the 8192 output token maximum"), so the default is now 16,384. Measured earlier with a 55.3k context:
+The reply cap covers thinking too. At 8,192 a long think, for example while weighing several pages of web search results, could hit it ("API Error: Claude's response exceeded the 8192 output token maximum"), so the default became 16,384. Since 2026-12-08 sessions on a 192k+ context (Qwen4 in Basalt) get 32,768: at 262k that still leaves ~226k before compaction. Measured earlier with a 55.3k context:
 
 | Reply cap | Free for work | Compacts at about |
 |---|---|---|
@@ -192,7 +194,7 @@ The **Claude Code** button starts a Claude Code session on one of your computers
   - **Allow file changes and commands (no approvals):** it works on its own. Use it in folders you don't mind it changing.
   - In every mode, web searches and page reads never ask, reading files never asks, and anything outside the session's folder still asks.
 - **Attachments:** the paperclip (or paste or drag) takes images, videos and any other file, up to 10 MB each and 25 MB per message. Images and video frames go to the model directly. Other files are saved in the session's folder under `uploads/` (never overwriting) and Claude Code is told where they are.
-- **Context meter:** shows how much of the context the session's last model call used. Claude Code compacts the session by itself about 19k tokens before the end: its 16,384-token reply cap plus a ~3k reserve (~68.7k at an 88k context). The reserve is set by telling Claude Code the window is a little larger than the model's real context (`CLAUDE_REMOTE_RESERVE_TOKENS`, default 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which LM Studio handles by silently cutting the middle of the conversation.
+- **Context meter:** shows how much of the context the session's last model call used. Claude Code compacts the session by itself one reply cap plus a ~3k reserve before the end: ~36k at 262k with the 32,768 cap (~226k), ~19k at 88k with the 16,384 cap (~68.7k). The reserve is set by telling Claude Code the window is a little larger than the model's real context (`CLAUDE_REMOTE_RESERVE_TOKENS`, default 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which LM Studio handles by silently cutting the middle of the conversation.
 - **Keeps working:** the session continues while the page is closed. The chat list shows an orange dot while it waits for you.
 - **Stop and resume:** **Stop** interrupts it. If that computer or the bridge restarts, the next message resumes the same session with its memory.
 - **Tools:** sessions get Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch, with the same model settings as `claude-local`.

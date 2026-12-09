@@ -12,7 +12,7 @@
 #   claude-local --continue
 #   claude-local --all-tools             every Claude Code tool (~16.5k tokens of setup instead of ~5.3k)
 #   claude-local --context 32768         tell Claude Code a smaller context than the loaded model's
-#   claude-local --max-output 12000      longest reply, thinking included (default 16384)
+#   claude-local --max-output 12000      longest reply, thinking included (default: 32768 with a 192k+ context, else 16384)
 #   claude-local --reserve 3000          tokens kept free before auto-compaction (default 3000; lower compacts later)
 #   claude-local --setup                 change the saved address or token
 #
@@ -23,13 +23,13 @@ CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/claude-local"
 CFG_FILE="$CFG_DIR/config"
 CORE_TOOLS="Bash,Edit,Glob,Grep,Read,Write,WebFetch,WebSearch"
 
-setup=0; all_tools=0; context=0; max_output=16384; reserve=3000; pass=()
+setup=0; all_tools=0; context=0; max_output=0; reserve=3000; pass=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --setup) setup=1 ;;
     --all-tools) all_tools=1 ;;
     --context) shift; context="${1:-0}" ;;
-    --max-output) shift; max_output="${1:-16384}" ;;
+    --max-output) shift; max_output="${1:-0}" ;;
     --reserve) shift; reserve="${1:-3000}" ;;
     *) pass+=("$1") ;;
   esac
@@ -92,7 +92,9 @@ done
 # turn that overflows $ctx makes LM Studio silently cut the middle of the conversation. See host/claude-remote.mjs.
 over=$(( 13000 - reserve )); if [ "$over" -lt 0 ]; then over=0; elif [ "$over" -gt 10000 ]; then over=10000; fi
 export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$(( ctx + over ))"
-# reply cap 16384 leaves room for long thinking; auto-compact fires at about ctx - max_output - reserve.
+# Reply cap (thinking included): 32768 with a 192k+ context, else 16384, which leaves room for long
+# thinking. Auto-compact fires at about ctx - max_output - reserve.
+if [ "$max_output" -le 0 ]; then if [ "$ctx" -ge 196608 ]; then max_output=32768; else max_output=16384; fi; fi
 export CLAUDE_CODE_MAX_OUTPUT_TOKENS="$max_output"
 if [ $(( ctx - max_output - reserve )) -lt 10000 ]; then
   echo "A $ctx-token context leaves Claude Code almost no room before it compacts. It works best with 32k or more." >&2

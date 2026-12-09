@@ -169,6 +169,10 @@ async function modelInfo(requested) {
   return { model: model.trim(), ctx };
 }
 
+// Longest reply, thinking included: 32,768 with a 192k+ context (Qwen4 in Basalt at 262k), else 16,384,
+// so a smaller model doesn't compact far earlier. CLAUDE_REMOTE_MAX_OUTPUT_TOKENS overrides it.
+const replyCap = (ctx) => Number(process.env.CLAUDE_REMOTE_MAX_OUTPUT_TOKENS) || (ctx >= 196608 ? 32768 : 16384);
+
 async function startSession(chatId, cmd) {
   const cwd = insideRoots(cmd.cwd);
   if (!cwd) throw new Error(`"${cmd.cwd}" is not inside the folders this computer allows (${ROOTS.join(', ')}).`);
@@ -179,7 +183,7 @@ async function startSession(chatId, cmd) {
   // that overflows it isn't rejected, LM Studio silently cuts the middle of the conversation
   // ("truncateMiddle"), so keep the extra modest. RESERVE is the margin left beyond the reply cap once
   // compaction triggers. Default 3k: with an 88k context that compacts at ~68.7k, and the worst case
-  // (68.7k sent + a full 16,384-token reply) is ~85k. Raise it if replies get cut off.
+  // (68.7k sent + a full 16,384-token reply) is ~85k; at 262k with the 32,768 cap it compacts at ~226k (worst case ~259k). Raise it if replies get cut off.
   const RESERVE = Number(process.env.CLAUDE_REMOTE_RESERVE_TOKENS) || 3000;
   const overDeclare = Math.max(0, Math.min(10000, 13000 - RESERVE));
   const env = {
@@ -194,7 +198,7 @@ async function startSession(chatId, cmd) {
     ANTHROPIC_SMALL_FAST_MODEL: model,
     CLAUDE_CODE_SUBAGENT_MODEL: model,
     CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(ctx + overDeclare),
-    CLAUDE_CODE_MAX_OUTPUT_TOKENS: '16384',
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(replyCap(ctx)),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     CLAUDE_AGENT_SDK_CLIENT_APP: 'local-llm-claude-remote/1.0',
     // Tags this session's model calls, so the bridge knows how big its conversation is (it
@@ -256,7 +260,7 @@ async function startSession(chatId, cmd) {
     // A session closed to switch models carries on in its replacement: nothing ended.
     if (!s.retired) send(chatId, { type: 'ended' });
   });
-  log(`Session ${chatId} started in ${cwd} on ${model} (${ctx} context)${cmd.resume ? ' (resumed)' : ''}`);
+  log(`Session ${chatId} started in ${cwd} on ${model} (${ctx} context, ${replyCap(ctx)} reply cap)${cmd.resume ? ' (resumed)' : ''}`);
   return s;
 }
 
