@@ -95,7 +95,7 @@ Settings in `config.json`: `"autoCompact": false` turns automatic compaction off
 ## More than one person
 
 Each person signs in with their own access token, and sees only their own chats and Claude Code sessions.
-- **Your account:** `accessToken` in `bridge/config.json`, named by `"ownerName"`. It's an admin: a menu under **New chat** switches the list between **My chats**, another person's chats, and **Everyone's chats** (their chats show their name).
+- **Your account:** `accessToken` in `bridge/config.json`, named by `"ownerName"`. It's an admin: a **Mine | <name> | Everyone** switch under **New chat** changes whose chats the list shows (their chats show their name).
 - **Other people:** `"users": [{ "name": "Partner", "token": "…", "admin": false }]`. Tokens need at least 16 characters. `"admin": true` would let that person view the others' chats too. Restart the bridge after changing the list.
 - **Signing in:** the person pastes their token in **Settings**, or opens the one-click link `https://<site>/#bridge=<bridge address>&token=<their token>`. For the partner account, that link is in `bridge/partner-link.txt` (ignored by git; keep it private). The sidebar shows **Signed in as <name>**, and **Test connection** says whose token it is.
 - **What's separate:** chat lists, live updates and every chat action. Someone else's chat looks the same as one that doesn't exist (404), even when asked for directly by its id. Chats from before this (no `owner` in `chat.json`) belong to you.

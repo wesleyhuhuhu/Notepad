@@ -387,9 +387,18 @@ aside#mdpanel.open { display: flex; }
 }
 .side-head { display: flex; align-items: center; gap: 8px; padding: 14px 12px 6px; }
 .side-head button { flex: 1; padding: 7px 10px; }
-.side-user { display: flex; align-items: center; gap: 8px; padding: 2px 12px 2px 14px; font-size: 12.5px; color: var(--muted); min-width: 0; }
-.side-user .who { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.side-user select { flex: none; max-width: 60%; font-size: 12.5px; padding: 3px 6px; }
+.side-user { display: flex; flex-direction: column; gap: 8px; padding: 6px 12px 2px; min-width: 0; }
+.who-row { display: flex; align-items: center; gap: 8px; padding: 0 2px; min-width: 0; font-size: 12.5px; color: var(--muted); }
+.who-row .who { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who-row .who b { color: var(--text); font-weight: 600; }
+.avatar {
+  flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-text);
+  font-size: 11px; font-weight: 650; line-height: 1;
+}
+.view-seg { display: flex; }
+.view-seg[hidden] { display: none; }
+.view-seg button { flex: 1 1 0; min-width: 0; padding: 4px 8px; font-size: 12.5px; white-space: nowrap; }
 .citem .owner { flex: none; font-size: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 1px 6px; margin-right: 6px; }
 .side-head .label { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #chatList { flex: 1; overflow-y: auto; padding: 2px 8px 14px; overscroll-behavior: contain; }
@@ -586,8 +595,8 @@ dialog .row { margin-top: 22px; }
       </button>
     </div>
     <div class="side-user" id="sideUser" hidden>
-      <span class="who" id="userName"></span>
-      <select id="viewAs" title="Whose chats to show" hidden></select>
+      <div class="who-row"><span class="avatar" id="userAvatar" aria-hidden="true"></span><span class="who" id="userName"></span></div>
+      <div class="seg view-seg" id="viewAs" role="group" aria-label="Whose chats to show" hidden></div>
     </div>
     <div id="chatList"></div>
   </aside>
@@ -1087,28 +1096,42 @@ dialog .row { margin-top: 22px; }
     const u = status && status.user;
     $('sideUser').hidden = !u;
     if (!u) return;
-    $('userName').textContent = 'Signed in as ' + u.name;
-    $('userName').title = u.admin ? u.name + ' (admin: can also view the others’ chats)' : u.name;
-    const sel = $('viewAs');
+    $('userAvatar').textContent = (u.name.trim()[0] || '?').toUpperCase();
+    const who = $('userName');
+    who.textContent = 'Signed in as ';
+    const b = document.createElement('b');
+    b.textContent = u.name;
+    who.appendChild(b);
+    who.title = u.admin ? u.name + ' (admin: can also view the others’ chats)' : u.name;
+    // Admins pick whose chats to list: Mine | <each other person> | Everyone.
+    const seg = $('viewAs');
     const others = (status.users || []).filter((x) => x.id !== u.id);
-    sel.hidden = !others.length;
+    seg.hidden = !others.length;
+    seg.textContent = '';
     if (!others.length) { viewAs = ''; return; }
-    sel.innerHTML = '';
-    const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); };
-    add('', 'My chats');
-    for (const x of others) add(x.id, x.name + '’s chats');
-    add('all', 'Everyone’s chats');
-    if (![...sel.options].some((o) => o.value === viewAs)) viewAs = '';
-    sel.value = viewAs;
+    const opts = [['', 'Mine', 'My chats'], ...others.map((x) => [x.id, x.name, x.name + '’s chats']), ['all', 'Everyone', 'Everyone’s chats']];
+    if (!opts.some(([v]) => v === viewAs)) viewAs = '';
+    for (const [value, label, title] of opts) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = label;
+      btn.title = title;
+      btn.dataset.value = value;
+      btn.setAttribute('aria-pressed', String(value === viewAs));
+      btn.onclick = () => setViewAs(value);
+      seg.appendChild(btn);
+    }
   }
 
-  $('viewAs').addEventListener('change', async () => {
-    viewAs = $('viewAs').value;
+  async function setViewAs(value) {
+    if (value === viewAs) return;
+    viewAs = value;
     store.set('viewAs', viewAs);
+    for (const btn of $('viewAs').children) btn.setAttribute('aria-pressed', String(btn.dataset.value === value));
     newChat();
     try { await loadChatList(); } catch { chatList = []; renderChatList(); }
     watchList();
-  });
+  }
 
   async function loadChatList() {
     const j = await apiJson('/api/chats' + listQuery());
