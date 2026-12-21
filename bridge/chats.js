@@ -27,7 +27,7 @@ module.exports = function createChats(d) {
 
   const chats = new Map(); // id -> chat, all kept in memory (text and small thumbnails only)
   const watchers = new Map(); // chat id -> Set of send functions
-  const listWatchers = new Set(); // send functions for /api/events
+  const listWatchers = new Map(); // send function for /api/events -> which owner's chats it shows
   const buffers = new Map(); // chat id -> { events, timer }
   const saveTimers = new Map();
   const locks = new Map();
@@ -89,9 +89,26 @@ module.exports = function createChats(d) {
     log(`Chats: ${chats.size} stored in ${ROOT}`);
   }
 
+  // ------------------------------------------------------------- users --
+  // Every chat belongs to the user who started it (bridge/server.js, "users" in config.json).
+  // Chats from before users existed belong to the owner (the accessToken). Each user sees only
+  // their own chats; an admin can also look at another user's chats, or everyone's.
+  const OWNER = 'owner';
+  const ownerOf = (c) => c.owner || OWNER;
+  const canSee = (user, c) => !user || user.admin || ownerOf(c) === user.id;
+  // Whose chats a list shows: your own, or (admins only) ?as=<user id> or ?as=all.
+  function viewOf(user, url) {
+    const as = url && url.searchParams.get('as');
+    if (!user) return OWNER;
+    if (as && user.admin) return as;
+    return user.id;
+  }
+  const inView = (view, c) => view === 'all' || ownerOf(c) === view;
+
   // ------------------------------------------------------------- events --
   const summaryOf = (c) => ({
     id: c.id,
+    owner: ownerOf(c),
     kind: c.kind,
     title: c.title,
     project: c.project,
@@ -107,10 +124,11 @@ module.exports = function createChats(d) {
     closed: c.closed || undefined,
   });
 
-  function broadcastList(ev) {
-    for (const send of listWatchers) send(ev);
+  // A list event about one chat goes only to the devices showing that chat's owner; others (hosts) go to all.
+  function broadcastList(ev, chat) {
+    for (const [send, view] of listWatchers) if (!chat || inView(view, chat)) send(ev);
   }
-  const listChanged = (chat) => broadcastList({ type: 'chat', chat: summaryOf(chat) });
+  const listChanged = (chat) => broadcastList({ type: 'chat', chat: summaryOf(chat) }, chat);
 
   function emit(chat, ev) {
     chat.seq = (chat.seq || 0) + 1;
@@ -433,18 +451,20 @@ module.exports = function createChats(d) {
     return t.length > 60 ? t.slice(0, 57).replace(/\s+\S*$/, '') + '…' : t;
   };
 
-  function getChat(id) {
+  function getChat(id, user) {
     const chat = validId(id) && chats.get(id);
-    if (!chat) throw httpError(404, 'That chat no longer exists.');
+    // Someone else's chat looks exactly like one that doesn't exist.
+    if (!chat || !canSee(user, chat)) throw httpError(404, 'That chat no longer exists.');
     return chat;
   }
 
-  async function createChat(body) {
+  async function createChat(body, user) {
+    const owner = user && user.id !== OWNER ? { owner: user.id } : {};
     if (body.kind === 'code') {
       if (!code) throw httpError(400, 'Claude Code sessions are not available on this bridge.');
       const extra = await code.validateNew(body);
       const now = Date.now();
-      const chat = { id: newId(), kind: 'code', title: extra.title, project: null, createdAt: now, updatedAt: now, seq: 0, messages: [], ...extra.fields };
+      const chat = { id: newId(), kind: 'code', title: extra.title, project: null, createdAt: now, updatedAt: now, seq: 0, messages: [], ...owner, ...extra.fields };
       chats.set(chat.id, chat);
       await saveNow(chat);
       listChanged(chat);
@@ -453,7 +473,7 @@ module.exports = function createChats(d) {
     const project = typeof body.project === 'string' && body.project ? body.project : null;
     if (project) await d.getProjectDir(project);
     const now = Date.now();
-    const chat = { id: newId(), kind: 'chat', title: '', project, createdAt: now, updatedAt: now, seq: 0, messages: [] };
+    const chat = { id: newId(), kind: 'chat', title: '', project, createdAt: now, updatedAt: now, seq: 0, messages: [], ...owner };
     chats.set(chat.id, chat);
     await saveNow(chat);
     listChanged(chat);
@@ -525,7 +545,7 @@ module.exports = function createChats(d) {
         if (e.code !== 'ENOENT') throw e;
       });
     });
-    broadcastList({ type: 'chat_deleted', id: chat.id });
+    broadcastList({ type: 'chat_deleted', id: chat.id }, chat);
     log(`Chat "${chat.title || chat.id}" moved to ${TRASH}`);
   }
 
@@ -560,25 +580,27 @@ module.exports = function createChats(d) {
   async function handle(req, res, url) {
     const p = url.pathname.replace(/\/+$/, '');
     if (req.method === 'GET' && p === '/api/events') {
+      const view = viewOf(req.user, url);
       const { send } = openEventStream(req, res, () => listWatchers.delete(send));
-      listWatchers.add(send);
-      send({ type: 'hello', running: [...chats.values()].filter((c) => c.run).map((c) => c.id), ...(code ? { hosts: code.list() } : {}) });
+      listWatchers.set(send, view);
+      send({ type: 'hello', running: [...chats.values()].filter((c) => c.run && inView(view, c)).map((c) => c.id), ...(code ? { hosts: code.list() } : {}) });
       return true;
     }
     if (p === '/api/chats') {
       if (req.method === 'GET') {
-        const list = [...chats.values()].map(summaryOf).sort((a, b) => b.updatedAt - a.updatedAt);
+        const view = viewOf(req.user, url);
+        const list = [...chats.values()].filter((c) => inView(view, c)).map(summaryOf).sort((a, b) => b.updatedAt - a.updatedAt);
         json(res, 200, { chats: list });
         return true;
       }
       if (req.method === 'POST') {
-        json(res, 201, await createChat(await readJson(req)));
+        json(res, 201, await createChat(await readJson(req), req.user));
         return true;
       }
     }
     const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|stop|compact|stream|permission|mode|model))?$/.exec(p);
     if (!m) return false;
-    const chat = getChat(m[1]);
+    const chat = getChat(m[1], req.user);
     const action = `${req.method} ${m[2] || ''}`;
     switch (action) {
       case 'GET ':
@@ -633,7 +655,7 @@ module.exports = function createChats(d) {
   }
 
   return {
-    init, handle, chats, emit, listChanged, broadcastList, summaryOf, newId, saveNow, saveSoon, setRun, endRun, titleFrom,
+    init, handle, chats, emit, listChanged, broadcastList, summaryOf, newId, saveNow, saveSoon, setRun, endRun, titleFrom, ownerOf, OWNER,
     setCode: (c) => { code = c; },
     // Sends an event to the devices watching a chat without storing it (live progress).
     live: (chat, ev) => { for (const send of watchers.get(chat.id) || []) send(ev); },

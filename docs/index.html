@@ -183,6 +183,27 @@ header .actions { display: flex; gap: 4px; margin-left: auto; flex: none; }
   border: 1px solid var(--border); font-size: 13px; line-height: 1.6; box-shadow: var(--shadow-sm);
 }
 .body code { font-family: var(--mono); font-size: .88em; }
+.body .codeblock {
+  margin: .9em 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+  background: var(--pre-bg); box-shadow: var(--shadow-sm);
+}
+.body .codeblock pre { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.codehead {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 6px 5px 14px; border-bottom: 1px solid color-mix(in srgb, var(--pre-text) 12%, transparent);
+  color: color-mix(in srgb, var(--pre-text) 60%, transparent); font-family: var(--mono); font-size: 12px; line-height: 1.2;
+}
+.copy-code {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 7px;
+  border: 1px solid transparent; background: transparent; color: inherit;
+  font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1.2; cursor: pointer; transition: color .15s, background .15s, border-color .15s;
+}
+.copy-code svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.copy-code:hover, .copy-code:focus-visible {
+  color: var(--pre-text); background: color-mix(in srgb, var(--pre-text) 10%, transparent);
+  border-color: color-mix(in srgb, var(--pre-text) 18%, transparent);
+}
+.copy-code.copied { color: var(--accent); }
 code, pre, kbd, textarea#mdtext, .blk-tool, .slashpop b { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
 .body pre code { font-size: 1em; }
 .body :not(pre) > code {
@@ -366,6 +387,10 @@ aside#mdpanel.open { display: flex; }
 }
 .side-head { display: flex; align-items: center; gap: 8px; padding: 14px 12px 6px; }
 .side-head button { flex: 1; padding: 7px 10px; }
+.side-user { display: flex; align-items: center; gap: 8px; padding: 2px 12px 2px 14px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.side-user .who { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-user select { flex: none; max-width: 60%; font-size: 12.5px; padding: 3px 6px; }
+.citem .owner { flex: none; font-size: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 1px 6px; margin-right: 6px; }
 .side-head .label { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #chatList { flex: 1; overflow-y: auto; padding: 2px 8px 14px; overscroll-behavior: contain; }
 .side-sec {
@@ -559,6 +584,10 @@ dialog .row { margin-top: 22px; }
       <button id="btnCode" title="Start a Claude Code session on one of your computers">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 4 4-4 4M12 16h7"/></svg>Claude Code
       </button>
+    </div>
+    <div class="side-user" id="sideUser" hidden>
+      <span class="who" id="userName"></span>
+      <select id="viewAs" title="Whose chats to show" hidden></select>
     </div>
     <div id="chatList"></div>
   </aside>
@@ -830,6 +859,7 @@ dialog .row { margin-top: 22px; }
         setStatus('ok', loaded.length ? loaded.map((m) => m.id).join(', ') : 'Connected (no model loaded)');
       }
       fillModels(status);
+      renderUser();
       renderSecond();
       updateAttach();
       updateMeter();
@@ -1002,6 +1032,13 @@ dialog .row { margin-top: 22px; }
       tag.textContent = c.project;
       t.prepend(tag);
     }
+    // An admin looking at someone else's chats sees whose each one is.
+    if (c.owner && status && status.user && c.owner !== status.user.id) {
+      const who = document.createElement('span');
+      who.className = 'owner';
+      who.textContent = userName(c.owner);
+      t.prepend(who);
+    }
     t.title = c.title || '';
     const sub = div('sub');
     sub.textContent = ago(c.updatedAt);
@@ -1040,8 +1077,41 @@ dialog .row { margin-top: 22px; }
     renderChatList();
   }
 
+  // Whose chats the list shows. Everyone sees their own; an admin can pick another user or everyone.
+  let viewAs = store.get('viewAs', '');
+  const isAdmin = () => !!(status && status.user && status.user.admin);
+  const listQuery = () => (viewAs && isAdmin() ? '?as=' + encodeURIComponent(viewAs) : '');
+  const userName = (id) => ((status && status.users) || []).find((u) => u.id === id)?.name || id;
+
+  function renderUser() {
+    const u = status && status.user;
+    $('sideUser').hidden = !u;
+    if (!u) return;
+    $('userName').textContent = 'Signed in as ' + u.name;
+    $('userName').title = u.admin ? u.name + ' (admin: can also view the others’ chats)' : u.name;
+    const sel = $('viewAs');
+    const others = (status.users || []).filter((x) => x.id !== u.id);
+    sel.hidden = !others.length;
+    if (!others.length) { viewAs = ''; return; }
+    sel.innerHTML = '';
+    const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); };
+    add('', 'My chats');
+    for (const x of others) add(x.id, x.name + '’s chats');
+    add('all', 'Everyone’s chats');
+    if (![...sel.options].some((o) => o.value === viewAs)) viewAs = '';
+    sel.value = viewAs;
+  }
+
+  $('viewAs').addEventListener('change', async () => {
+    viewAs = $('viewAs').value;
+    store.set('viewAs', viewAs);
+    newChat();
+    try { await loadChatList(); } catch { chatList = []; renderChatList(); }
+    watchList();
+  });
+
   async function loadChatList() {
-    const j = await apiJson('/api/chats');
+    const j = await apiJson('/api/chats' + listQuery());
     chatList = j.chats;
     renderChatList();
   }
@@ -1053,7 +1123,7 @@ dialog .row { margin-top: 22px; }
     let delay = 1000;
     while (!ac.signal.aborted) {
       try {
-        const r = await api('/api/events', { signal: ac.signal });
+        const r = await api('/api/events' + listQuery(), { signal: ac.signal });
         if (!r.ok) throw new Error('Bridge error ' + r.status);
         await loadChatList();
         delay = 1000;
@@ -1316,7 +1386,68 @@ dialog .row { margin-top: 22px; }
     return { reasoning: reasoning.trim(), content: out.trim() };
   }
 
-  const md = (t) => DOMPurify.sanitize(marked.parse(t || '', { gfm: true, breaks: true }));
+  // Markdown to safe HTML. Every code block gets a Copy button (top right); clicks are handled by
+  // one listener on the page (below), so the buttons keep working while a reply streams and re-renders.
+  const md = (t) => {
+    const html = DOMPurify.sanitize(marked.parse(t || '', { gfm: true, breaks: true }));
+    if (!html.includes('<pre')) return html;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    for (const pre of tpl.content.querySelectorAll('pre')) {
+      const wrap = document.createElement('div');
+      wrap.className = 'codeblock';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'copy-code';
+      btn.title = 'Copy code';
+      btn.setAttribute('aria-label', 'Copy code');
+      btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span>';
+      // A header bar above the code: the language (```python) on the left, Copy on the right.
+      const head = document.createElement('div');
+      head.className = 'codehead';
+      const lang = document.createElement('span');
+      const code = pre.querySelector('code');
+      const m = code && /(?:^|\s)language-([\w+#.-]+)/.exec(code.className);
+      lang.textContent = m ? m[1] : '';
+      head.append(lang, btn);
+      pre.replaceWith(wrap);
+      wrap.append(head, pre);
+    }
+    return tpl.innerHTML;
+  };
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Older browsers, or a page that isn't allowed the clipboard API: the old way.
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch {}
+      ta.remove();
+      return ok;
+    }
+  }
+
+  document.addEventListener('click', async (e) => {
+    const btn = e.target.closest && e.target.closest('.copy-code');
+    if (!btn) return;
+    const block = btn.closest('.codeblock');
+    const pre = block && block.querySelector('pre');
+    if (!pre) return;
+    const ok = await copyText(pre.innerText.replace(/\n$/, ''));
+    const label = btn.querySelector('span');
+    btn.classList.toggle('copied', ok);
+    label.textContent = ok ? 'Copied' : 'Copy failed';
+    clearTimeout(btn._reset);
+    btn._reset = setTimeout(() => { btn.classList.remove('copied'); label.textContent = 'Copy'; }, 1600);
+  });
 
   function toolLabel(t) {
     const g = t.args && t.args.scope === 'global' ? ' (global)' : '';
@@ -2674,7 +2805,8 @@ dialog .row { margin-top: 22px; }
       if (r.status === 401) throw new Error('reached your PC, but the token is wrong');
       if (!r.ok) throw new Error('bridge error ' + r.status);
       const s = await r.json();
-      $('sResult').textContent = s.lmStudio.reachable ? '✓ Connected to LM Studio' : '⚠ PC reached, but LM Studio is not running';
+      const as = s.user ? ' as ' + s.user.name : '';
+      $('sResult').textContent = s.lmStudio.reachable ? '✓ Connected' + as : '⚠ PC reached' + as + ', but no model server is running';
     } catch (e) {
       $('sResult').textContent = '✕ ' + (/fetch|network|load failed/i.test(e.message) ? 'could not reach that URL' : e.message);
     }

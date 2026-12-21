@@ -1839,7 +1839,7 @@ function summarizeArgs(args) {
   return out;
 }
 
-async function handleStatus(res) {
+async function handleStatus(res, user) {
   let lmStudio = { reachable: false, models: [] };
   try {
     lmStudio = { reachable: true, models: await listModels() };
@@ -1860,6 +1860,9 @@ async function handleStatus(res) {
     globalClaudeMd: cfg.claudeMdAbs,
     secondModel: await second.status(),
     basalt: await basalt.status(),
+    // Who is signed in; an admin also gets everyone, to look at their chats.
+    user: user ? publicUser(user) : null,
+    users: user && user.admin ? USERS.map(publicUser) : undefined,
   });
 }
 
@@ -2102,15 +2105,40 @@ function noteFailure(addr) {
   if (!f || now - f.first > 15 * 60 * 1000) failures.set(addr, { count: 1, first: now });
   else f.count++;
 }
+// Who can use the bridge. "accessToken" is the owner (an admin); "users" in config.json adds more
+// people, each with their own token: { "name": "…", "token": "…", "admin": false }. Each user sees
+// only their own chats; an admin can also look at the others' (bridge/chats.js).
+const USERS = (() => {
+  const list = [{ id: 'owner', name: cfg.ownerName || 'Owner', token: cfg.accessToken, admin: true }];
+  const taken = new Set(['owner', 'all']);
+  for (const u of Array.isArray(cfg.users) ? cfg.users : []) {
+    if (!u || typeof u.token !== 'string' || u.token.length < 16 || typeof u.name !== 'string' || !u.name.trim()) {
+      console.log('Skipped a user in config.json: each needs a "name" and a "token" of 16+ characters.');
+      continue;
+    }
+    let id = String(u.id || u.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'user';
+    while (taken.has(id)) id += '-2';
+    taken.add(id);
+    list.push({ id, name: u.name.trim().slice(0, 40), token: u.token, admin: !!u.admin });
+  }
+  return list;
+})();
+
+// Returns the user whose token the request carries, or null.
 function checkAuth(req) {
   // The site and ANTHROPIC_AUTH_TOKEN send "Authorization: Bearer <token>"; ANTHROPIC_API_KEY sends "x-api-key".
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
   const given = m ? m[1].trim() : String(req.headers['x-api-key'] || '').trim();
-  if (!given) return false;
+  if (!given) return null;
   const a = Buffer.from(given);
-  const b = Buffer.from(cfg.accessToken);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  let found = null;
+  for (const u of USERS) {
+    const b = Buffer.from(u.token);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) found = u;
+  }
+  return found;
 }
+const publicUser = (u) => ({ id: u.id, name: u.name, admin: u.admin });
 
 const chats = require('./chats')({
   cfg, log, friendlyError, httpError, readJson, json, openEventStream, getProjectDir, chatCore, compactCore,
@@ -2152,7 +2180,8 @@ const server = http.createServer(async (req, res) => {
 
   const addr = clientAddr(req);
   if (isLockedOut(addr)) return json(res, 429, { error: 'Too many failed attempts. Try again later.' });
-  if (!checkAuth(req)) {
+  req.user = checkAuth(req);
+  if (!req.user) {
     noteFailure(addr);
     return json(res, 401, { error: 'Missing or wrong access token.' });
   }
@@ -2165,7 +2194,7 @@ const server = http.createServer(async (req, res) => {
     const project = url.searchParams.get('project') || null;
     switch (route) {
       case 'GET /api/status':
-        return await handleStatus(res);
+        return await handleStatus(res, req.user);
       // The second model (bridge/second-model.js): its state, and loading / unloading it.
       case 'GET /api/second-model':
         return json(res, 200, (await second.status()) || { error: 'No second model is set up.' });

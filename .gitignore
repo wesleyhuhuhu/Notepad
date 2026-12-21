@@ -10,3 +10,4 @@ bridge/logs/
 amd/
 bridge/second-model-state.json
 SESSION-HANDOFF.md
+bridge/*-link.txt

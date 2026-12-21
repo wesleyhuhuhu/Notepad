@@ -92,6 +92,16 @@ Compaction keeps a long chat going, but it can't help a single message that's to
 
 Settings in `config.json`: `"autoCompact": false` turns automatic compaction off; `"compactAt": 0.7` compacts earlier.
 
+## More than one person
+
+Each person signs in with their own access token, and sees only their own chats and Claude Code sessions.
+- **Your account:** `accessToken` in `bridge/config.json`, named by `"ownerName"`. It's an admin: a menu under **New chat** switches the list between **My chats**, another person's chats, and **Everyone's chats** (their chats show their name).
+- **Other people:** `"users": [{ "name": "Partner", "token": "…", "admin": false }]`. Tokens need at least 16 characters. `"admin": true` would let that person view the others' chats too. Restart the bridge after changing the list.
+- **Signing in:** the person pastes their token in **Settings**, or opens the one-click link `https://<site>/#bridge=<bridge address>&token=<their token>`. For the partner account, that link is in `bridge/partner-link.txt` (ignored by git; keep it private). The sidebar shows **Signed in as <name>**, and **Test connection** says whose token it is.
+- **What's separate:** chat lists, live updates and every chat action. Someone else's chat looks the same as one that doesn't exist (404), even when asked for directly by its id. Chats from before this (no `owner` in `chat.json`) belong to you.
+- **What's shared:** the models, projects and their CLAUDE.md files, the global CLAUDE.md, and the computers that run Claude Code sessions. Everyone has full access: a Claude Code session started by anyone can run commands and change files in the Projects folder on the PC.
+- **Note and `claude-local`** work with any user's token. Note sessions started in a terminal belong to whoever's token that computer's host uses.
+
 ## Chats live on your PC
 
 Chats are stored by the bridge in `bridge/chats/`, not in the browser. The website is a window onto them.

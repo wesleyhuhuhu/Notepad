@@ -295,6 +295,7 @@ module.exports = function createHosts(d) {
       cwd,
       noteSession: ev.session,
       permissionMode: 'default',
+      ...(h.owner ? { owner: h.owner } : {}),
     };
     chats.chats.set(chat.id, chat);
     await chats.saveNow(chat);
@@ -459,6 +460,8 @@ module.exports = function createHosts(d) {
         terminal: !!b.terminal,
         lastSeen: Date.now(),
       });
+      // Note sessions started in this host's terminal belong to the user whose token registered it.
+      h.owner = req.user && req.user.id !== chats.OWNER ? req.user.id : undefined;
       hosts.set(id, h);
       // The host restarted: sessions it no longer has can't finish their running turns.
       if (restarted) {
