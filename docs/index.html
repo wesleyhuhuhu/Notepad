@@ -6,11 +6,13 @@
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#f6f7fb" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0c0d12" media="(prefers-color-scheme: dark)">
-<title>Local LLM</title>
+<title>Wesley's Local LLM</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235b5cf0'/%3E%3Cstop offset='1' stop-color='%238b5cf6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath fill='white' d='M16 6l2.6 7.4L26 16l-7.4 2.6L16 26l-2.6-7.4L6 16l7.4-2.6z'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.1/katex.min.css" integrity="sha512-cY01S0EQUwBvX+qFNs77UQcmePAaTnsTKoipGYgOQUXwCdqtQcW+bnxg5r9iFnFgMUEoGapXXOWUw8WlSoIdZw==" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.19.1/katex.min.js" integrity="sha512-qce0j+v3Ze4WEtoxsx79Qa+yFoD/F9LWbkwpyTTl2+vdCcCX18J3yozpT++S5PzN7fhUUxZje+Qk+u1LRT8RYA==" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
 <style>
@@ -244,6 +246,9 @@ code, pre, kbd, textarea#mdtext, .blk-tool, .slashpop b { font-variant-ligatures
 .body hr { border: 0; border-top: 1px solid var(--border); margin: 1.6em 0; }
 .body a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .body img { max-width: 100%; border-radius: 10px; }
+/* Math (KaTeX). A formula wider than the screen scrolls by itself. */
+.body .katex { font-size: 1.12em; }
+.body .katex-display { margin: .9em 0; padding: 4px 3px 4px 0; overflow-x: auto; overflow-y: hidden; }
 
 details.reasoning { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
 details.reasoning summary {
@@ -593,7 +598,7 @@ dialog .row { margin-top: 22px; }
   </button>
   <div class="brand">
     <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/><circle cx="19" cy="19" r="1.5"/></svg></span>
-    <h1>Local LLM</h1>
+    <h1>Wesley's Local LLM</h1>
   </div>
   <select id="project" title="Project"><option value="">No project</option></select>
   <span id="where" class="where" hidden></span>
@@ -1260,7 +1265,7 @@ dialog .row { margin-top: 22px; }
     // Tell the user when a reply finishes while this page is in the background.
     if (before && before.state !== 'idle' && s.state === 'idle' && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
       try {
-        new Notification(s.title || 'Local LLM', { body: s.lastRun && s.lastRun.state === 'error' ? 'Ended with an error' : 'Reply finished', tag: s.id });
+        new Notification(s.title || "Wesley's Local LLM", { body: s.lastRun && s.lastRun.state === 'error' ? 'Ended with an error' : 'Reply finished', tag: s.id });
       } catch {}
     }
     if (s.waiting > ((before && before.waiting) || 0) && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
@@ -1596,10 +1601,77 @@ dialog .row { margin-top: 22px; }
     return { reasoning: reasoning.trim(), content: out.trim() };
   }
 
+  // Math in replies, drawn by KaTeX: $$…$$ and \[…\] on their own line, $…$ and \(…\) in the text,
+  // and \begin{…} environments. Code is left alone, and so are dollar signs that aren't math: prices
+  // ($5 and $10) and shell variables ($HOME/$USER).
+  const MATH_ENV = '(?:equation|align|alignat|gather|multline|eqnarray|matrix|pmatrix|bmatrix|vmatrix|cases)\\*?';
+  const MATH_BLOCK = new RegExp('^ {0,3}(?:\\$\\$([\\s\\S]+?)\\$\\$|\\\\\\[([\\s\\S]+?)\\\\\\]|(\\\\begin\\{(' + MATH_ENV + ')\\}[\\s\\S]+?\\\\end\\{\\4\\}))[ \\t]*(?:\\n+|$)');
+  const MATH_BLOCK_START = new RegExp('\\n {0,3}(?:\\$\\$|\\\\\\[|\\\\begin\\{' + MATH_ENV + '\\})');
+  function inlineMath(src) {
+    let m = /^\$\$([\s\S]+?)\$\$/.exec(src) || /^\\\[([\s\S]+?)\\\]/.exec(src);
+    if (m) return { raw: m[0], text: m[1], display: true };
+    m = /^\\\(([\s\S]+?)\\\)/.exec(src);
+    if (m) return { raw: m[0], text: m[1], display: false };
+    m = /^\$(?![\s$])((?:\\[\s\S]|[^\\$\n`])+?)\$(?!\d)/.exec(src);
+    if (!m || /\s$/.test(m[1])) return null;
+    if (/^(?:[A-Z_][A-Z0-9_]+|env:\w+|\w+)[/:"']/.test(m[1]) && /^\w/.test(src.slice(m[0].length))) return null;
+    return { raw: m[0], text: m[1], display: false };
+  }
+  // The formulas of the text being formatted. A marker stands in for each until the rest of the
+  // HTML has been cleaned, since cleaning would strip parts of what KaTeX draws.
+  let mathFound = [];
+  const mathMark = 'math' + Math.random().toString(36).slice(2) + 'x';
+  const mathToken = (tok) => mathMark + (mathFound.push(tok) - 1) + 'x';
+  if (window.katex) marked.use({ extensions: [
+    {
+      name: 'mathBlock', level: 'block',
+      start: (src) => { const i = src.search(MATH_BLOCK_START); return i < 0 ? undefined : i + 1; },
+      tokenizer(src) {
+        const m = MATH_BLOCK.exec(src);
+        if (m) return { type: 'mathBlock', raw: m[0], text: m[1] || m[2] || m[3], display: true };
+      },
+      renderer: (tok) => `<div>${mathToken(tok)}</div>\n`,
+    },
+    {
+      name: 'mathInline', level: 'inline',
+      start: (src) => { const i = src.search(/\$|\\[([]/); return i < 0 ? undefined : i; },
+      tokenizer(src, tokens) {
+        // "US$5" and "a$b": a dollar sign right after a letter or digit doesn't open math.
+        const before = tokens.length ? tokens[tokens.length - 1].raw : '';
+        if (src[0] === '$' && src[1] !== '$' && /\w$/.test(before)) return;
+        const m = inlineMath(src);
+        if (m) return { type: 'mathInline', ...m };
+      },
+      renderer: mathToken,
+    },
+  ] });
+
+  // KaTeX's HTML for a formula, or the text as written if it can't read it. Kept, because a reply
+  // is formatted again and again while it streams.
+  const mathCache = new Map();
+  function drawMath(tok) {
+    const key = (tok.display ? 'D' : 'I') + tok.text;
+    let html = mathCache.get(key);
+    if (html === undefined) {
+      try {
+        html = katex.renderToString(tok.text.trim(), { displayMode: tok.display, strict: 'ignore', trust: false, maxSize: 50, maxExpand: 500 });
+      } catch {
+        const e = document.createElement('div');
+        e.textContent = tok.raw.trim();
+        html = e.innerHTML;
+      }
+      if (mathCache.size > 1000) mathCache.clear();
+      mathCache.set(key, html);
+    }
+    return html;
+  }
+
   // Markdown to safe HTML. Every code block gets a Copy button (top right); clicks are handled by
   // one listener on the page (below), so the buttons keep working while a reply streams and re-renders.
   const md = (t) => {
-    const html = DOMPurify.sanitize(marked.parse(t || '', { gfm: true, breaks: true }));
+    mathFound = [];
+    let html = DOMPurify.sanitize(marked.parse(t || '', { gfm: true, breaks: true }));
+    if (mathFound.length) html = html.replace(new RegExp(mathMark + '(\\d+)x', 'g'), (_, i) => (mathFound[i] ? drawMath(mathFound[i]) : ''));
     if (!html.includes('<pre')) return html;
     const tpl = document.createElement('template');
     tpl.innerHTML = html;
