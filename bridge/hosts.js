@@ -9,6 +9,7 @@
 // A code session's messages: the user's messages, and one assistant "turn" per message with
 // blocks: { type: 'text' | 'thinking', text }, { type: 'tool', id, name, input, ok, result },
 // and { type: 'permission', requestId, toolName, input, state: pending | allowed | denied | expired }.
+// Lines about the session itself (a model switch) are messages with role 'info'.
 //
 // Note (the terminal agent, its own repo) also connects as a host, one per terminal ("terminal"
 // hosts). Its sessions start in the terminal, not from the website: it announces each one
@@ -144,7 +145,33 @@ module.exports = function createHosts(d) {
     chats.emit(chat, { type: 'message', message: turn });
     chats.setRun(chat, { kind: 'turn', state: 'running', messageId: turn.id });
     await chats.saveNow(chat);
+    if (chat.origin !== 'terminal') showLoading(chat, turn).catch(() => {});
     return { userId: user.id, assistantId: turn.id };
+  }
+
+  // While the session's model is being loaded (after a switch, or because another one was using
+  // the GPU), the turn says so instead of just "Working…".
+  async function showLoading(chat, turn) {
+    const model = chat.model || (await d.defaultModel());
+    if (!model || (await d.isLoaded(model))) return;
+    const text = `Loading ${model}… this usually takes about 30 seconds`;
+    const say = (t) => {
+      turn.notice = t;
+      chats.emit(chat, { type: 'status', id: turn.id, text: t });
+    };
+    const waiting = () => chat.run && chat.run.messageId === turn.id && !turn.blocks.length;
+    if (!waiting() || turn.notice) return;
+    say(text);
+    const until = Date.now() + 480000;
+    while (waiting() && Date.now() < until && !(await d.isLoaded(model))) await new Promise((r) => setTimeout(r, 1000));
+    if (turn.notice === text) say('');
+  }
+
+  // A line in the conversation that isn't from the user or the agent, e.g. a model switch.
+  function info(chat, text) {
+    const m = { id: chats.newId(), role: 'info', content: text, at: Date.now() };
+    chat.messages.push(m);
+    chats.emit(chat, { type: 'message', message: m });
   }
 
   function stop(chat) {
@@ -216,20 +243,22 @@ module.exports = function createHosts(d) {
       if (!known.includes(model)) throw httpError(400, `Unknown model "${model}".`);
     }
     if (model === (chat.model || '')) return { ok: true, model, compacting: false };
-    const ctx = await d.contextOf(model || (await d.listModels().then((l) => (l.find((m) => m.loaded) || {}).id).catch(() => '')));
+    const ctx = await d.contextOf(model || (await d.defaultModel()));
     const used = lastUsed(chat);
     if (ctx && used > ctx - compactMargin(ctx)) {
       // Too big for the new model: compact first (on the current model), then switch.
       const { assistantId } = await message(chat, { content: '/compact' });
       chat.pendingModel = { model, turnId: assistantId };
       chats.emit(chat, { type: 'model', model: chat.model || '', pending: model });
-      chats.saveSoon(chat);
+      info(chat, `This conversation (about ${Math.round(used / 1000)}k tokens) is too long for ${model || defaultLabel}, which holds ${Math.round(ctx / 1000)}k. Compacting it first, then switching.`);
       log(`Session ${chat.id}: compacting (~${used} tokens) before switching to ${model || 'the default model'} (${ctx} context)`);
       return { ok: true, model, compacting: true };
     }
     switchModel(chat, model);
     return { ok: true, model, compacting: false };
   }
+
+  const defaultLabel = d.defaultName ? `the default (${d.defaultName})` : 'the default model';
 
   function switchModel(chat, model) {
     chat.pendingModel = undefined;
@@ -240,7 +269,7 @@ module.exports = function createHosts(d) {
       command(chat.host, { type: 'model', chatId: chat.id, model: model || undefined });
     } catch {}
     chats.emit(chat, { type: 'model', model: model || '' });
-    chats.saveSoon(chat);
+    info(chat, `Model switched to ${model || defaultLabel}. It takes over with your next message; if it has to load first, that adds about 30 seconds.`);
     log(`Session ${chat.id}: model set to ${model || 'the default model'}`);
   }
 
@@ -252,7 +281,7 @@ module.exports = function createHosts(d) {
     if (ok) return switchModel(chat, p.model);
     chat.pendingModel = undefined;
     chats.emit(chat, { type: 'model', model: chat.model || '' });
-    chats.saveSoon(chat);
+    info(chat, `Compacting didn't finish, so the model wasn't switched: it stays ${chat.model || defaultLabel}.`);
     log(`Session ${chat.id}: compaction didn't finish, so the model stays ${chat.model || 'the default'}`);
   }
 

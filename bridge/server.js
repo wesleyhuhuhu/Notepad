@@ -735,13 +735,58 @@ function calibrate(est, promptTokens) {
 
 async function loadedContext(model) {
   if (second.has(model)) return second.context();
-  if (basalt.has(model)) return basalt.context();
+  if (basalt.has(model)) return rememberContext(model, await basalt.context());
   try {
     const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(5000) });
     const m = ((await r.json()).data || []).find((x) => x.id === model);
-    if (m && m.state === 'loaded' && m.loaded_context_length) return m.loaded_context_length;
+    if (m && m.state === 'loaded' && m.loaded_context_length) return rememberContext(model, m.loaded_context_length);
   } catch {}
   return cfg.contextLength || null;
+}
+
+// The context each model had when it was last loaded (bridge/model-contexts.json). A model's
+// context is only known while it's loaded, but switching a session to an unloaded model needs it
+// beforehand, to compact a conversation that won't fit.
+const CONTEXTS_FILE = path.join(__dirname, 'model-contexts.json');
+let contexts = {};
+try {
+  contexts = JSON.parse(fs.readFileSync(CONTEXTS_FILE, 'utf8')) || {};
+} catch {}
+function rememberContext(model, ctx) {
+  if (ctx && contexts[model] !== ctx) {
+    contexts[model] = ctx;
+    fs.writeFile(CONTEXTS_FILE, JSON.stringify(contexts, null, 2), () => {});
+  }
+  return ctx;
+}
+const knownContext = async (model) => (await loadedContext(model)) || contexts[model] || null;
+
+async function isLoaded(model) {
+  if (second.has(model)) return second.ready();
+  if (basalt.has(model)) return !!(await basalt.context());
+  try {
+    const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(5000) });
+    return ((await r.json()).data || []).some((x) => x.id === model && x.state === 'loaded');
+  } catch {
+    return false;
+  }
+}
+
+// Tells the website which model is being loaded (the status at the top), until it's in memory.
+let loadingModel = '';
+function setLoading(model) {
+  loadingModel = model;
+  chats.broadcastList({ type: 'model_loading', model });
+}
+async function announceLoad(model, job) {
+  if (!model || loadingModel === model || (await isLoaded(model)) || loadingModel === model || job.failed) return;
+  setLoading(model);
+  const until = Date.now() + 240000;
+  while (loadingModel === model && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 1000));
+    if (await isLoaded(model)) break;
+  }
+  if (loadingModel === model) setLoading('');
 }
 
 // ------------------------------------------------------------ compaction ---
@@ -1860,6 +1905,7 @@ async function handleStatus(res, user) {
     globalClaudeMd: cfg.claudeMdAbs,
     secondModel: await second.status(),
     basalt: await basalt.status(),
+    loading: loadingModel || undefined,
     // Who is signed in; an admin also gets everyone, to look at their chats.
     user: user ? publicUser(user) : null,
     users: user && user.admin ? USERS.map(publicUser) : undefined,
@@ -1903,8 +1949,17 @@ let loadLock = Promise.resolve();
 // Errors for the second model and Basalt are thrown (the request can't work); LM Studio's are
 // only logged, since LM Studio loads the model itself when the request arrives.
 async function prepareModel(model, onStatus = () => {}) {
-  if (second.has(model)) return second.ensureReady(onStatus);
-  if (basalt.has(model)) return basalt.ensureReady(onStatus);
+  const job = { failed: false };
+  announceLoad(model, job).catch(() => {});
+  if (second.has(model) || basalt.has(model)) {
+    try {
+      return await (second.has(model) ? second : basalt).ensureReady(onStatus);
+    } catch (e) {
+      job.failed = true;
+      if (loadingModel === model) setLoading('');
+      throw e;
+    }
+  }
   let changed = false;
   try {
     if (basalt.wanted()) {
@@ -2162,7 +2217,7 @@ async function ensureProjectMd(name) {
 }
 const hosts = require('./hosts')({
   log, httpError, readJson, json, openEventStream, chats, projectForFolder, ensureProjectMd, getProjectDir,
-  listModels, contextOf: loadedContext,
+  listModels, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), defaultName: cfg.model || '',
 });
 
 const server = http.createServer(async (req, res) => {

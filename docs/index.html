@@ -250,6 +250,8 @@ details.reasoning div {
 }
 .msg.summary summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 500; user-select: none; }
 .msg.summary .body { margin-top: 10px; font-size: 14px; }
+.msg.info { text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.msg.info span { display: inline-block; max-width: 100%; padding: 6px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--chip); }
 .ctx { display: inline-flex; align-items: center; gap: 8px; cursor: default; font-variant-numeric: tabular-nums; }
 .ctx[hidden] { display: none; }
 .ctx .bar { width: 72px; height: 6px; border-radius: 999px; background: var(--chip); border: 1px solid var(--border); overflow: hidden; }
@@ -855,6 +857,7 @@ dialog .row { margin-top: 22px; }
     $('statusText').textContent = text;
   }
 
+  let loadingTimer = 0;
   async function refreshStatus() {
     if (!settings.bridgeUrl || !settings.token) { setStatus('warn', 'Enter your access token in Settings'); return null; }
     try {
@@ -865,7 +868,12 @@ dialog .row { margin-top: 22px; }
       if (!status.lmStudio.reachable) setStatus('warn', 'PC online, LM Studio off');
       else {
         const loaded = status.lmStudio.models.filter((m) => m.loaded);
-        setStatus('ok', loaded.length ? loaded.map((m) => m.id).join(', ') : 'Connected (no model loaded)');
+        const loading = status.loading || (status.basalt && status.basalt.state === 'loading' && status.basalt.id);
+        clearTimeout(loadingTimer);
+        if (loading) {
+          setStatus('warn', `Loading ${loading}…`);
+          loadingTimer = setTimeout(refreshStatus, 3000); // in case the "loaded" event is missed
+        } else setStatus('ok', loaded.length ? loaded.map((m) => m.id).join(', ') : 'Connected (no model loaded)');
       }
       fillModels(status);
       renderUser();
@@ -1152,6 +1160,7 @@ dialog .row { margin-top: 22px; }
         delay = 1000;
         await readEvents(r, (ev) => {
           if (ev.type === 'hello' || ev.type === 'hosts') { if (ev.hosts) { hostList = ev.hosts; hostsChanged(); } }
+          else if (ev.type === 'model_loading') refreshStatus().then(() => { if (!ev.model) refreshCodeBar(); });
           else if (ev.type === 'chat') upsertSummary(ev.chat);
           else if (ev.type === 'chat_deleted') {
             chatList = chatList.filter((c) => c.id !== ev.id);
@@ -1267,7 +1276,8 @@ dialog .row { margin-top: 22px; }
         return newChat();
       case 'message': {
         if (byId(ev.message.id)) return;
-        if (!messages.length) $('list').innerHTML = '';
+        // The welcome text goes; a Claude Code session keeps its bar (mode and model).
+        if (!messages.length) for (const e of $('list').querySelectorAll('.empty')) e.remove();
         messages.push(ev.message);
         $('list').appendChild(msgEl(ev.message, isStreaming(ev.message)));
         scrollDown(ev.message.role === 'user');
@@ -1669,6 +1679,11 @@ dialog .row { margin-top: 22px; }
       b.innerHTML = md(m.content);
       d.append(s, b);
       el.appendChild(d);
+    } else if (m.role === 'info') {
+      const s = document.createElement('span');
+      s.textContent = m.content;
+      if (m.at) s.title = new Date(m.at).toLocaleString();
+      el.appendChild(s);
     } else if (m.role === 'user') {
       const b = div('bubble');
       if (m.attachments && m.attachments.length) {
@@ -2165,13 +2180,19 @@ dialog .row { margin-top: 22px; }
         if (!arg) {
           const sel = $('list').querySelector('.modelsel');
           if (sel) { sel.focus(); try { sel.showPicker(); } catch {} }
-          flashTray(`Model: ${chat.model || 'default'}. Type /model and part of a name (e.g. /model 9b), or /model default.`);
+          localInfo(`Model: ${chat.model || 'default'}. Type /model and part of a name (e.g. /model 9b), or /model default.`);
           return true;
         }
         const want = arg.toLowerCase();
-        const hits = want === 'default' ? [''] : ids.filter((id) => id.toLowerCase() === want).concat(ids.filter((id) => id.toLowerCase() !== want && id.toLowerCase().includes(want)));
-        if (!hits.length) { flashTray(`No model matches "${arg}". Models: ${ids.join(', ')}`); return true; }
-        if (hits.length > 1 && hits[0].toLowerCase() !== want) { flashTray(`"${arg}" matches ${hits.join(', ')}. Be more specific.`); return true; }
+        let hits = want === 'default' ? [''] : ids.filter((id) => id.toLowerCase() === want).concat(ids.filter((id) => id.toLowerCase() !== want && id.toLowerCase().includes(want)));
+        if (!hits.length) { localInfo(`No model matches "${arg}". Models: ${ids.join(', ')}`); return true; }
+        if (hits.length > 1 && hits[0].toLowerCase() !== want) {
+          // "heretic" fits the big model and the small one on the other card: the big one is meant.
+          const small = new Set(sessionModels().filter((m) => m.second).map((m) => m.id));
+          const big = hits.filter((id) => !small.has(id));
+          if (big.length !== 1) { localInfo(`"${arg}" matches ${hits.join(', ')}. Type more of the name.`); return true; }
+          hits = big;
+        }
         await setSessionModel(hits[0]);
         return true;
       }
@@ -2406,21 +2427,23 @@ dialog .row { margin-top: 22px; }
     sel.onchange = () => setSessionModel(sel.value);
     return sel;
   }
+  // A line in the conversation on this device only (what happened with a command).
+  function localInfo(text) {
+    $('list').appendChild(msgEl({ role: 'info', content: text, at: Date.now() }));
+    scrollDown(true);
+  }
   async function setSessionModel(model) {
     if (!isCode() || chat.origin === 'terminal') return;
-    if ((chat.model || '') === model) { flashTray(`Already on ${model || 'the default model'}.`); return; }
-    if (running()) { flashTray('Wait for Claude Code to finish (or stop it), then switch models.'); refreshCodeBar(); return; }
+    if ((chat.model || '') === model) { localInfo(`This session is already set to ${model || 'the default model'}.`); return; }
+    if (running()) { localInfo('Wait for Claude Code to finish (or stop it), then switch models.'); refreshCodeBar(); return; }
     const before = chat.model;
     try {
       const r = await apiJson(`/api/chats/${chat.id}/model`, { method: 'POST', body: JSON.stringify({ model }) });
-      if (r.compacting) flashTray(`The conversation is too long for ${model || 'the default model'}: compacting first, then switching.`);
-      else {
-        chat.model = model || undefined;
-        flashTray(`Model: ${model || 'default'}. It takes over with your next message.`);
-      }
+      // The bridge adds a line about it to the conversation, on every device.
+      if (!r.compacting) chat.model = model || undefined;
     } catch (e) {
       chat.model = before;
-      flashTray(e.message);
+      localInfo(`The model wasn't switched: ${e.message}`);
     }
     refreshCodeBar();
   }

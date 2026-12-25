@@ -296,6 +296,9 @@ While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then tre
 **How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for `qwen4-35b-a3b` to it on port 8090. The 5070 Ti holds one big model, so Basalt and LM Studio take turns:
 - a request for Qwen4 unloads LM Studio's models, then starts Basalt (about 20 s);
 - a request for an LM Studio model (`/model heretic`, or picking it on the website) stops Basalt first, and LM Studio loads its model as usual;
+- switches are shown as they happen: a line in the session says which model it was switched to, and while a model loads, the status at the top and the line above the message box say **Loading <model>…**;
+- `/model heretic` means the 27B (a name that fits both the main model and the small one on the other card picks the main one; `/model 9b` picks the small one);
+- a conversation too long for the new model is compacted before the switch, even when that model isn't loaded: the bridge remembers each model's context from the last time it was loaded (`bridge/model-contexts.json`);
 - while Qwen4 is the one in use, the bridge starts Basalt again if it stops. Basalt left running by an earlier bridge is reused.
 
 **Measured on this PC (2026-12-08):**
