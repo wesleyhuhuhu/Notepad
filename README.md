@@ -48,10 +48,10 @@ Documents\Projects\
 
 - **Pick a project** in the menu at the top of the site. Its chats are listed on the left; **New chat** starts another one in that project.
 - **New project…** in that menu creates the folder plus a starter CLAUDE.md (Overview, Tech stack, Structure, Commands, Conventions, Notes).
-- **Generate CLAUDE.md from code**: the model lists the project's files, reads the README and main source files, and writes the CLAUDE.md. Use it on existing projects, and again later to refresh it.
+- **Generate project notes from code**: the model lists the project's files, reads the README and main source files, and writes the CLAUDE.md. Use it on existing projects, and again later to refresh it.
 - On every message the model gets the global CLAUDE.md plus the selected project's. Ask it to "remember" something and it decides which file it belongs in (project facts → project file, things about you → global).
-- The **CLAUDE.md** button opens an editor with a project/global switch, so you can read and edit either file yourself.
-- Untick **Model can edit CLAUDE.md** under the message box to make the files read-only for a chat. `"allowModelEdits": false` turns edits off entirely; `"allowCodeReading": false` stops the model reading project code.
+- The website calls these files **project notes** (and global notes). The **Project notes** button opens an editor with a project/global switch, so you can read and edit either file yourself.
+- Untick **Model can edit project notes** under the message box to make the files read-only for a chat. `"allowModelEdits": false` turns edits off entirely; `"allowCodeReading": false` stops the model reading project code.
 
 To keep context small, the model has a **search tool** (`search_project`) that returns only matching lines, and it can read just a range of lines from a file. It's told to search first and read only what it needs, rather than whole files.
 
@@ -194,7 +194,7 @@ The website calls these sessions **Codepad**; underneath, they are Claude Code. 
 - **How it runs:** a small program, `claude-remote`, runs Claude Code on that computer through the Claude Agent SDK. It connects **out** to your PC's bridge (through the Funnel address), so nothing needs to be opened on that computer. The PC starts its own copy with the bridge, for the folders in `Documents\Projects`.
 - **Projects:** on the PC, a session in a project folder belongs to that project.
   - It's listed with the project's chats, tagged **Codepad**.
-  - The header shows its folder instead of the project menu, and the **CLAUDE.md** button opens that project's file.
+  - The header shows its folder instead of the project menu, and the **Project notes** button opens that project's file.
   - Claude Code reads the project's CLAUDE.md and the global one. If the project has none, a starter CLAUDE.md is created when the session starts, for Claude Code to fill in when you ask.
   - In the dialog, the selected project's folder is picked for you, and **+ New project…** creates one (folder plus starter CLAUDE.md).
   - Sessions in other folders, or on other computers, are listed under **Codepad sessions**.
