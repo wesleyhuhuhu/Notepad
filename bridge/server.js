@@ -1602,12 +1602,20 @@ async function handleAnthropic(req, res, route) {
 
   // A website session's main calls (the ones with tools; side calls like titles have none):
   // remember how big the conversation is, for switching it to a model with a smaller context.
+  let counted = null;
   const tag = String(req.headers['x-local-llm-chat'] || '');
   if (tag && (body.tools || []).length) {
     const chat = chats.chats.get(tag);
     if (chat && chat.kind === 'code') {
-      chat.lastPrompt = { tokens: promptEstimate, at: Date.now() };
+      const base = anthropicTokens({ system: body.system, tools: body.tools });
+      chat.lastPrompt = { tokens: promptEstimate, base, at: Date.now() };
       chats.saveSoon(chat);
+      // The model's own count corrects both estimates.
+      counted = (real) => {
+        const ratio = Math.min(2, Math.max(0.5, real / promptEstimate));
+        chat.lastPrompt = { tokens: real, base: Math.round(base * ratio), at: Date.now() };
+        chats.saveSoon(chat);
+      };
     }
   }
 
@@ -1672,6 +1680,11 @@ async function handleAnthropic(req, res, route) {
     if (!line.includes('"usage"')) return line;
     const a = fixAnthropicUsage(ev.message && ev.message.usage, promptEstimate);
     const b = fixAnthropicUsage(ev.usage, promptEstimate);
+    if (counted && ev.type === 'message_start') {
+      const u = (ev.message && ev.message.usage) || {};
+      const real = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+      if (real > 0) counted(real);
+    }
     return a || b ? 'data: ' + JSON.stringify(ev) : line;
   };
   // Ends the reply cleanly after a loop: closes the open block, adds a note, and stops.
@@ -1875,17 +1888,24 @@ async function compactCore(body, send, signal) {
   const model = await resolveModel(body.model);
   if (await prepareModel(model, (text) => send({ type: 'status', text }))) send({ type: 'status', text: '' });
   const ctxLen = (await loadedContext(model)) || 16384;
-  const before = estimate([...(previous ? [{ content: previous }] : []), ...history]).tokens;
   const args = { messages: history, previous, instructions, model, ctxLen, signal, onStatus: (text) => send({ type: 'status', text }) };
   let setup = null;
   try {
     setup = await chatSetup(body);
   } catch {}
+  // What the chat's next request would hold: the system prompt (with the summary in it), the tools
+  // and the live messages. This is what the website's context meter shows after compacting.
+  const size = (summary, live) =>
+    setup
+      ? estimate([{ role: 'system', content: setup.systemFor(summary) }, ...live], setup.tools).tokens
+      : estimate([...(summary ? [{ content: summary }] : []), ...live]).tokens;
+  const before = size(previous, history);
   const summary =
     (setup && (await summarizeInPlace({ ...args, system: setup.systemFor(previous), tools: setup.tools }))) || (await summarize(args));
   const progressSaved = !!(projectTarget && allowEdits && body.saveProgress !== false && (await saveProgress(projectTarget, summary)));
   if (progressSaved) send({ type: 'claude_md_updated', scope: 'project', project });
-  const after = estimateMessage({ content: summary });
+  if (setup) setup = await chatSetup(body).catch(() => setup); // CLAUDE.md may have just changed
+  const after = size(summary, []);
   send({ type: 'compacted', summary, count: history.length, tokensBefore: before, tokensAfter: after, context: ctxLen, auto: false, progressSaved });
   log(`Compacted ${history.length} messages on request: ~${before} -> ~${after} tokens${progressSaved ? ' (progress saved)' : ''}`);
 }
@@ -2079,7 +2099,9 @@ async function listModels() {
   } catch (e) {
     if (!b.length) throw e;
   }
-  return [...b, ...lm, ...(await second.models())];
+  // maxContext: the context a model has, or had when it was last loaded (the website compares it
+  // with the conversation's size before switching).
+  return [...b, ...lm, ...(await second.models())].map((m) => ({ ...m, maxContext: m.context || contexts[m.id] || m.maxContext || null }));
 }
 
 async function lmStudioModels() {

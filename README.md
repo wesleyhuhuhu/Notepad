@@ -204,7 +204,7 @@ The **Claude Code** button starts a Claude Code session on one of your computers
   - **Allow file changes and commands (no approvals):** it works on its own. Use it in folders you don't mind it changing.
   - In every mode, web searches and page reads never ask, reading files never asks, and anything outside the session's folder still asks.
 - **Attachments:** the paperclip (or paste or drag) takes images, videos and any other file, up to 10 MB each and 25 MB per message. Images and video frames go to the model directly. Other files are saved in the session's folder under `uploads/` (never overwriting) and Claude Code is told where they are.
-- **Context meter:** shows how much of the context the session's last model call used. Claude Code compacts the session by itself one reply cap plus a reserve before the end: ~41k at 524k with the 32,768 cap (~483.5k), ~19k at 88k with the 16,384 cap (~68.7k). `CLAUDE_REMOTE_RESERVE_TOKENS` sets the reserve (default 8000 with a 192k+ context, else 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which LM Studio handles by silently cutting the middle of the conversation.
+- **Context meter:** shows how much of the context the session's last model call used. Right after a compaction it shows an estimate (`~`): Claude Code's count of what's left plus the system prompt and tools, which that count leaves out. The next call replaces it with the exact size. Claude Code compacts the session by itself one reply cap plus a reserve before the end: ~41k at 524k with the 32,768 cap (~483.5k), ~19k at 88k with the 16,384 cap (~68.7k). `CLAUDE_REMOTE_RESERVE_TOKENS` sets the reserve (default 8000 with a 192k+ context, else 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which LM Studio handles by silently cutting the middle of the conversation.
 - **Keeps working:** the session continues while the page is closed. The chat list shows an orange dot while it waits for you.
 - **Stop and resume:** **Stop** interrupts it. If that computer or the bridge restarts, the next message resumes the same session with its memory.
 - **Tools:** sessions get Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch, with the same model settings as `claude-local`.
@@ -295,10 +295,11 @@ While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then tre
 
 **How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for `qwen4-35b-a3b` to it on port 8090. The 5070 Ti holds one big model, so Basalt and LM Studio take turns:
 - a request for Qwen4 unloads LM Studio's models, then starts Basalt (about 20 s);
+- the chip at the top of the website shows this chat's model (green once it's loaded). Click or tap it for a menu of every model, with its context size and whether it's loaded; `/model` alone opens the same menu;
 - a request for an LM Studio model (`/model heretic`, or picking it on the website) stops Basalt first, and LM Studio loads its model as usual;
 - switches are shown as they happen: a line in the session says which model it was switched to, and while a model loads, the status at the top and the line above the message box say **Loading <model>…**;
 - `/model heretic` means the 27B (a name that fits both the main model and the small one on the other card picks the main one; `/model 9b` picks the small one);
-- a conversation too long for the new model is compacted before the switch, even when that model isn't loaded: the bridge remembers each model's context from the last time it was loaded (`bridge/model-contexts.json`);
+- a conversation too long for the new model (its context minus the room kept for compacting) is compacted on the current model before the switch, in Claude Code sessions and ordinary chats alike. The menu says so beforehand, and if compacting fails or is stopped the model stays as it was. It works even when the new model isn't loaded: the bridge remembers each model's context from the last time it was loaded (`bridge/model-contexts.json`);
 - while Qwen4 is the one in use, the bridge starts Basalt again if it stops. Basalt left running by an earlier bridge is reused.
 
 **Measured on this PC (2026-12-08):**

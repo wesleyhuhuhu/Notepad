@@ -356,7 +356,7 @@ async function pump(s) {
         else if (m.subtype === 'compact_boundary') {
           send(id, { type: 'status', text: 'Compacted the conversation to free up context.' });
           const c = m.compact_metadata || {};
-          send(id, { type: 'compacted', before: c.pre_tokens, after: c.post_tokens });
+          send(id, { type: 'compacted', before: c.pre_tokens, after: c.post_tokens, context: s.ctx });
         }
         break;
       case 'stream_event': {

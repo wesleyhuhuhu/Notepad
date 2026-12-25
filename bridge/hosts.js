@@ -225,13 +225,13 @@ module.exports = function createHosts(d) {
   // context, else 16,384 and 3,000 (host/claude-remote.mjs compactPoint).
   const compactMargin = (ctx) => (ctx >= 196608 ? 32768 + 8000 : 16384 + 3000);
 
-  // How big the conversation is now: the size of its last model call (recorded by the bridge
-  // from the call itself, server.js handleAnthropic) or what the latest turn reported, whichever
-  // is bigger. A compaction resets it.
+  // How big the conversation is now: what the latest turn reported (the number the website shows),
+  // else the size of its last model call (server.js handleAnthropic), else the last number there is.
+  // A compaction sets the first one.
   function lastUsed(chat) {
-    const t = [...chat.messages].reverse().find((m) => m.role === 'assistant');
-    const reported = t && t.ctx && t.ctx.used ? t.ctx.used : 0;
-    return Math.max(reported, (chat.lastPrompt && chat.lastPrompt.tokens) || 0);
+    const turns = [...chat.messages].reverse().filter((m) => m.role === 'assistant');
+    const size = (t) => (t && t.ctx && t.ctx.used) || 0;
+    return size(turns[0]) || (chat.lastPrompt && chat.lastPrompt.tokens) || size(turns.find(size));
   }
 
   async function setModel(chat, body) {
@@ -366,12 +366,19 @@ module.exports = function createHosts(d) {
       return;
     }
     if (ev.type === 'compacted') {
-      // Claude Code compacted the conversation: the last call's size no longer applies.
+      // Claude Code compacted the conversation: the last call's size no longer applies. Its own
+      // number for the new size leaves out the system prompt and tools, so those are added (measured
+      // by the bridge on the last call). The next call replaces this estimate with the exact size.
+      const base = (chat.lastPrompt && chat.lastPrompt.base) || 0;
       chat.lastPrompt = undefined;
-      if (turn && turn.ctx) turn.ctx = undefined;
-      if (ev.before > 0 && ev.after > 0) {
+      const after = ev.after > 0 ? ev.after + base : 0;
+      if (turn) {
+        turn.ctx = after && ev.context > 0 ? { used: after, context: ev.context, approx: true } : undefined;
+        if (turn.ctx) chats.emit(chat, { type: 'ctx_usage', id: turn.id, ctx: turn.ctx });
+      }
+      if (ev.before > 0 && after) {
         const k = (n) => (n < 1000 ? String(Math.round(n)) : `${Math.round(n / 1000)}k`);
-        info(chat, `Conversation compacted: about ${k(ev.before)} → ${k(ev.after)} tokens. The model now works from a summary of the older messages.`);
+        info(chat, `Conversation compacted: about ${k(ev.before)} → ${k(after)} tokens. The model now works from a summary of the older messages.`);
       }
       chats.saveSoon(chat);
       return;

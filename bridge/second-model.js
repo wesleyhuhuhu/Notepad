@@ -253,7 +253,7 @@ module.exports = function secondModel(cfg, log) {
     ready: () => up,
     async models() {
       await probe();
-      return [{ id: c.id, loaded: up, vision: false, context: up ? context : null, gpu: c.gpu || null, second: state.mode }];
+      return [{ id: c.id, loaded: up, vision: false, context: up ? context : null, maxContext: Number(c.context) || null, gpu: c.gpu || null, second: state.mode }];
     },
     async context() {
       if (!up) await probe();

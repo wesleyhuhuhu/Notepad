@@ -138,7 +138,31 @@ header h1 { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -.015e
   min-width: 0; flex: 0 1 auto; padding: 5px 12px 5px 10px; border-radius: 999px;
   background: var(--chip); border: 1px solid var(--border);
 }
-.status span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status > span:not(.dot) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.status { font-family: inherit; line-height: inherit; cursor: pointer; justify-content: flex-start; box-shadow: none; min-height: 32px; }
+button.status:hover, button.status[aria-expanded="true"] { color: var(--text); border-color: color-mix(in srgb, var(--accent) 40%, var(--border-strong)); }
+.status .chev { width: 13px; height: 13px; flex: none; margin-left: auto; transition: transform .15s; }
+.status[aria-expanded="true"] .chev { transform: rotate(180deg); }
+
+/* The model menu, opened from the status chip. */
+.modelmenu {
+  position: fixed; z-index: 40; width: min(390px, calc(100vw - 16px)); max-height: 70vh; overflow-y: auto; padding: 5px;
+  background: var(--panel); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow-lg);
+  animation: pop .12s ease-out;
+}
+.modelmenu[hidden] { display: none; }
+.modelmenu button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 48px; padding: 8px 12px;
+  border: 0; border-radius: 9px; background: transparent; box-shadow: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.modelmenu button:hover:not([aria-disabled="true"]), .modelmenu button:focus-visible { background: var(--accent-soft); outline: none; }
+.modelmenu button[aria-disabled="true"] { cursor: default; opacity: .6; }
+.modelmenu .mm { flex: 1; min-width: 0; }
+.modelmenu .mm b { display: block; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
+.modelmenu .mm small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 1px; }
+.modelmenu .mm small.fit { color: var(--warn); }
+.modelmenu .tick { width: 17px; height: 17px; flex: none; color: var(--accent); }
+.modelmenu .foot { margin: 4px 0 0; padding: 8px 12px 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; line-height: 1.45; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
 .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
 .dot.bad { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent); }
@@ -544,7 +568,7 @@ dialog .row { margin-top: 22px; }
   /* No room for both on a phone: the session's own bar shows its folder. */
   .where { display: none; }
   header::after { content: ""; order: 2; flex-basis: 100%; height: 0; }
-  .status { order: 3; flex: 1 1 0; }
+  .status { order: 3; flex: 1 1 0; min-height: 36px; }
   header .actions { order: 4; }
   header .actions .lbl { display: none; }
   header .actions button { padding: 0; width: 38px; height: 36px; }
@@ -573,7 +597,10 @@ dialog .row { margin-top: 22px; }
   </div>
   <select id="project" title="Project"><option value="">No project</option></select>
   <span id="where" class="where" hidden></span>
-  <div class="status" title="Bridge status"><span class="dot" id="dot"></span><span id="statusText">Not connected</span></div>
+  <button type="button" class="status" id="modelBtn" aria-haspopup="menu" aria-expanded="false" title="Bridge status">
+    <span class="dot" id="dot"></span><span id="statusText">Not connected</span>
+    <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+  </button>
   <div class="actions">
     <button id="btnMd" class="ghost" title="View and edit CLAUDE.md" aria-label="CLAUDE.md">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>
@@ -585,6 +612,8 @@ dialog .row { margin-top: 22px; }
     </button>
   </div>
 </header>
+
+<div class="modelmenu" id="modelMenu" role="menu" aria-label="Models" hidden></div>
 
 <div class="layout">
   <aside id="side" aria-label="Chats">
@@ -852,9 +881,161 @@ dialog .row { margin-top: 22px; }
   const q = (p) => (p ? '?project=' + encodeURIComponent(p) : '');
 
   // ------------------------------------------------------------ status --
+  let problem = false; // the chip shows a connection problem instead of the model
   function setStatus(kind, text) {
+    problem = true;
+    paintChip(kind, text, text);
+  }
+  function paintChip(kind, text, title) {
     $('dot').className = 'dot ' + (kind || '');
     $('statusText').textContent = text;
+    $('modelBtn').title = title;
+  }
+
+  // The chip at the top: this chat's model, green once it's loaded. Clicking it opens the model menu.
+  const inTerminal = () => isCode() && chat.origin === 'terminal';
+  const allModels = () => (status && status.lmStudio && status.lmStudio.models) || [];
+  const modelById = (id) => allModels().find((m) => m.id === id);
+  function currentModel() {
+    const picked = isCode() ? chat.model : $('model').value;
+    return picked || (status && status.defaultModel) || (allModels().find((m) => m.loaded) || {}).id || '';
+  }
+  const maxContext = (id) => { const m = modelById(id); return (m && (m.context || m.maxContext)) || null; };
+  const loadingNow = () => (status && (status.loading || (status.basalt && status.basalt.state === 'loading' && status.basalt.id))) || '';
+  function renderChip() {
+    if (problem || !status || !status.lmStudio) return;
+    const loading = loadingNow();
+    const pending = isCode() ? pendingModel() : undefined;
+    if (loading) paintChip('warn', `Loading ${loading}…`, 'This usually takes about 30 seconds.');
+    else if (pending !== undefined) paintChip('warn', `Switching to ${pending || status.defaultModel || 'the default model'}…`, 'The conversation is compacted first, then the model is switched.');
+    else if (inTerminal()) {
+      const loaded = allModels().filter((m) => m.loaded);
+      paintChip('ok', loaded.length ? loaded.map((m) => m.id).join(', ') : 'Connected (no model loaded)', 'Loaded models');
+    } else {
+      const id = currentModel();
+      const m = modelById(id);
+      if (!id) paintChip('ok', 'Connected (no model loaded)', 'Choose a model');
+      else if (!m || m.loaded === false) paintChip('', id, `${id} isn't loaded. It loads with your next message. Click to choose a model.`);
+      else paintChip('ok', id, `${id} is loaded. Click to choose a model.`);
+    }
+    if (!$('modelMenu').hidden) renderModelMenu();
+  }
+
+  // ------------------------------------------------------- model menu --
+  // The size at which a conversation is compacted on a model: it has to be smaller than this to
+  // move there as it is. Claude Code sessions: context − reply cap − reserve (compactMargin in
+  // bridge/hosts.js). Ordinary chats: the bridge's compactAt share of the context.
+  function compactLimit(ctx, code) {
+    return code ? ctx - (ctx >= 196608 ? 32768 + 8000 : 16384 + 3000) : ctx * ((status && status.compactAt) || 0.8);
+  }
+  function needsCompact(id) {
+    const ctx = maxContext(id);
+    const used = meterInfo().used || 0;
+    return !!ctx && used > compactLimit(ctx, isCode());
+  }
+  function renderModelMenu() {
+    const menu = $('modelMenu');
+    const focused = menu.contains(document.activeElement) ? document.activeElement.dataset.id : undefined;
+    const cur = inTerminal() ? '' : currentModel();
+    const why = switchBlocked();
+    menu.textContent = '';
+    for (const m of allModels()) {
+      const b = Object.assign(document.createElement('button'), { type: 'button' });
+      b.dataset.id = m.id;
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(m.id === cur));
+      if (why) b.setAttribute('aria-disabled', 'true');
+      const loading = loadingNow() === m.id;
+      b.append(Object.assign(document.createElement('span'), { className: 'dot ' + (loading ? 'warn' : m.loaded ? 'ok' : '') }));
+      const mm = Object.assign(document.createElement('span'), { className: 'mm' });
+      const ctx = maxContext(m.id);
+      mm.append(
+        Object.assign(document.createElement('b'), { textContent: m.id }),
+        Object.assign(document.createElement('small'), {
+          textContent: [
+            m.id === status.defaultModel ? 'Default' : '',
+            m.second && m.gpu ? `Small model on the ${m.gpu}` : '',
+            ctx ? `${kTok(ctx)} context` : '',
+            loading ? 'loading…' : m.loaded ? 'loaded' : m.loaded === false ? 'not loaded' : '',
+          ].filter(Boolean).join(' · '),
+        })
+      );
+      if (m.id !== cur && !why && needsCompact(m.id))
+        mm.append(Object.assign(document.createElement('small'), { className: 'fit', textContent: `This chat (${kTok(meterInfo().used)}) is compacted first to fit` }));
+      b.append(mm);
+      if (m.id === cur) b.insertAdjacentHTML('beforeend', '<svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>');
+      b.onclick = () => { if (!switchBlocked()) { closeModelMenu(true); pickModel(m.id); } };
+      menu.append(b);
+    }
+    if (why || !allModels().length) menu.append(Object.assign(document.createElement('p'), { className: 'foot', textContent: why || 'No models found on your PC.' }));
+    if (focused !== undefined) { const b = [...menu.querySelectorAll('button')].find((x) => x.dataset.id === focused); if (b) b.focus(); }
+  }
+  // Why the model can't be switched right now ('' if it can).
+  function switchBlocked() {
+    if (inTerminal()) return "This session runs in a terminal. Switch its model there, with /model.";
+    if (isCode() && pendingModel() !== undefined) return 'Already switching: the conversation is being compacted first.';
+    if (running()) return 'Wait for the reply to finish, or stop it, to switch models.';
+    return '';
+  }
+  function openModelMenu() {
+    if (problem || !status) {
+      if (/access token/.test($('statusText').textContent)) $('btnSettings').click();
+      else refreshStatus();
+      return;
+    }
+    const menu = $('modelMenu');
+    menu.hidden = false;
+    $('modelBtn').setAttribute('aria-expanded', 'true');
+    renderModelMenu();
+    placeModelMenu();
+    const first = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button');
+    if (first) first.focus({ preventScroll: true });
+    refreshStatus(); // what's loaded may have changed
+  }
+  function placeModelMenu() {
+    const r = $('modelBtn').getBoundingClientRect();
+    const menu = $('modelMenu');
+    menu.style.top = r.bottom + 6 + 'px';
+    menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+  }
+  function closeModelMenu(focusChip) {
+    if ($('modelMenu').hidden) return;
+    $('modelMenu').hidden = true;
+    $('modelBtn').setAttribute('aria-expanded', 'false');
+    if (focusChip) $('modelBtn').focus({ preventScroll: true });
+  }
+
+  // Switches this chat to a model. One too long for the new model is compacted first, on the current one.
+  let plainSwitch = null; // an ordinary chat being compacted for a switch: { chatId, from, to }
+  async function pickModel(id) {
+    if (id === currentModel()) return;
+    const m = modelById(id);
+    if (m && m.second === 'off') await toggleSecond('load'); // unloaded by hand: picking it loads it again
+    const value = status && id === status.defaultModel ? '' : id;
+    if (isCode()) return setSessionModel(value);
+    const from = $('model').value;
+    const compact = needsCompact(id) && sendable(messages).live.length > 0;
+    const used = meterInfo().used;
+    if (compact) {
+      try {
+        plainSwitch = { chatId: chat.id, from, to: id };
+        await apiJson(`/api/chats/${chat.id}/compact`, {
+          method: 'POST',
+          body: JSON.stringify({ model: currentModel() || undefined, saveProgress: true, allowEdits: $('allowEdits').checked }),
+        });
+        localInfo(`This chat (about ${kTok(used)} tokens) is too long for ${id}, which holds ${kTok(maxContext(id))}. Compacting it first; your next message goes to ${id}.`);
+      } catch (e) {
+        plainSwitch = null;
+        localInfo(`The model wasn't switched: ${e.message}`);
+        return;
+      }
+    }
+    setPlainModel(value);
+    if (!compact && chat && messages.length) localInfo(`Model switched to ${id}. It takes over with your next message${m && m.loaded === false ? '; it has to load first, which adds about 30 seconds' : ''}.`);
+  }
+  function setPlainModel(value) {
+    $('model').value = value;
+    $('model').dispatchEvent(new Event('change'));
   }
 
   let loadingTimer = 0;
@@ -867,13 +1048,9 @@ dialog .row { margin-top: 22px; }
       status = await r.json();
       if (!status.lmStudio.reachable) setStatus('warn', 'PC online, LM Studio off');
       else {
-        const loaded = status.lmStudio.models.filter((m) => m.loaded);
-        const loading = status.loading || (status.basalt && status.basalt.state === 'loading' && status.basalt.id);
+        problem = false;
         clearTimeout(loadingTimer);
-        if (loading) {
-          setStatus('warn', `Loading ${loading}…`);
-          loadingTimer = setTimeout(refreshStatus, 3000); // in case the "loaded" event is missed
-        } else setStatus('ok', loaded.length ? loaded.map((m) => m.id).join(', ') : 'Connected (no model loaded)');
+        if (loadingNow()) loadingTimer = setTimeout(refreshStatus, 3000); // in case the "loaded" event is missed
       }
       fillModels(status);
       renderUser();
@@ -1817,7 +1994,7 @@ dialog .row { margin-top: 22px; }
     const models = status.lmStudio.models;
     const id = $('model').value || status.defaultModel;
     const m = (id && models.find((x) => x.id === id)) || models.find((x) => x.loaded);
-    return (m && m.context) || null;
+    return (m && (m.context || m.maxContext)) || null;
   }
   // Rough count for chats with no real numbers yet: ~4 characters per token, ~1,000 per image,
   // plus ~1,500 for the system prompt and CLAUDE.md files.
@@ -1834,8 +2011,14 @@ dialog .row { margin-top: 22px; }
   function meterInfo() {
     if (isCode()) {
       // What Claude Code's last model call used (its prompt plus what it wrote).
-      for (let i = messages.length - 1; i >= 0; i--) if (messages[i].ctx) return { used: messages[i].ctx.used, ctx: messages[i].ctx.context, code: true };
-      return { used: 0, ctx: null, code: true };
+      // Right after a compaction it's an estimate, until the next call. The context is the session's
+      // model's (which may have been switched since that call).
+      const ctx = inTerminal() ? null : maxContext(currentModel());
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const c = messages[i].ctx;
+        if (c) return { used: c.used, ctx: ctx || c.context, code: true, approx: !!c.approx };
+      }
+      return { used: 0, ctx, code: true };
     }
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
@@ -1847,16 +2030,17 @@ dialog .row { margin-top: 22px; }
     return { used: roughTokens(), ctx: null, approx: true };
   }
   function updateMeter() {
+    renderChip();
     const info = meterInfo();
-    const ctx = info.ctx || loadedContext();
+    // An ordinary chat's limit is the chosen model's, also right after switching.
+    const ctx = (!info.code && loadedContext()) || info.ctx || loadedContext();
     const el = $('ctxMeter');
     el.hidden = !ctx;
     const live = sendable(messages).live.length;
     $('btnCompact').disabled = running() || !chat || !live;
     if (!ctx) return;
     const pct = Math.min(1, (info.used || 0) / ctx);
-    // Claude Code compacts on its own about 23k tokens before the end (16k reply cap + ~7k reserve, see claude-remote).
-    const at = info.code ? Math.max(0.5, (ctx - 23400) / ctx) : (status && status.compactAt) || 0.7;
+    const at = info.code ? Math.max(0.5, compactLimit(ctx, true) / ctx) : (status && status.compactAt) || 0.7;
     el.className = 'ctx' + (pct >= 0.9 ? ' full' : pct >= at - 0.05 ? ' warn' : '');
     $('ctxFill').style.width = (pct * 100).toFixed(1) + '%';
     $('ctxText').textContent = `${info.approx ? '~' : ''}${kTok(info.used || 0)} / ${kTok(ctx)}`;
@@ -1865,7 +2049,7 @@ dialog .row { margin-top: 22px; }
       (info.tools && info.peak > info.used + 1000 ? ` (up to ${info.peak.toLocaleString()} during the last reply, while it used tools)` : '') +
       '.' +
       (info.code
-        ? ` Claude Code compacts the session by itself at about ${kTok(ctx - 23400)}.`
+        ? ` Claude Code compacts the session by itself at about ${kTok(compactLimit(ctx, true))}.`
         : status && status.autoCompact ? ` Older messages are compacted automatically past ${Math.round(at * 100)}%.` : '');
   }
 
@@ -1925,6 +2109,15 @@ dialog .row { margin-top: 22px; }
   function compactEnded(ev) {
     if (ev.state === 'queued' || ev.state === 'running') return;
     $('cpGo').disabled = false;
+    // It was for a model switch: go back to the old model if it didn't finish.
+    if (plainSwitch && chat && plainSwitch.chatId === chat.id) {
+      const { from, to } = plainSwitch;
+      plainSwitch = null;
+      if (ev.state !== 'done') {
+        setPlainModel(from);
+        localInfo(`Compacting didn't finish, so the model wasn't switched to ${to}.`);
+      } else localInfo(`Model switched to ${to}. It takes over with your next message.`);
+    }
     if (!$('compactDlg').open) return;
     if (ev.state === 'done') {
       $('cpFocus').value = '';
@@ -2178,9 +2371,7 @@ dialog .row { margin-top: 22px; }
       case 'model': {
         const ids = sessionModels().map((m) => m.id);
         if (!arg) {
-          const sel = $('list').querySelector('.modelsel');
-          if (sel) { sel.focus(); try { sel.showPicker(); } catch {} }
-          localInfo(`Model: ${chat.model || 'default'}. Type /model and part of a name (e.g. /model 9b), or /model default.`);
+          openModelMenu();
           return true;
         }
         const want = arg.toLowerCase();
@@ -2448,6 +2639,7 @@ dialog .row { margin-top: 22px; }
     refreshCodeBar();
   }
   function refreshCodeBar() {
+    updateMeter();
     const old = $('list').querySelector('.codebar');
     if (old && isCode()) old.replaceWith(codeBar());
   }
@@ -2952,6 +3144,17 @@ dialog .row { margin-top: 22px; }
   $('mdReload').addEventListener('click', () => { mdLoaded = $('mdtext').value; loadMd(); });
   $('mdSave').addEventListener('click', saveMd);
   $('mdGenerate').addEventListener('click', () => { if (window.innerWidth <= 860) $('mdpanel').classList.remove('open'); generateMd(); });
+  $('modelBtn').addEventListener('click', () => ($('modelMenu').hidden ? openModelMenu() : closeModelMenu()));
+  document.addEventListener('pointerdown', (e) => { if (!$('modelMenu').contains(e.target) && !$('modelBtn').contains(e.target)) closeModelMenu(); });
+  $('modelMenu').addEventListener('keydown', (e) => {
+    const items = [...$('modelMenu').querySelectorAll('button')];
+    const i = items.indexOf(document.activeElement);
+    const to = { ArrowDown: (i + 1) % items.length, ArrowUp: (i - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[e.key];
+    if (to !== undefined && items.length) { e.preventDefault(); items[to].focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeModelMenu(true); }
+    else if (e.key === 'Tab') closeModelMenu();
+  });
+  addEventListener('resize', () => { if (!$('modelMenu').hidden) placeModelMenu(); });
   $('model').addEventListener('change', () => { store.set('model', $('model').value); updateAttach(); updateMeter(); });
   $('sSecondBtn').addEventListener('click', () => {
     const s = status && status.secondModel;
