@@ -44,6 +44,33 @@ module.exports = function createChats(d) {
     return run;
   }
 
+  // Written so a power cut or a Windows crash can't cost the chat: the new file is on the disk
+  // (sync) before it replaces the old one, and the version before it stays as chat.json.bak.
+  // Without the sync, Windows can keep the new file's name and size but lose its contents.
+  async function writeChat(file, text) {
+    const fh = await fsp.open(file + '.tmp', 'w');
+    try {
+      await fh.writeFile(text, 'utf8');
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    await fsp.rename(file, file + '.bak').catch(() => {}); // a new chat has no older version
+    await fsp.rename(file + '.tmp', file);
+  }
+
+  async function readChat(dir) {
+    const file = path.join(dir, 'chat.json');
+    try {
+      return JSON.parse(await fsp.readFile(file, 'utf8'));
+    } catch (err) {
+      const chat = await fsp.readFile(file + '.bak', 'utf8').then(JSON.parse).catch(() => null);
+      if (!chat) throw err;
+      log(`Chat ${chat.id}: chat.json was damaged (${err.message}); using the version saved before it`);
+      return chat;
+    }
+  }
+
   function saveNow(chat) {
     clearTimeout(saveTimers.get(chat.id));
     saveTimers.delete(chat.id);
@@ -51,9 +78,7 @@ module.exports = function createChats(d) {
       if (!chats.has(chat.id)) return; // deleted meanwhile
       const dir = dirOf(chat.id);
       await fsp.mkdir(dir, { recursive: true });
-      const file = path.join(dir, 'chat.json');
-      await fsp.writeFile(file + '.tmp', JSON.stringify(chat), 'utf8');
-      await fsp.rename(file + '.tmp', file);
+      await writeChat(path.join(dir, 'chat.json'), JSON.stringify(chat));
     }).catch((e) => log(`Could not save chat ${chat.id}: ${e.message}`));
   }
 
@@ -67,7 +92,7 @@ module.exports = function createChats(d) {
     for (const e of await fsp.readdir(ROOT, { withFileTypes: true })) {
       if (!e.isDirectory() || !validId(e.name)) continue;
       try {
-        const chat = JSON.parse(await fsp.readFile(path.join(ROOT, e.name, 'chat.json'), 'utf8'));
+        const chat = await readChat(path.join(ROOT, e.name));
         chats.set(chat.id, chat);
         if (chat.run) {
           // The bridge stopped while this chat was replying or compacting.
@@ -461,7 +486,7 @@ module.exports = function createChats(d) {
   async function createChat(body, user) {
     const owner = user && user.id !== OWNER ? { owner: user.id } : {};
     if (body.kind === 'code') {
-      if (!code) throw httpError(400, 'Claude Code sessions are not available on this bridge.');
+      if (!code) throw httpError(400, 'Codepad sessions are not available on this bridge.');
       const extra = await code.validateNew(body);
       const now = Date.now();
       const chat = { id: newId(), kind: 'code', title: extra.title, project: null, createdAt: now, updatedAt: now, seq: 0, messages: [], ...owner, ...extra.fields };
@@ -629,17 +654,17 @@ module.exports = function createChats(d) {
         json(res, 200, { stopped: chat.kind === 'code' ? code.stop(chat) : stop(chat) });
         return true;
       case 'POST permission':
-        if (chat.kind !== 'code') throw httpError(400, 'Only Claude Code sessions ask for approval.');
+        if (chat.kind !== 'code') throw httpError(400, 'Only Codepad sessions ask for approval.');
         json(res, 200, code.permission(chat, await readJson(req)));
         return true;
       case 'POST mode':
         // Ask / auto-accept edits / auto / plan, for a Claude Code or Note session.
-        if (chat.kind !== 'code') throw httpError(400, 'Only Claude Code and Note sessions have a permission mode.');
+        if (chat.kind !== 'code') throw httpError(400, 'Only Codepad and Note sessions have a permission mode.');
         json(res, 200, code.setMode(chat, await readJson(req)));
         return true;
       case 'POST model':
         // A Claude Code session's model (compacts first if the chat won't fit the new one).
-        if (chat.kind !== 'code') throw httpError(400, 'Only Claude Code sessions switch models this way; chats use the Model menu.');
+        if (chat.kind !== 'code') throw httpError(400, 'Only Codepad sessions switch models this way; chats use the Model menu.');
         json(res, 200, await code.setModel(chat, await readJson(req)));
         return true;
       case 'POST compact':
