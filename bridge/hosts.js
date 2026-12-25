@@ -37,7 +37,7 @@ module.exports = function createHosts(d) {
     terminal: !!h.terminal,
     lastSeen: h.lastSeen,
   });
-  const agentName = (chat) => (chat.origin === 'terminal' ? 'Note' : 'Claude Code');
+  const agentName = (chat) => (chat.origin === 'terminal' ? 'Note' : 'Codepad'); // the website calls Claude Code sessions Codepad
   // A session's permission mode: default = ask before changes and commands, acceptEdits = file
   // changes in the folder are automatic, allowAll = commands too (Note: its own Auto mode),
   // plan = plan only. The host applies it; it can change at any time.
@@ -49,7 +49,7 @@ module.exports = function createHosts(d) {
     const h = hosts.get(hostId);
     if (!h || !h.send) {
       const name = (h && h.name) || hostId;
-      throw httpError(409, `The computer "${name}" isn't connected. Start claude-remote on it, then try again.`);
+      throw httpError(409, `The computer "${name}" isn't connected. Start its Codepad host (see the README), then try again.`);
     }
     h.send(cmd);
   }
@@ -57,7 +57,7 @@ module.exports = function createHosts(d) {
   // ----------------------------------------------------- website side --
   async function validateNew(body) {
     const h = hosts.get(String(body.host || ''));
-    if (!h) throw httpError(400, 'Pick a computer to run Claude Code on.');
+    if (!h) throw httpError(400, 'Pick a computer to run Codepad on.');
     if (h.terminal) throw httpError(400, 'Note sessions start in a terminal on that computer.');
     const cwd = typeof body.cwd === 'string' ? body.cwd : '';
     // On this PC, a project folder belongs to that project (its chats list, its CLAUDE.md).
@@ -133,6 +133,7 @@ module.exports = function createHosts(d) {
       notes: att.notes,
       cwd: chat.cwd,
       permissionMode: chat.permissionMode,
+      alwaysAllow: chat.alwaysAllow || undefined,
       model: chat.model || undefined,
       resume: chat.sdkSessionId || undefined,
     });
@@ -191,6 +192,12 @@ module.exports = function createHosts(d) {
     const b = turn && turn.blocks.find((x) => x.type === 'permission' && x.requestId === requestId);
     if (!b || b.state !== 'pending') throw httpError(409, 'That request was already answered or has expired.');
     command(chat.host, { type: 'permission', chatId: chat.id, requestId, allow: !!body.allow, always: !!body.always });
+    // "Allow for this session" lasts as long as the chat, or until its permission mode is changed.
+    // Not for a path outside the folder (each still asks), nor for Note, which keeps its own list.
+    if (body.allow && body.always && !b.blockedPath && chat.origin !== 'terminal') {
+      chat.alwaysAllow = [...new Set([...(chat.alwaysAllow || []), b.toolName])];
+      chats.saveSoon(chat);
+    }
     return { ok: true };
   }
 
@@ -209,7 +216,9 @@ module.exports = function createHosts(d) {
 
   function modeChanged(chat, mode) {
     // 'yolo' (Note, set in its terminal) is shown but can't be picked on the website.
-    if (![...MODES, 'yolo'].includes(mode) || chat.permissionMode === mode) return;
+    if (![...MODES, 'yolo'].includes(mode)) return;
+    chat.alwaysAllow = undefined;
+    if (chat.permissionMode === mode) return;
     chat.permissionMode = mode;
     chats.emit(chat, { type: 'mode', mode });
     chats.saveSoon(chat);
@@ -236,7 +245,7 @@ module.exports = function createHosts(d) {
 
   async function setModel(chat, body) {
     if (chat.origin === 'terminal') throw httpError(400, 'Switch Note\'s model in its terminal, with /model.');
-    if (chat.run) throw httpError(409, 'Claude Code is still working in this session. Wait or stop it, then switch.');
+    if (chat.run) throw httpError(409, 'Codepad is still working in this session. Wait or stop it, then switch.');
     const model = typeof body.model === 'string' ? body.model : '';
     if (model) {
       const known = (await d.listModels().catch(() => [])).map((m) => m.id);
@@ -446,12 +455,12 @@ module.exports = function createHosts(d) {
         turn.notice = '';
         Object.assign(out, { result: turn.result });
         chats.emit(chat, out);
-        if (chat.run) chats.endRun(chat, stopping ? 'stopped' : ev.isError ? 'error' : 'done', ev.isError && !stopping ? ev.text || ev.subtype : undefined);
+        if (chat.run) chats.endRun(chat, stopping ? 'stopped' : ev.isError ? 'error' : 'done', ev.isError && !stopping ? String(ev.text || ev.subtype).replace(/Claude Code/g, 'Codepad') : undefined);
         compactDone(chat, turn.id, !stopping && !ev.isError && !ev.commandFailed);
         return;
       }
       case 'error':
-        endTurn(chat, 'error', String(ev.message || `${agentName(chat)} failed.`));
+        endTurn(chat, 'error', String(ev.message || `${agentName(chat)} failed.`).replace(/Claude Code/g, 'Codepad'));
         return;
       case 'ended':
         if (chat.run) endTurn(chat, 'stopped', 'The session ended on its computer.');
@@ -507,7 +516,7 @@ module.exports = function createHosts(d) {
       if (restarted) {
         const alive = new Set(strs(b.sessions, 1000));
         for (const chat of chats.chats.values())
-          if (chat.kind === 'code' && chat.host === id && chat.run && !alive.has(chat.id)) endTurn(chat, 'stopped', `"${h.name}" restarted while Claude Code was working.`);
+          if (chat.kind === 'code' && chat.host === id && chat.run && !alive.has(chat.id)) endTurn(chat, 'stopped', `"${h.name}" restarted while Codepad was working.`);
       }
       announce();
       json(res, 200, { ok: true });

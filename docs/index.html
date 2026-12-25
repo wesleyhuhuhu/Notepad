@@ -467,7 +467,7 @@ aside#mdpanel.open { display: flex; }
 .citem.active .tag { background: var(--panel); }
 .citem .host { font-size: 11px; color: var(--faint); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ------------------------------------------------ Claude Code sessions -- */
+/* ------------------------------------------------ Codepad sessions -- */
 .codebar {
   font-size: 12.5px; color: var(--muted); margin: 0 0 24px; display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center;
   padding: 9px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-sm);
@@ -513,7 +513,7 @@ aside#mdpanel.open { display: flex; }
 .perm, .cblocks .body { overflow-wrap: anywhere; }
 .perm.done .q::before { display: none; }
 .turnfoot { font-size: 12px; color: var(--faint); margin-top: 8px; font-variant-numeric: tabular-nums; }
-/* Claude Code sessions: only the context meter stays in the row under the message box. */
+/* Codepad sessions: only the context meter stays in the row under the message box. */
 body.code-mode .composer .meta > :not(#ctxMeter) { display: none; }
 
 #btnSide { display: none; padding: 0; width: 40px; height: 38px; }
@@ -621,8 +621,8 @@ dialog .row { margin-top: 22px; }
       <button id="btnNew" class="primary" title="Start a new chat with your model">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat
       </button>
-      <button id="btnCode" title="Start a Claude Code session on one of your computers">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 4 4-4 4M12 16h7"/></svg>Claude Code
+      <button id="btnCode" title="Start a Codepad session on one of your computers">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 4 4-4 4M12 16h7"/></svg>Codepad
       </button>
     </div>
     <div class="side-user" id="sideUser" hidden>
@@ -680,8 +680,8 @@ dialog .row { margin-top: 22px; }
 
 <dialog id="codeDlg">
   <form method="dialog">
-    <h2>New Claude Code session</h2>
-    <p class="hint-top">Claude Code runs on the computer you pick, with your local model, and keeps working if you close this page. Web searches never need approval; changes outside the session's folder always do.</p>
+    <h2>New Codepad session</h2>
+    <p class="hint-top">Codepad runs on the computer you pick, with your local model, and keeps working if you close this page. Web searches never need approval; file changes outside the session's folder always do.</p>
     <div class="field">
       <label for="cdHost">Computer</label>
       <select id="cdHost"></select>
@@ -838,7 +838,7 @@ dialog .row { margin-top: 22px; }
   let listAbort = null;   // stops following the chat list
   let sending = false;    // a message is being uploaded
   let mdScope = 'project';
-  let hostList = [];     // computers that can run Claude Code sessions
+  let hostList = [];     // computers that can run Codepad sessions
   const running = () => !!(chat && chat.run);
   const isCode = () => !!(chat && chat.kind === 'code');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -923,7 +923,7 @@ dialog .row { margin-top: 22px; }
 
   // ------------------------------------------------------- model menu --
   // The size at which a conversation is compacted on a model: it has to be smaller than this to
-  // move there as it is. Claude Code sessions: context − reply cap − reserve (compactMargin in
+  // move there as it is. Codepad sessions: context − reply cap − reserve (compactMargin in
   // bridge/hosts.js). Ordinary chats: the bridge's compactAt share of the context.
   function compactLimit(ctx, code) {
     return code ? ctx - (ctx >= 196608 ? 32768 + 8000 : 16384 + 3000) : ctx * ((status && status.compactAt) || 0.8);
@@ -1150,7 +1150,7 @@ dialog .row { margin-top: 22px; }
   }
 
   // Picking a project shows its chats and opens the most recent one (or a new chat). Picked from
-  // inside a Claude Code or Note session, it always leaves the session for that project's chats.
+  // inside a Codepad or Note session, it always leaves the session for that project's chats.
   function switchProject(name, opts = {}) {
     project = name;
     mdScope = project ? 'project' : 'global';
@@ -1198,7 +1198,7 @@ dialog .row { margin-top: 22px; }
       for (const c of note) box.appendChild(chatItem(c));
     }
     if (code.length) {
-      section('Claude Code sessions');
+      section('Codepad sessions');
       for (const c of code) box.appendChild(chatItem(c));
     }
     section(project ? `Chats in ${project}` : 'Chats (no project)');
@@ -1264,7 +1264,7 @@ dialog .row { margin-top: 22px; }
       } catch {}
     }
     if (s.waiting > ((before && before.waiting) || 0) && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-      const agent = s.origin === 'terminal' ? 'Note' : 'Claude Code';
+      const agent = s.origin === 'terminal' ? 'Note' : 'Codepad';
       try { new Notification(s.title || agent, { body: agent + ' is waiting for your approval', tag: s.id + ':approve' }); } catch {}
     }
     if (chat && chat.id === s.id && s.lastRun) markSeen(s);
@@ -1453,7 +1453,7 @@ dialog .row { margin-top: 22px; }
         return newChat();
       case 'message': {
         if (byId(ev.message.id)) return;
-        // The welcome text goes; a Claude Code session keeps its bar (mode and model).
+        // The welcome text goes; a Codepad session keeps its bar (mode and model).
         if (!messages.length) for (const e of $('list').querySelectorAll('.empty')) e.remove();
         messages.push(ev.message);
         $('list').appendChild(msgEl(ev.message, isStreaming(ev.message)));
@@ -1527,7 +1527,7 @@ dialog .row { margin-top: 22px; }
         refreshCodeBar();
         return;
       case 'model':
-        // A Claude Code session's model; `pending` while it compacts before switching.
+        // A Codepad session's model; `pending` while it compacts before switching.
         chat.model = ev.model || undefined;
         chat.pendingModel = 'pending' in ev ? { model: ev.pending } : undefined;
         refreshCodeBar();
@@ -1759,7 +1759,7 @@ dialog .row { margin-top: 22px; }
       list.appendChild(codeBar());
       if (!messages.length) {
         const e = div('empty');
-        e.innerHTML = '<h2>Claude Code</h2><p></p>';
+        e.innerHTML = '<h2>Codepad</h2><p></p>';
         e.querySelector('p').textContent = 'Tell it what to do in this folder. It asks here before running commands or changing files.';
         list.appendChild(e);
       }
@@ -2010,7 +2010,7 @@ dialog .row { margin-top: 22px; }
   }
   function meterInfo() {
     if (isCode()) {
-      // What Claude Code's last model call used (its prompt plus what it wrote).
+      // What Codepad's last model call used (its prompt plus what it wrote).
       // Right after a compaction it's an estimate, until the next call. The context is the session's
       // model's (which may have been switched since that call).
       const ctx = inTerminal() ? null : maxContext(currentModel());
@@ -2049,7 +2049,7 @@ dialog .row { margin-top: 22px; }
       (info.tools && info.peak > info.used + 1000 ? ` (up to ${info.peak.toLocaleString()} during the last reply, while it used tools)` : '') +
       '.' +
       (info.code
-        ? ` Claude Code compacts the session by itself at about ${kTok(compactLimit(ctx, true))}.`
+        ? ` Codepad compacts the session by itself at about ${kTok(compactLimit(ctx, true))}.`
         : status && status.autoCompact ? ` Older messages are compacted automatically past ${Math.round(at * 100)}%.` : '');
   }
 
@@ -2211,7 +2211,7 @@ dialog .row { margin-top: 22px; }
   }
 
   const imageCount = () => pending.reduce((n, p) => n + (p.kind === 'file' ? 0 : p.images ? p.images.length : p.kind === 'video' ? MAX_FRAMES : 1), 0);
-  const MAX_FILE = 10 * 1024 * 1024; // per file, for Claude Code sessions
+  const MAX_FILE = 10 * 1024 * 1024; // per file, for Codepad sessions
 
   // Any other file (code, text, PDF…): sent as-is and saved in the session's folder.
   function readFileData(file) {
@@ -2324,19 +2324,19 @@ dialog .row { margin-top: 22px; }
   // Sends a message. The reply is written on the PC and streams in through follow(); it keeps
   // going if this page closes. While a reply runs, the button stops it instead.
   // ------------------------------------------------------ "/" commands --
-  // Typed in the message box, like Claude Code's. Anything else starting with "/" is sent as a
-  // normal message, so Claude Code's and Note's own commands (e.g. /init) still reach them.
+  // Typed in the message box, like Codepad's. Anything else starting with "/" is sent as a
+  // normal message, so Codepad's and Note's own commands (e.g. /init) still reach them.
   const COMMANDS = [
     { name: 'compact', args: '[focus]', help: 'Summarize the conversation so far to free up context', where: 'both' },
     { name: 'mode', args: '[ask|edits|auto|plan]', help: 'Set the session\'s permission mode', where: 'code' },
-    { name: 'model', args: '[name|default]', help: 'Switch this Claude Code session\'s model (compacts first if needed)', where: 'claude' },
+    { name: 'model', args: '[name|default]', help: 'Switch this Codepad session\'s model (compacts first if needed)', where: 'codepad' },
     { name: 'new', args: '', help: 'Start a new chat (in a session: a new session)', where: 'both' },
     { name: 'stop', args: '', help: 'Stop the reply or turn in progress', where: 'both' },
     { name: 'help', args: '', help: 'Show these commands', where: 'both' },
   ];
   const MODE_WORDS = { ask: 'default', default: 'default', edits: 'acceptEdits', 'accept-edits': 'acceptEdits', acceptedits: 'acceptEdits', 'auto-edit': 'acceptEdits', auto: 'allowAll', all: 'allowAll', allowall: 'allowAll', plan: 'plan' };
   const availableCommands = () =>
-    COMMANDS.filter((c) => c.where === 'both' || (c.where === 'code' && isCode()) || (c.where === 'claude' && isCode() && chat.origin !== 'terminal'));
+    COMMANDS.filter((c) => c.where === 'both' || (c.where === 'code' && isCode()) || (c.where === 'codepad' && isCode() && chat.origin !== 'terminal'));
 
   // Returns true when the text was a command handled here (nothing is sent as a message).
   async function runCommand(text) {
@@ -2388,7 +2388,7 @@ dialog .row { margin-top: 22px; }
         return true;
       }
       case 'compact':
-        // In a Claude Code or Note session, the agent compacts its own context: send it on.
+        // In a Codepad or Note session, the agent compacts its own context: send it on.
         if (isCode()) return false;
         if (!chat || !sendable(messages).live.length) { flashTray('Nothing to compact yet.'); return true; }
         if (running()) { flashTray('Wait for the reply to finish, or /stop it.'); return true; }
@@ -2508,12 +2508,12 @@ dialog .row { margin-top: 22px; }
     }
   }
 
-  // ------------------------------------------------------ Claude Code --
+  // ------------------------------------------------------ Codepad --
   function updateMode() {
     const code = isCode();
     document.body.classList.toggle('code-mode', code);
-    $('input').placeholder = code ? `Tell ${chat.origin === 'terminal' ? 'Note' : 'Claude Code'} what to do…` : 'Message your local model…';
-    // In a Claude Code session the header shows its folder instead of the project menu.
+    $('input').placeholder = code ? `Tell ${chat.origin === 'terminal' ? 'Note' : 'Codepad'} what to do…` : 'Message your local model…';
+    // In a Codepad session the header shows its folder instead of the project menu.
     // The project menu stays available in a session, so you can switch to a project's chats
     // directly; the session's folder is shown next to it (and in the session's own bar).
     $('project').hidden = false;
@@ -2533,7 +2533,7 @@ dialog .row { margin-top: 22px; }
     if ($('mdpanel').classList.contains('open')) loadMd();
   }
 
-  // The project a Claude Code session's folder is, when it's one of this PC's project folders.
+  // The project a Codepad session's folder is, when it's one of this PC's project folders.
   function codeProject() {
     if (!chat || chat.kind !== 'code' || !status || !status.projectsRoot) return '';
     const h = hostOf(chat.host);
@@ -2552,7 +2552,7 @@ dialog .row { margin-top: 22px; }
     const h = hostOf(chat.host);
     const terminal = chat.origin === 'terminal';
     const where = document.createElement('span');
-    where.append(terminal ? 'Note on ' : 'Claude Code on ', Object.assign(document.createElement('b'), { textContent: (h && h.name) || chat.hostName || chat.host }), ' in ');
+    where.append(terminal ? 'Note on ' : 'Codepad on ', Object.assign(document.createElement('b'), { textContent: (h && h.name) || chat.hostName || chat.host }), ' in ');
     where.appendChild(Object.assign(document.createElement('code'), { textContent: chat.cwd }));
     bar.appendChild(where);
     if (terminal) bar.appendChild(Object.assign(document.createElement('span'), { textContent: '· running in a terminal there ·' }));
@@ -2563,7 +2563,7 @@ dialog .row { margin-top: 22px; }
       off.className = 'off';
       off.textContent = terminal
         ? 'Closed: the terminal running this session has quit. Start note there to begin a new one.'
-        : 'Offline: start claude-remote on that computer to continue.';
+        : 'Offline: start its Codepad host to continue (see the README).';
       bar.appendChild(off);
     }
     return bar;
@@ -2576,7 +2576,7 @@ dialog .row { margin-top: 22px; }
     return {
       default: 'Asks before every file change and command.',
       acceptEdits: 'File changes in the folder are made without asking; commands still ask.',
-      allowAll: note ? "Note's Auto mode: a safety check decides, and safe actions run without asking." : 'File changes and commands in the folder run without asking. Anything outside the folder still asks.',
+      allowAll: note ? "Note's Auto mode: a safety check decides, and safe actions run without asking." : 'File changes in the folder and commands run without asking. File changes outside the folder still ask, and so do commands that plainly name a path outside it.',
       plan: 'Only plans: no changes until you approve the plan.',
       yolo: 'Everything runs without asking. Set in the terminal; pick another mode here to leave it.',
     }[mode] || '';
@@ -2595,7 +2595,7 @@ dialog .row { margin-top: 22px; }
     sel.onchange = () => setSessionMode(sel.value);
     return sel;
   }
-  // A Claude Code session's model (bridge/hosts.js setModel). Switching restarts Claude Code on
+  // A Codepad session's model (bridge/hosts.js setModel). Switching restarts Codepad on
   // the new model with the next message and keeps the conversation; one too long for the new
   // model is compacted first, on the current model.
   const sessionModels = () => (status && status.lmStudio && status.lmStudio.models) || [];
@@ -2614,7 +2614,7 @@ dialog .row { margin-top: 22px; }
     if (pending !== undefined) {
       sel.disabled = true;
       sel.title = `Compacting, then switching to ${pending || 'the default model'}…`;
-    } else sel.title = "This session's model. Switching restarts Claude Code on it with your next message and keeps the conversation; if the conversation is too long for it, it's compacted first.";
+    } else sel.title = "This session's model. Switching restarts Codepad on it with your next message and keeps the conversation; if the conversation is too long for it, it's compacted first.";
     sel.onchange = () => setSessionModel(sel.value);
     return sel;
   }
@@ -2626,7 +2626,7 @@ dialog .row { margin-top: 22px; }
   async function setSessionModel(model) {
     if (!isCode() || chat.origin === 'terminal') return;
     if ((chat.model || '') === model) { localInfo(`This session is already set to ${model || 'the default model'}.`); return; }
-    if (running()) { localInfo('Wait for Claude Code to finish (or stop it), then switch models.'); refreshCodeBar(); return; }
+    if (running()) { localInfo('Wait for Codepad to finish (or stop it), then switch models.'); refreshCodeBar(); return; }
     const before = chat.model;
     try {
       const r = await apiJson(`/api/chats/${chat.id}/model`, { method: 'POST', body: JSON.stringify({ model }) });
@@ -2722,6 +2722,9 @@ dialog .row { margin-top: 22px; }
   }
   const permQuestion = (name) => ({ Bash: 'Run this command?', Write: 'Create or overwrite this file?', Edit: 'Make this change?', WebFetch: 'Open this web page?', WebSearch: 'Search the web?' }[name] || `Use ${name}?`);
 
+  // What "for this session" covers, said on the button (see alwaysAllow in bridge/hosts.js).
+  const alwaysWhat = (b) => chat && chat.origin !== 'terminal' && !b.blockedPath && { Bash: 'all commands', Write: 'all file changes', Edit: 'all file changes' }[b.toolName];
+
   async function answerPermission(b, allow, always, card) {
     for (const btn of card.querySelectorAll('button')) btn.disabled = true;
     try {
@@ -2788,13 +2791,13 @@ dialog .row { margin-top: 22px; }
           const mk = (label, cls, fn) => { const x = document.createElement('button'); x.type = 'button'; x.textContent = label; if (cls) x.className = cls; x.onclick = fn; return x; };
           row.append(
             mk('Allow', 'primary', () => answerPermission(b, true, false, it.el)),
-            mk('Allow for this session', '', () => answerPermission(b, true, true, it.el)),
+            mk(alwaysWhat(b) ? `Allow ${alwaysWhat(b)} this session` : 'Allow for this session', '', () => answerPermission(b, true, true, it.el)),
             mk('Deny', '', () => answerPermission(b, false, false, it.el))
           );
           it.el.append(q, pre, row);
         } else {
           it.el.className = 'perm done';
-          const what = { allowed: b.always ? 'Allowed for this session' : 'Allowed', denied: 'Denied', expired: 'Not answered' }[b.state] || b.state;
+          const what = { allowed: b.always ? (alwaysWhat(b) ? `Allowed, with ${alwaysWhat(b)} this session` : 'Allowed for this session') : 'Allowed', denied: 'Denied', expired: 'Not answered' }[b.state] || b.state;
           it.el.textContent = `${what}: ${toolLine(b.toolName, b.input)}`;
           it.el.title = it.el.textContent;
         }
@@ -2831,8 +2834,8 @@ dialog .row { margin-top: 22px; }
     const first = startable.find((h) => h.online);
     sel.value = startable.some((h) => h.id === keep && h.online) ? keep : first ? first.id : '';
     $('cdHostHint').textContent = startable.length
-      ? 'To add another computer, run claude-remote on it (see the README).'
-      : 'No computers are connected. The PC starts one with the bridge; on others, run claude-remote.';
+      ? 'To add another computer, start a Codepad host on it (see the README).'
+      : 'No computers are connected. The PC starts one with the bridge; on others, start a Codepad host (see the README).';
     fillDirs();
   }
 
@@ -2874,7 +2877,7 @@ dialog .row { margin-top: 22px; }
     $('cdGo').disabled = !h || !h.online;
   }
   let lastDir = '';
-  let npForCode = false; // the New project dialog was opened from the Claude Code dialog
+  let npForCode = false; // the New project dialog was opened from the Codepad dialog
 
   function dirChanged() {
     if ($('cdDir').value !== NEW_FOLDER) { lastDir = $('cdDir').value; return; }
@@ -2951,7 +2954,7 @@ dialog .row { margin-top: 22px; }
 
   // --------------------------------------------------------- CLAUDE.md --
   let mdLoaded = '';
-  // The project whose CLAUDE.md the panel shows: the selected one, or a Claude Code session's folder.
+  // The project whose CLAUDE.md the panel shows: the selected one, or a Codepad session's folder.
   const mdProj = () => (isCode() ? codeProject() : project);
   const mdTargetProject = () => (mdScope === 'project' ? mdProj() : '');
 

@@ -58,7 +58,7 @@ To keep context small, the model has a **search tool** (`search_project`) that r
 What the model can and can't touch:
 - It can **read** files inside the selected project folder only. Paths outside it (`..\`, absolute paths, symlinks out) are refused.
 - It can't read `.env` files, private keys, certificates or similar secret files, and it skips folders like `.git`, `node_modules`, `bin`, `obj` and `venv`.
-- The only files it can **write** are CLAUDE.md files. To change code or run commands, start a **Claude Code** session instead (see below).
+- The only files it can **write** are CLAUDE.md files. To change code or run commands, start a **Codepad** session instead (see below).
 
 **Web access in chats.** Plain chats can search the web (`web_search`, through the same Exa key as Claude Code's WebSearch) and read web pages (`web_fetch`, in parts of about 12,000 characters). The model is told today's date, so it searches for current information.
 - Pages on the PC itself, your home network or your tailnet are refused, so a web page can't trick the model into reaching local services.
@@ -189,27 +189,29 @@ The reply cap covers thinking too. At 8,192 a long think, for example while weig
 
 ## Claude Code from the website
 
-The **Claude Code** button starts a Claude Code session on one of your computers. Your local model does the work, and you watch and steer it from the website, on any device. It's like Claude Code's own Remote Control, which only works with Anthropic's servers.
+The website calls these sessions **Codepad**; underneath, they are Claude Code. The **Codepad** button starts one on one of your computers. Your local model does the work, and you watch and steer it from the website, on any device. It's like Claude Code's own Remote Control, which only works with Anthropic's servers.
 
 - **How it runs:** a small program, `claude-remote`, runs Claude Code on that computer through the Claude Agent SDK. It connects **out** to your PC's bridge (through the Funnel address), so nothing needs to be opened on that computer. The PC starts its own copy with the bridge, for the folders in `Documents\Projects`.
 - **Projects:** on the PC, a session in a project folder belongs to that project.
-  - It's listed with the project's chats, tagged **Claude Code**.
+  - It's listed with the project's chats, tagged **Codepad**.
   - The header shows its folder instead of the project menu, and the **CLAUDE.md** button opens that project's file.
   - Claude Code reads the project's CLAUDE.md and the global one. If the project has none, a starter CLAUDE.md is created when the session starts, for Claude Code to fill in when you ask.
   - In the dialog, the selected project's folder is picked for you, and **+ New project…** creates one (folder plus starter CLAUDE.md).
-  - Sessions in other folders, or on other computers, are listed under **Claude Code sessions**.
+  - Sessions in other folders, or on other computers, are listed under **Codepad sessions**.
 - **Approvals:** each session has one of three modes, picked when you start it:
   - **Ask before every file change and command** (default): each one shows a card with **Allow**, **Allow for this session** or **Deny**.
   - **Allow file changes; ask before commands.**
   - **Allow file changes and commands (no approvals):** it works on its own. Use it in folders you don't mind it changing.
-  - In every mode, web searches and page reads never ask, reading files never asks, and anything outside the session's folder still asks.
+  - **Allow for this session** covers every later request of the same kind: all commands, or all file changes (the button says which). It lasts as long as the session, including after a model switch or a restart, and ends when you pick a permission mode. The rules Claude Code itself suggests aren't used, because they match only the exact same command.
+  - In every mode, web searches and page reads never ask, reading files in the folder never asks, and changing a file outside the session's folder always asks.
+  - Commands that name a path outside the folder ask too, but that check can't be complete: `cd .. && …` or a program the command starts can still reach outside once commands are allowed.
 - **Attachments:** the paperclip (or paste or drag) takes images, videos and any other file, up to 10 MB each and 25 MB per message. Images and video frames go to the model directly. Other files are saved in the session's folder under `uploads/` (never overwriting) and Claude Code is told where they are.
 - **Context meter:** shows how much of the context the session's last model call used. Right after a compaction it shows an estimate (`~`): Claude Code's count of what's left plus the system prompt and tools, which that count leaves out. The next call replaces it with the exact size. Claude Code compacts the session by itself one reply cap plus a reserve before the end: ~41k at 524k with the 32,768 cap (~483.5k), ~19k at 88k with the 16,384 cap (~68.7k). `CLAUDE_REMOTE_RESERVE_TOKENS` sets the reserve (default 8000 with a 192k+ context, else 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which LM Studio handles by silently cutting the middle of the conversation.
 - **Keeps working:** the session continues while the page is closed. The chat list shows an orange dot while it waits for you.
 - **Stop and resume:** **Stop** interrupts it. If that computer or the bridge restarts, the next message resumes the same session with its memory.
 - **Tools:** sessions get Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch, with the same model settings as `claude-local`.
 
-**Set up the PC** (once): `npm install --omit=optional` in the `host` folder, then restart the bridge. New project folders show up in the Claude Code dialog within a few seconds. The bridge window shows `Claude Code host "<name>" connected`. To turn it off, set `"codeHost": false` in `bridge/config.json`; `"codeHostName"` changes the name shown.
+**Set up the PC** (once): `npm install --omit=optional` in the `host` folder, then restart the bridge. New project folders show up in the Codepad dialog within a few seconds. The bridge window shows `Claude Code host "<name>" connected`. To turn it off, set `"codeHost": false` in `bridge/config.json`; `"codeHostName"` changes the name shown.
 
 **Add another computer.** It needs [Node.js](https://nodejs.org) 18.14+, Claude Code, and `claude-local` set up once (that saves the bridge address and token). Then run `claude-remote` in the folder you want to allow:
 - **Windows:** copy `cli\claude-remote.ps1` and `cli\claude-remote.cmd` next to `claude-local` (e.g. `%USERPROFILE%\.local\bin`).
@@ -342,7 +344,7 @@ The RTX 5070 Ti runs the 27B in LM Studio; the RX 6800 XT (which drives the scre
 - **Using it:**
   - **Website:** pick `qwen3.8-9b-heretic` in **Model**. Chats on the two models run at the same time; chats on the same model take turns.
   - **Note:** `note setup` (version 0.28.5 or newer) adds a second model, **Lite**; switch with `/model`. Note calls it `note-lite` and never sees the real name.
-  - **Claude Code sessions on the website:** pick the model in the session bar, next to the permission mode, or type `/model 9b` (`/model default` goes back). Claude Code fixes its model and context size when it starts, so the switch restarts the session's Claude Code on the new model with your next message and resumes the same conversation. If the conversation is past the point where Claude Code would compact on the new model (its context − ~23k), it's compacted first on the current model, shown as a `/compact` turn, and the switch happens when that finishes. For the 9B that point is ~42k tokens. To know the conversation's real size, each session tags its model calls (an `x-local-llm-chat` header) and the bridge records the size of the last one. `claude-local` in a terminal keeps using the 27B.
+  - **Codepad sessions on the website:** pick the model in the session bar, next to the permission mode, or type `/model 9b` (`/model default` goes back). Claude Code fixes its model and context size when it starts, so the switch restarts the session's Claude Code on the new model with your next message and resumes the same conversation. If the conversation is past the point where Claude Code would compact on the new model (its context − ~23k), it's compacted first on the current model, shown as a `/compact` turn, and the switch happens when that finishes. For the 9B that point is ~42k tokens. To know the conversation's real size, each session tags its model calls (an `x-local-llm-chat` header) and the bridge records the size of the last one. `claude-local` in a terminal keeps using the 27B.
   - It can't see images (no vision file).
 - **Measured on the 6800 XT:**
   - **Q6_K vs Q4_K_M** (measured 2026-11-26 with the game closed; the same 9 checks: math, a fact, JSON, a bug, logic, working code, a tool call, a code word hidden in ~20k tokens):

@@ -184,6 +184,40 @@ const compactPoint = (ctx) =>
 // 524k, after requests had stopped fitting at 491k.)
 const declaredContext = (ctx) => compactPoint(ctx) + Math.min(replyCap(ctx), 20000) + 13000;
 
+// "Allow for this session" covers the kind of action, not the exact command: Claude Code's own rule
+// for a command matches only that text, and the model words the next one differently. Anything
+// outside the session's folder still asks. The bridge keeps the list with the chat, so it lasts when
+// Claude Code restarts (a model switch, a bridge restart); changing the permission mode clears it.
+const allowKind = (tool) => (tool === 'Write' ? 'Edit' : tool);
+const allowSet = (list) => new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string').map(allowKind));
+
+// Claude Code names the path when a command reaches outside the folder (blockedPath), but not when a
+// file change does, so that is checked here. Returns the outside path, or null.
+function outsidePath(cwd, input) {
+  const p = input && (input.file_path || input.notebook_path);
+  if (typeof p !== 'string' || !p) return null;
+  const full = path.resolve(cwd, p);
+  // Follow links from the deepest folder that exists (a new file isn't there yet).
+  let base = full;
+  while (!fs.existsSync(base) && path.dirname(base) !== base) base = path.dirname(base);
+  let real = full;
+  try {
+    real = path.join(fs.realpathSync.native(base), path.relative(base, full));
+  } catch {}
+  const rel = path.relative(fs.realpathSync.native(cwd), real);
+  return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? full : null;
+}
+
+// Answers the requests already waiting that `ok` covers.
+function allowWaiting(s, ok) {
+  for (const [rid, p] of s.perms) {
+    if (p.blockedPath || !ok(p)) continue;
+    s.perms.delete(rid);
+    p.resolve({ behavior: 'allow', updatedInput: p.input });
+    send(s.chatId, { type: 'permission_resolved', requestId: rid, allow: true });
+  }
+}
+
 async function startSession(chatId, cmd) {
   const cwd = insideRoots(cmd.cwd);
   if (!cwd) throw new Error(`"${cmd.cwd}" is not inside the folders this computer allows (${ROOTS.join(', ')}).`);
@@ -211,7 +245,7 @@ async function startSession(chatId, cmd) {
 
   // `requested` is the model the website picked ('' = the bridge's default); a different one
   // means a restart (Claude Code fixes the model and context size when it starts).
-  const s = { chatId, cwd, ctx, model, requested: cmd.model || '', inbox: [], wake: null, perms: new Map(), q: null, closed: false, deltas: new Set(), seen: new Set(), turnAt: 0, commandFailed: false, mode: siteMode(cmd.permissionMode) };
+  const s = { chatId, cwd, ctx, model, requested: cmd.model || '', inbox: [], wake: null, perms: new Map(), q: null, closed: false, deltas: new Set(), seen: new Set(), turnAt: 0, commandFailed: false, mode: siteMode(cmd.permissionMode), allow: allowSet(cmd.alwaysAllow) };
   async function* input() {
     while (!s.closed) {
       while (s.inbox.length) yield s.inbox.shift();
@@ -244,10 +278,11 @@ async function startSession(chatId, cmd) {
       ...(cmd.resume ? { resume: cmd.resume } : {}),
       canUseTool: (toolName, toolInput, o) =>
         new Promise((resolve) => {
-          if (s.mode === 'allowAll' && !o.blockedPath) return resolve({ behavior: 'allow', updatedInput: toolInput });
+          const blockedPath = o.blockedPath || outsidePath(cwd, toolInput);
+          if ((s.mode === 'allowAll' || s.allow.has(allowKind(toolName))) && !blockedPath) return resolve({ behavior: 'allow', updatedInput: toolInput });
           const requestId = o.toolUseID || Math.random().toString(36).slice(2);
-          s.perms.set(requestId, { resolve, input: toolInput, suggestions: o.suggestions || [], blockedPath: o.blockedPath || null });
-          send(chatId, { type: 'permission_request', requestId, toolName, input: short(toolInput, 4000), blockedPath: o.blockedPath || undefined });
+          s.perms.set(requestId, { resolve, toolName, input: toolInput, suggestions: o.suggestions || [], blockedPath });
+          send(chatId, { type: 'permission_request', requestId, toolName, input: short(toolInput, 4000), blockedPath: blockedPath || undefined });
           o.signal.addEventListener('abort', () => {
             if (s.perms.delete(requestId)) resolve({ behavior: 'deny', message: 'Cancelled.' });
           });
@@ -486,16 +521,10 @@ async function handleCommand(cmd) {
         const mode = siteMode(cmd.mode);
         if (s) {
           s.mode = mode;
+          s.allow.clear();
           await s.q.setPermissionMode(sdkMode(mode));
           // Commands already waiting for approval follow the new mode too.
-          if (mode === 'allowAll') {
-            for (const [rid, p] of s.perms) {
-              if (p.blockedPath) continue;
-              s.perms.delete(rid);
-              p.resolve({ behavior: 'allow', updatedInput: p.input });
-              send(id, { type: 'permission_resolved', requestId: rid, allow: true });
-            }
-          }
+          if (mode === 'allowAll') allowWaiting(s, () => true);
         }
         send(id, { type: 'mode', mode });
         break;
@@ -522,6 +551,7 @@ async function handleCommand(cmd) {
           s.mode = siteMode(cmd.permissionMode);
           await s.q.setPermissionMode(sdkMode(s.mode)).catch(() => {});
         }
+        s.allow = allowSet(cmd.alwaysAllow);
         s.push(messageContent(s, cmd));
         break;
       }
@@ -530,9 +560,16 @@ async function handleCommand(cmd) {
         const p = s && s.perms.get(cmd.requestId);
         if (!p) return send(id, { type: 'permission_resolved', requestId: cmd.requestId, allow: false, stale: true });
         s.perms.delete(cmd.requestId);
-        if (cmd.allow)
-          p.resolve({ behavior: 'allow', updatedInput: p.input, ...(cmd.always && p.suggestions.length ? { updatedPermissions: p.suggestions } : {}) });
-        else p.resolve({ behavior: 'deny', message: cmd.message || 'The user denied this from the website.' });
+        if (cmd.allow) {
+          // Outside the folder, only what Claude Code suggests for that path is allowed, for this session.
+          const rules = cmd.always && p.blockedPath ? p.suggestions.map((r) => ({ ...r, destination: 'session' })) : [];
+          p.resolve({ behavior: 'allow', updatedInput: p.input, ...(rules.length ? { updatedPermissions: rules } : {}) });
+          if (cmd.always && !p.blockedPath) {
+            const kind = allowKind(p.toolName);
+            s.allow.add(kind);
+            allowWaiting(s, (w) => allowKind(w.toolName) === kind);
+          }
+        } else p.resolve({ behavior: 'deny', message: cmd.message || 'The user denied this from the website.' });
         send(id, { type: 'permission_resolved', requestId: cmd.requestId, allow: !!cmd.allow, always: !!cmd.always });
         break;
       }
