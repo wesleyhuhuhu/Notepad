@@ -173,19 +173,22 @@ async function modelInfo(requested) {
 // so a smaller model doesn't compact far earlier. CLAUDE_REMOTE_MAX_OUTPUT_TOKENS overrides it.
 const replyCap = (ctx) => Number(process.env.CLAUDE_REMOTE_MAX_OUTPUT_TOKENS) || (ctx >= 196608 ? 32768 : 16384);
 
+// Sessions should compact at (real context − reply cap − reserve), so the next request always has room
+// for a full reply. The reserve covers Claude Code's own guess at the size of new tool results: 8k with
+// a 192k+ context, where files read are bigger, else 3k. CLAUDE_REMOTE_RESERVE_TOKENS overrides it.
+const compactPoint = (ctx) =>
+  ctx - replyCap(ctx) - (Number(process.env.CLAUDE_REMOTE_RESERVE_TOKENS) || (ctx >= 196608 ? 8000 : 3000));
+// Claude Code compacts at (declared context − min(reply cap, 20,000) − 13,000): it never counts more
+// than 20,000 of the reply cap. So the context to declare is worked back from the point we want.
+// Checked in Claude Code 2.1.291. (With the 32,768 cap, declaring ctx + 10,000 compacted at 501k of
+// 524k, after requests had stopped fitting at 491k.)
+const declaredContext = (ctx) => compactPoint(ctx) + Math.min(replyCap(ctx), 20000) + 13000;
+
 async function startSession(chatId, cmd) {
   const cwd = insideRoots(cmd.cwd);
   if (!cwd) throw new Error(`"${cmd.cwd}" is not inside the folders this computer allows (${ROOTS.join(', ')}).`);
   const { model, ctx } = await modelInfo(cmd.model);
-  // Claude Code auto-compacts at (declared context − reply cap − ~13k it reserves). Telling it the
-  // window is a little larger than the model's real `ctx` shrinks that reserve, so sessions compact
-  // later — without loading more, so no speed or VRAM cost. The real limit is still `ctx`: a turn
-  // that overflows it isn't rejected, LM Studio silently cuts the middle of the conversation
-  // ("truncateMiddle"), so keep the extra modest. RESERVE is the margin left beyond the reply cap once
-  // compaction triggers. Default 3k: with an 88k context that compacts at ~68.7k, and the worst case
-  // (68.7k sent + a full 16,384-token reply) is ~85k; at 262k with the 32,768 cap it compacts at ~226k (worst case ~259k). Raise it if replies get cut off.
-  const RESERVE = Number(process.env.CLAUDE_REMOTE_RESERVE_TOKENS) || 3000;
-  const overDeclare = Math.max(0, Math.min(10000, 13000 - RESERVE));
+  const declared = declaredContext(ctx);
   const env = {
     ...process.env,
     ANTHROPIC_BASE_URL: BRIDGE,
@@ -197,7 +200,7 @@ async function startSession(chatId, cmd) {
     ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
     ANTHROPIC_SMALL_FAST_MODEL: model,
     CLAUDE_CODE_SUBAGENT_MODEL: model,
-    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(ctx + overDeclare),
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(declared),
     CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(replyCap(ctx)),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     CLAUDE_AGENT_SDK_CLIENT_APP: 'local-llm-claude-remote/1.0',
@@ -208,7 +211,7 @@ async function startSession(chatId, cmd) {
 
   // `requested` is the model the website picked ('' = the bridge's default); a different one
   // means a restart (Claude Code fixes the model and context size when it starts).
-  const s = { chatId, cwd, ctx, model, requested: cmd.model || '', inbox: [], wake: null, perms: new Map(), q: null, closed: false, deltas: new Set(), mode: siteMode(cmd.permissionMode) };
+  const s = { chatId, cwd, ctx, model, requested: cmd.model || '', inbox: [], wake: null, perms: new Map(), q: null, closed: false, deltas: new Set(), seen: new Set(), turnAt: 0, commandFailed: false, mode: siteMode(cmd.permissionMode) };
   async function* input() {
     while (!s.closed) {
       while (s.inbox.length) yield s.inbox.shift();
@@ -217,6 +220,8 @@ async function startSession(chatId, cmd) {
     }
   }
   s.push = (content) => {
+    s.turnAt = Date.now();
+    s.commandFailed = false;
     s.inbox.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
     if (s.wake) s.wake();
   };
@@ -260,7 +265,7 @@ async function startSession(chatId, cmd) {
     // A session closed to switch models carries on in its replacement: nothing ended.
     if (!s.retired) send(chatId, { type: 'ended' });
   });
-  log(`Session ${chatId} started in ${cwd} on ${model} (${ctx} context, ${replyCap(ctx)} reply cap)${cmd.resume ? ' (resumed)' : ''}`);
+  log(`Session ${chatId} started in ${cwd} on ${model} (${ctx} context, ${replyCap(ctx)} reply cap, compacts at ~${compactPoint(ctx)})${cmd.resume ? ' (resumed)' : ''}`);
   return s;
 }
 
@@ -350,7 +355,8 @@ async function pump(s) {
         else if (m.subtype === 'api_retry') send(id, { type: 'status', text: `Retrying the model (attempt ${m.attempt})…` });
         else if (m.subtype === 'compact_boundary') {
           send(id, { type: 'status', text: 'Compacted the conversation to free up context.' });
-          send(id, { type: 'compacted' });
+          const c = m.compact_metadata || {};
+          send(id, { type: 'compacted', before: c.pre_tokens, after: c.post_tokens });
         }
         break;
       case 'stream_event': {
@@ -378,6 +384,13 @@ async function pump(s) {
         break;
       }
       case 'assistant': {
+        // After compacting, Claude Code sends the command output it kept (such as an earlier failed
+        // /compact) once more, with its original time and id. Showing it again would look like the
+        // result of this turn.
+        const old = Date.parse(m.timestamp) < s.turnAt || s.seen.has(m.uuid);
+        s.seen.add(m.uuid);
+        if (m.local_command_source && old) break;
+        if (m.local_command_outcome && m.local_command_outcome.kind === 'failed') s.commandFailed = true;
         const streamed = s.deltas.has(m.message.id);
         for (const b of m.message.content || []) {
           if (b.type === 'tool_use') send(id, { type: 'tool_use', toolId: b.id, name: b.name, input: short(b.input, 4000) });
@@ -408,6 +421,8 @@ async function pump(s) {
           turns: m.num_turns,
           durationMs: m.duration_ms,
           isError: !!m.is_error,
+          // A command such as /compact that failed: Claude Code still reports the turn as a success.
+          commandFailed: s.commandFailed || undefined,
           text: typeof m.result === 'string' ? short(m.result, 500) : '',
           stats: {
             tokens,

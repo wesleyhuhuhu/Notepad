@@ -12,7 +12,7 @@
     claude-local --all-tools             every Claude Code tool (~16.5k tokens of setup instead of ~5.3k)
     claude-local --context 32768         tell Claude Code a smaller context than the loaded model's
     claude-local --max-output 12000      longest reply, thinking included (default: 32768 with a 192k+ context, else 16384)
-    claude-local --reserve 3000          tokens kept free before auto-compaction (default 3000; lower compacts later)
+    claude-local --reserve 3000          tokens kept free before auto-compaction (default 8000 with a 192k+ context, else 3000; lower compacts later)
     claude-local --setup                 change the saved address or token
 
   If PowerShell blocks the script, run claude-local.cmd instead, or:
@@ -25,7 +25,7 @@ $cfgFile = Join-Path $cfgDir 'config.json'
 $coreTools = 'Bash,Edit,Glob,Grep,Read,Write,WebFetch,WebSearch'
 
 # --- our own options (double-dash, so they never clash with claude's short flags) ---
-$setup = $false; $allTools = $false; $context = 0; $maxOutput = 0; $reserve = 3000
+$setup = $false; $allTools = $false; $context = 0; $maxOutput = 0; $reserve = 0
 $pass = New-Object System.Collections.Generic.List[string]
 for ($i = 0; $i -lt $args.Count; $i++) {
   switch ($args[$i]) {
@@ -97,15 +97,15 @@ try {
   $env:ANTHROPIC_AUTH_TOKEN = $cfg.token
   Remove-Item Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue
   foreach ($v in $modelVars) { Set-Item "Env:$v" $model }
-  # Declare a little more than the real context so Claude Code's ~13k auto-compact reserve shrinks
-  # to $reserve (default 3k), compacting later. The real model limit is still $ctx, so keep it modest;
-  # a turn that overflows $ctx makes LM Studio silently cut the middle of the conversation. See host/claude-remote.mjs.
-  $over = [Math]::Max(0, [Math]::Min(10000, 13000 - $reserve))
-  $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "$($ctx + $over)"
   # Reply cap (thinking included): 32768 with a 192k+ context, else 16384, which leaves room for long
-  # thinking. Auto-compact fires at about ctx - maxOutput - reserve.
+  # thinking.
   if (-not $maxOutput) { $maxOutput = if ($ctx -ge 196608) { 32768 } else { 16384 } }
   $env:CLAUDE_CODE_MAX_OUTPUT_TOKENS = "$maxOutput"
+  # Compact at (real context - reply cap - reserve). Claude Code compacts at (declared context -
+  # min(reply cap, 20000) - 13000), so the context to declare is worked back from that. See
+  # declaredContext in host/claude-remote.mjs.
+  if (-not $reserve) { $reserve = if ($ctx -ge 196608) { 8000 } else { 3000 } }
+  $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "$($ctx - $maxOutput - $reserve + [Math]::Min($maxOutput, 20000) + 13000)"
   if ($ctx - $maxOutput - $reserve -lt 10000) {
     Write-Host ("A {0:N0}-token context leaves Claude Code almost no room before it compacts. It works best with 32k or more." -f $ctx) -ForegroundColor Yellow
   }

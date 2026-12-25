@@ -1557,6 +1557,23 @@ function fixAnthropicUsage(u, promptEstimate) {
   return true;
 }
 
+// Basalt refuses a request whose prompt + max_tokens passes the context, in its own words. Claude Code
+// recovers by itself, but only from Anthropic's wording: it asks again for a shorter reply when there
+// is some room left, or compacts when there isn't. It needs 4,000 tokens for a shorter reply.
+function contextOverflow(status, text) {
+  if (status !== 400 || !/exceeds the context/i.test(text)) return null;
+  const n = (re) => Number((text.match(re) || [])[1]) || 0;
+  const prompt = n(/prompt \((\d+) tokens\)/i);
+  const max = n(/max tokens \((\d+)\)/i);
+  const ctx = n(/the context \((\d+)\)/i);
+  if (!prompt || !ctx) return null;
+  const message =
+    max && ctx - prompt >= 4000
+      ? `input length and \`max_tokens\` exceed context limit: ${prompt} + ${max} > ${ctx}, decrease input length or \`max_tokens\` and try again`
+      : `prompt is too long: ${prompt} tokens > ${ctx} maximum`;
+  return { type: 'error', error: { type: 'invalid_request_error', message } };
+}
+
 async function handleAnthropic(req, res, route) {
   const body = await readJson(req, 64 * 1024 * 1024);
   const known = (await listModels().catch(() => [])).map((m) => m.id);
@@ -1611,7 +1628,9 @@ async function handleAnthropic(req, res, route) {
   }
   if (!upstream.ok) {
     const text = await upstream.text().catch(() => '');
-    log(`Claude Code: LM Studio returned ${upstream.status}: ${text.slice(0, 300)}`);
+    log(`Claude Code: ${basalt.has(model) ? 'Basalt' : 'LM Studio'} returned ${upstream.status}: ${text.slice(0, 300)}`);
+    const overflow = contextOverflow(upstream.status, text);
+    if (overflow) return json(res, 400, overflow);
     res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') || 'application/json' });
     return res.end(text);
   }

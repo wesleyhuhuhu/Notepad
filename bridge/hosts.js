@@ -221,9 +221,9 @@ module.exports = function createHosts(d) {
   // the same conversation (from the next message). If the conversation is past the point where
   // Claude Code would compact on the new model, it is compacted on the current model first, as
   // its own turn, and the switch happens when that turn finishes.
-  // Claude Code compacts at about context − reply cap − 3,000 (claude-remote's reserve). The cap is
-  // 32,768 with a 192k+ context, else 16,384 (host/claude-remote.mjs replyCap).
-  const compactMargin = (ctx) => (ctx >= 196608 ? 32768 : 16384) + 3000;
+  // Claude Code compacts at about context − reply cap − reserve: 32,768 and 8,000 with a 192k+
+  // context, else 16,384 and 3,000 (host/claude-remote.mjs compactPoint).
+  const compactMargin = (ctx) => (ctx >= 196608 ? 32768 + 8000 : 16384 + 3000);
 
   // How big the conversation is now: the size of its last model call (recorded by the bridge
   // from the call itself, server.js handleAnthropic) or what the latest turn reported, whichever
@@ -369,6 +369,10 @@ module.exports = function createHosts(d) {
       // Claude Code compacted the conversation: the last call's size no longer applies.
       chat.lastPrompt = undefined;
       if (turn && turn.ctx) turn.ctx = undefined;
+      if (ev.before > 0 && ev.after > 0) {
+        const k = (n) => (n < 1000 ? String(Math.round(n)) : `${Math.round(n / 1000)}k`);
+        info(chat, `Conversation compacted: about ${k(ev.before)} → ${k(ev.after)} tokens. The model now works from a summary of the older messages.`);
+      }
       chats.saveSoon(chat);
       return;
     }
@@ -436,7 +440,7 @@ module.exports = function createHosts(d) {
         Object.assign(out, { result: turn.result });
         chats.emit(chat, out);
         if (chat.run) chats.endRun(chat, stopping ? 'stopped' : ev.isError ? 'error' : 'done', ev.isError && !stopping ? ev.text || ev.subtype : undefined);
-        compactDone(chat, turn.id, !stopping && !ev.isError);
+        compactDone(chat, turn.id, !stopping && !ev.isError && !ev.commandFailed);
         return;
       }
       case 'error':
