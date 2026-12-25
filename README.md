@@ -46,7 +46,7 @@ Documents\Projects\
     CLAUDE.md
 ```
 
-- **Pick a project** in the menu at the top of the site. Its chats are listed on the left; **New chat** starts another one in that project.
+- **Pick a project** in the menu at the top of the site. Chats that aren't in a project are under **General Chats**, the menu's first section. A project's chats are listed on the left; **New chat** starts another one in that project.
 - **New project…** in that menu creates the folder plus a starter CLAUDE.md (Overview, Tech stack, Structure, Commands, Conventions, Notes).
 - **Generate project notes from code**: the model lists the project's files, reads the README and main source files, and writes the CLAUDE.md. Use it on existing projects, and again later to refresh it.
 - On every message the model gets the global CLAUDE.md plus the selected project's. Ask it to "remember" something and it decides which file it belongs in (project facts → project file, things about you → global).
@@ -333,7 +333,7 @@ The RTX 5070 Ti runs the 27B in LM Studio; the RX 6800 XT (which drives the scre
 - **Where:** `amd\llama.cpp\` (the [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases) `llama-bXXXXX-bin-win-vulkan-x64.zip`, unzipped) and `amd\models\`. The `amd` folder isn't in git.
 - **How it starts:** the bridge starts it (hidden, port 1235, local only) and checks it every 30 s, starting it again if it stops. Restarting the bridge restarts it too (~20 s to load); one that's already running is reused. Its output goes to `bridge\logs\second-model.log`. The card is found by name (`"gpu": "6800 XT"`), so device numbering doesn't matter.
 - **Loading and unloading:** it isn't in LM Studio, so LM Studio's eject button doesn't apply. Instead:
-  - **Website:** the **Load / Unload** button next to the Model menu shows its state. **Settings** has the same button, plus **auto-unload** after 10 min, 30 min, 1 hour or 2 hours unused.
+  - **Website:** **Settings** shows its state, with a **Load / Unload** button and **auto-unload** after 10 min, 30 min, 1 hour or 2 hours unused. Picking it in the model menu at the top loads it too.
   - **On the PC:**
     - `.\second-model.ps1` shows its state.
     - `.\second-model.ps1 off` unloads it, e.g. before a game.

@@ -30,6 +30,8 @@
   --ring: 0 0 0 3px rgb(91 92 240 / .2);
   --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23646a7e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --radius: 14px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 12.5 5 5L19.5 7'/%3E%3C/svg%3E");
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
 }
@@ -80,7 +82,22 @@ body {
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: none; box-shadow: var(--ring); }
-input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+/* Checkboxes: the tick draws itself from left to right. */
+input[type=checkbox] {
+  appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer;
+  display: inline-grid; place-items: center; border: 1.5px solid var(--border-strong); border-radius: 6px;
+  background: var(--panel); background-origin: border-box; transition: border-color .15s, box-shadow .15s, transform .15s var(--ease);
+}
+input[type=checkbox]::before {
+  content: ""; width: 12px; height: 12px; background: var(--accent-text); clip-path: inset(0 100% 0 0);
+  -webkit-mask: var(--tick) center / contain no-repeat; mask: var(--tick) center / contain no-repeat;
+  transition: clip-path .22s var(--ease);
+}
+input[type=checkbox]:checked { border-color: transparent; background-image: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+input[type=checkbox]:checked::before { clip-path: inset(0); }
+input[type=checkbox]:hover:not(:disabled), label:hover > input[type=checkbox]:not(:disabled) { border-color: var(--accent); }
+input[type=checkbox]:active:not(:disabled) { transform: scale(.9); }
+input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 
 button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -101,11 +118,17 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 button.ghost:hover { background: var(--chip); color: var(--text); }
 button:disabled { opacity: .5; cursor: default; filter: none; }
 
-select.pretty, #project, .field select, .codebar select {
-  appearance: none; -webkit-appearance: none;
-  background: var(--panel) var(--chev) no-repeat right 9px center / 15px;
-  padding-right: 30px !important; cursor: pointer;
-}
+button.danger { background: color-mix(in srgb, var(--bad) 86%, #000); border-color: transparent; color: #fff; }
+button.danger:hover { background: color-mix(in srgb, var(--bad) 74%, #000); }
+
+/* Dropdowns: a button and a menu in the site's style, over a hidden <select> (dress() in the script). */
+.pickbox { display: inline-flex; min-width: 0; max-width: 100%; }
+.pick { min-width: 0; justify-content: flex-start; font-weight: 500; }
+.pick:hover, .pick[aria-expanded="true"] { background: var(--panel); border-color: color-mix(in srgb, var(--accent) 40%, var(--border-strong)); }
+.pick .now { flex: 1; min-width: 0; text-align: left; }
+.pick .now span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.pick .chev { width: 14px; height: 14px; color: var(--muted); transition: transform .2s var(--ease); }
+.pick[aria-expanded="true"] .chev { transform: rotate(180deg); }
 
 /* -------------------------------------------------------------- header -- */
 header {
@@ -123,11 +146,17 @@ header {
 }
 .logo svg { width: 18px; height: 18px; }
 header h1 { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -.015em; white-space: nowrap; }
+/* The project button. Its width is fixed, so switching projects doesn't shift the header. */
 #project {
-  min-width: 0; max-width: 240px; height: 36px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 10px;
-  font-weight: 550; font-size: 14px; box-shadow: var(--shadow-sm);
+  flex: 0 1 210px; min-width: 0; height: 36px; padding: 0 11px; justify-content: flex-start; gap: 8px;
+  font-weight: 550; box-shadow: var(--shadow-sm);
 }
-#project:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border-strong)); }
+#project:hover, #project[aria-expanded="true"] { background: var(--panel); border-color: color-mix(in srgb, var(--accent) 40%, var(--border-strong)); }
+#project .now { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+#project .now svg { width: 16px; height: 16px; color: var(--accent); }
+#project .now span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#project .chev { width: 14px; height: 14px; color: var(--muted); transition: transform .2s var(--ease); }
+#project[aria-expanded="true"] .chev { transform: rotate(180deg); }
 .where {
   min-width: 0; max-width: 340px; height: 36px; padding: 0 12px; display: inline-flex; align-items: center;
   border: 1px solid var(--border); border-radius: 10px; background: var(--chip);
@@ -146,48 +175,97 @@ button.status:hover, button.status[aria-expanded="true"] { color: var(--text); b
 .status .chev { width: 13px; height: 13px; flex: none; margin-left: auto; transition: transform .15s; }
 .status[aria-expanded="true"] .chev { transform: rotate(180deg); }
 
-/* The model menu, opened from the status chip. */
+/* The menus under the header: models (from the status chip) and projects. */
 .modelmenu {
   position: fixed; z-index: 40; width: min(390px, calc(100vw - 16px)); max-height: 70vh; overflow-y: auto; padding: 5px;
   background: var(--panel); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow-lg);
-  animation: pop .12s ease-out;
+  transform-origin: 40px 0; transition: opacity .15s, transform .18s var(--ease), display .15s allow-discrete;
 }
-.modelmenu[hidden] { display: none; }
+.modelmenu[hidden] { opacity: 0; transform: translateY(-6px) scale(.97); pointer-events: none; }
+@starting-style { .modelmenu:not([hidden]) { opacity: 0; transform: translateY(-6px) scale(.97); } }
 .modelmenu button {
   display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 48px; padding: 8px 12px;
   border: 0; border-radius: 9px; background: transparent; box-shadow: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
-.modelmenu button:hover:not([aria-disabled="true"]), .modelmenu button:focus-visible { background: var(--accent-soft); outline: none; }
+.modelmenu button:hover:not([aria-disabled="true"]), .modelmenu button:focus-visible { background: var(--chip); }
+.modelmenu button:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.modelmenu button[aria-checked="true"], .modelmenu button[aria-checked="true"]:hover:not([aria-disabled="true"]) { background: var(--accent-soft); }
 .modelmenu button[aria-disabled="true"] { cursor: default; opacity: .6; }
-.modelmenu .mm { flex: 1; min-width: 0; }
+.modelmenu .mm { flex: 1; min-width: 0; white-space: normal; }
 .modelmenu .mm b { display: block; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.35; }
 .modelmenu .mm small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 1px; }
 .modelmenu .mm small.fit { color: var(--warn); }
 .modelmenu .tick { width: 17px; height: 17px; flex: none; color: var(--accent); }
+/* Projects: General Chats and New project stay put; the projects between them scroll. */
+.projmenu { display: flex; flex-direction: column; width: min(300px, calc(100vw - 16px)); max-height: min(70vh, 560px); padding: 0; overflow: hidden; }
+.projmenu .sec { flex: none; padding: 5px; }
+.projmenu .sec + .sec { border-top: 1px solid var(--border); }
+.projmenu .sec.list { flex: 0 1 auto; min-height: 0; padding-top: 0; overflow: hidden auto; overscroll-behavior: contain; }
+.projmenu .head { position: sticky; top: 0; z-index: 2; padding: 11px 12px 5px; background: var(--panel); font-size: 11px; font-weight: 650; color: var(--faint); letter-spacing: .07em; text-transform: uppercase; }
+.projmenu .none { padding: 4px 12px 10px; font-size: 13px; color: var(--muted); }
+.pickmenu { width: auto; max-height: none; overscroll-behavior: contain; }
+.pickmenu.up { transform-origin: 40px 100%; }
+.pickmenu button { min-height: 40px; padding: 7px 12px; }
+.pickmenu .mm b { font-weight: 550; }
+.pickmenu button.act { color: var(--accent); }
+.projmenu button { min-height: 44px; padding: 6px 12px; }
+.projmenu button > svg:first-child { width: 18px; height: 18px; color: var(--muted); transition: color .2s; }
+.projmenu button[aria-checked="true"] > svg:first-child { color: var(--accent); }
+.projmenu button.new { min-height: 40px; color: var(--accent); font-size: 13.5px; font-weight: 600; }
+.projmenu button.new > svg:first-child { color: inherit; }
+/* Choosing: the highlight glides from the old choice to the new one, then the menu closes. */
+.modelmenu button { position: relative; z-index: 1; }
+.modelmenu .glide { position: absolute; left: 0; top: 0; z-index: 0; border-radius: 9px; background: var(--accent-soft); pointer-events: none; }
+.modelmenu.picking button { background: transparent !important; }
 .modelmenu .foot { margin: 4px 0 0; padding: 8px 12px 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; line-height: 1.45; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; transition: background-color .3s, box-shadow .3s; }
+.dot.busy { animation: pulse 1.2s ease-in-out infinite; }
 .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
 .dot.bad { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent); }
 .dot.warn { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
 header .actions { display: flex; gap: 4px; margin-left: auto; flex: none; }
 
 /* -------------------------------------------------------------- layout -- */
-.layout { flex: 1; display: flex; min-height: 0; }
+.layout { flex: 1; display: flex; min-height: 0; overflow-x: clip; }
 .chat-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.chat-col.drag { outline: 2px dashed var(--accent); outline-offset: -10px; border-radius: 18px; }
+.chat-col { outline: 2px dashed transparent; outline-offset: -2px; border-radius: 18px; transition: outline-color .15s, outline-offset .2s var(--ease), background-color .15s; }
+.chat-col.drag { outline-color: var(--accent); outline-offset: -10px; background-color: color-mix(in srgb, var(--accent) 5%, transparent); }
 .msgwrap { flex: 1; min-height: 0; position: relative; display: flex; }
-#messages { flex: 1; overflow-y: auto; padding: 32px 20px 12px; overscroll-behavior: contain; }
-#jump {
-  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
-  border-radius: 999px; padding: 6px 16px; font-size: 13px; box-shadow: var(--shadow);
+#messages { flex: 1; overflow-y: auto; padding: 32px 20px 12px; overscroll-behavior: contain; transition: opacity .15s; }
+/* Text fades out just above the message box instead of being cut off. */
+.msgwrap::after {
+  content: ""; position: absolute; left: 0; right: 14px; bottom: 0; height: 22px; pointer-events: none;
+  background: linear-gradient(to top, var(--bg), transparent);
 }
+/* While another chat loads: this one dims, and after a moment a line runs along the top. */
+body.opening #messages { opacity: .5; transition-delay: .12s; }
+.msgwrap::before {
+  content: ""; position: absolute; top: 0; left: 0; z-index: 2; width: 34%; height: 2px; border-radius: 2px; opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent);
+}
+body.opening .msgwrap::before { animation: sweep 1.1s ease-in-out .15s infinite; }
+@keyframes sweep { from { opacity: 1; left: -34%; } to { opacity: 1; left: 100%; } }
+#jump {
+  position: absolute; left: 50%; bottom: 14px; z-index: 1; transform: translateX(-50%);
+  border-radius: 999px; padding: 6px 16px; font-size: 13px; box-shadow: var(--shadow);
+  transition: background-color .15s, opacity .18s, transform .22s var(--ease), display .18s allow-discrete;
+}
+/* Scrolled up while a reply is still being written below. */
+#jump.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 #jump:active { transform: translateX(-50%) translateY(1px); }
-#jump[hidden] { display: none; }
+#jump[hidden] { opacity: 0; transform: translateX(-50%) translateY(10px); pointer-events: none; }
+@starting-style { #jump:not([hidden]) { opacity: 0; transform: translateX(-50%) translateY(10px); } }
 .inner { max-width: 800px; margin: 0 auto; }
 
 /* ------------------------------------------------------------ messages -- */
-.msg { margin: 0 0 28px; }
+.msg { margin: 0 0 28px; transition: opacity .5s; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+/* Only messages that arrive while you watch; opening a chat shows it as it is. */
+.msg.enter { animation: rise .3s var(--ease); }
+.msg.user.enter { animation: none; }
+.msg.user.enter .bubble { transform-origin: 100% 100%; animation: sent .32s var(--ease); }
+.msg.user.enter .when { animation: rise .3s .12s var(--ease) both; }
+@keyframes sent { from { opacity: 0; transform: translateY(18px) scale(.94); } }
 .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
 .msg.user .bubble {
   background: var(--user-bubble); padding: 10px 16px; border-radius: 20px 20px 6px 20px;
@@ -230,6 +308,8 @@ header .actions { display: flex; gap: 4px; margin-left: auto; flex: none; }
   border-color: color-mix(in srgb, var(--pre-text) 18%, transparent);
 }
 .copy-code.copied { color: var(--accent); }
+.copy-code.copied svg { animation: tick .3s var(--ease); }
+@keyframes tick { from { opacity: 0; transform: scale(.4); } }
 code, pre, kbd, textarea#mdtext, .blk-tool, .slashpop b { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
 .body pre code { font-size: 1em; }
 .body :not(pre) > code {
@@ -277,14 +357,21 @@ details.reasoning div {
 .msg.summary details {
   border: 1px dashed var(--border-strong); border-radius: var(--radius); padding: 10px 14px; background: var(--panel);
 }
-.msg.summary summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 500; user-select: none; }
+.msg.summary summary::-webkit-details-marker, .blk-tool summary::-webkit-details-marker { display: none; }
+.msg.summary summary::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 2px; border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform .2s var(--ease);
+}
+.msg.summary details[open] > summary::before { transform: rotate(45deg); }
+.msg.summary summary { list-style: none; cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 500; user-select: none; }
 .msg.summary .body { margin-top: 10px; font-size: 14px; }
 .msg.info { text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .msg.info span { display: inline-block; max-width: 100%; padding: 6px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--chip); }
 .ctx { display: inline-flex; align-items: center; gap: 8px; cursor: default; font-variant-numeric: tabular-nums; }
 .ctx[hidden] { display: none; }
-.ctx .bar { width: 72px; height: 6px; border-radius: 999px; background: var(--chip); border: 1px solid var(--border); overflow: hidden; }
-.ctx .bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .3s; }
+.ctx .bar { flex: none; width: 72px; height: 6px; border-radius: 999px; background: var(--chip); border: 1px solid var(--border); overflow: hidden; }
+.ctx .bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .5s var(--ease); }
+.ctx.busy .bar { animation: pulse 1.2s ease-in-out infinite; }
 .ctx.warn .bar i { background: var(--warn); }
 .ctx.full .bar i { background: var(--bad); }
 .linkbtn { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font-size: inherit; font-weight: 500; line-height: inherit; }
@@ -294,8 +381,16 @@ dialog .hint-top { font-size: 13.5px; color: var(--muted); margin: -4px 0 18px; 
 .notice { color: var(--muted); font-size: 13px; font-style: italic; margin-bottom: 8px; }
 .gen { color: var(--muted); font-size: 12.5px; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
 /* The live status (reading / thinking / writing, tokens, tok/s) sits right above the message box. */
-.livebar { margin-bottom: 6px; padding: 0 4px; }
-.livebar[hidden] { display: none; }
+.livebar {
+  height: 20px; margin-bottom: 6px; padding: 0 4px; white-space: nowrap;
+  transition: opacity .18s, height .22s var(--ease), margin .22s var(--ease), display .22s allow-discrete;
+}
+.livebar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.livebar[hidden] { opacity: 0; height: 0; margin-bottom: 0; }
+@starting-style { .livebar:not([hidden]) { opacity: 0; height: 0; margin-bottom: 0; } }
+/* Waiting for you, not working. */
+.livebar.wait { color: var(--warn); font-weight: 500; }
+.livebar.wait::before { background: var(--warn); }
 .gen::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-2)); animation: pulse 1.2s ease-in-out infinite; flex: none; }
 .stats { color: var(--faint); font-size: 12px; margin-top: 10px; font-variant-numeric: tabular-nums; }
 .cursor::after { content: "▍"; animation: blink 1s steps(1) infinite; color: var(--accent); }
@@ -336,11 +431,31 @@ dialog .hint-top { font-size: 13.5px; color: var(--muted); margin: -4px 0 18px; 
 }
 #attach:hover:not(:disabled) { background: var(--chip); color: var(--text); }
 #attach svg { width: 20px; height: 20px; }
-#send { height: 40px; min-width: 78px; border-radius: 14px; padding: 0 18px; }
-.composer .meta { display: flex; gap: 6px 16px; margin-top: 8px; padding: 0 10px; font-size: 12.5px; color: var(--faint); flex-wrap: wrap; align-items: center; }
-.composer label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.composer label:hover { color: var(--muted); }
-.composer select { background: transparent; border: none; color: var(--muted); max-width: 260px; padding: 0; cursor: pointer; font-weight: 500; }
+#send { height: 40px; min-width: 92px; border-radius: 14px; padding: 0 16px; }
+#send svg { width: 16px; height: 16px; }
+#send .spin { animation: spin .8s linear infinite; }
+#send[data-state="stop"] { background: var(--panel); color: var(--text); border-color: var(--border-strong); box-shadow: none; }
+#send[data-state="stop"]:hover { background: var(--chip); filter: none; }
+#send[data-state="stop"]:focus-visible { box-shadow: var(--ring); }
+#send[data-state="stop"] svg { color: var(--bad); }
+/* Under the message box: context use and Compact on the left, the notes checkbox flush right. */
+.composer .meta { display: flex; gap: 10px; min-height: 26px; margin-top: 8px; font-size: 12.5px; color: var(--muted); align-items: center; white-space: nowrap; }
+.composer label { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; cursor: pointer; transition: color .15s; }
+.composer label:hover { color: var(--text); }
+.composer label:has(:disabled) { opacity: .6; cursor: default; }
+.composer label .short { display: none; }
+/* Less room (a phone, or the notes panel open beside the chat): shorter, still one row. */
+.composer { container-type: inline-size; }
+@container (max-width: 480px) {
+  .composer .meta { gap: 8px; }
+  .composer label .long { display: none; }
+  .composer label .short { display: inline; }
+  .ctx { gap: 6px; }
+  .ctx .bar { width: 36px; }
+}
+@container (max-width: 330px) { .ctx .bar { display: none; } }
+#btnCompact { padding: 1px 10px; font-size: 12px; border-radius: 999px; border-color: var(--border); background: transparent; color: var(--muted); }
+#btnCompact:hover:not(:disabled) { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border-strong)); background: var(--accent-soft); }
 .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; justify-content: flex-end; }
 .thumb { position: relative; flex: none; }
 .thumb img, .thumb .ph {
@@ -370,9 +485,11 @@ dialog .hint-top { font-size: 13.5px; color: var(--muted); margin: -4px 0 18px; 
 .slashpop {
   position: absolute; left: 20px; right: 20px; bottom: calc(100% - 2px); max-width: 560px; margin: 0 auto;
   background: var(--panel); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow-lg);
-  padding: 5px; z-index: 20; max-height: 50vh; overflow-y: auto; animation: pop .12s ease-out;
+  padding: 5px; z-index: 20; max-height: 50vh; overflow-y: auto;
+  transform-origin: 40px 100%; transition: opacity .15s, transform .18s var(--ease), display .15s allow-discrete;
 }
-.slashpop[hidden] { display: none; }
+.slashpop[hidden] { opacity: 0; transform: translateY(6px) scale(.98); pointer-events: none; }
+@starting-style { .slashpop:not([hidden]) { opacity: 0; transform: translateY(6px) scale(.98); } }
 .slashpop button {
   display: flex; gap: 12px; width: 100%; text-align: left; align-items: baseline; justify-content: flex-start; padding: 8px 12px;
   border: 0; border-radius: 9px; background: transparent; color: var(--text); font: inherit; cursor: pointer;
@@ -380,14 +497,15 @@ dialog .hint-top { font-size: 13.5px; color: var(--muted); margin: -4px 0 18px; 
 .slashpop button.sel, .slashpop button:hover { background: var(--accent-soft); }
 .slashpop b { font-family: var(--mono); font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--accent); }
 .slashpop span { color: var(--muted); font-size: 13px; white-space: normal; }
-@keyframes pop { from { opacity: 0; transform: translateY(4px) scale(.985); } }
 
 /* ------------------------------------------------------ project notes panel (CLAUDE.md files) -- */
 aside#mdpanel {
   width: 460px; max-width: 100%; border-left: 1px solid var(--border); background: var(--panel);
-  display: none; flex-direction: column; min-height: 0;
+  display: none; flex-direction: column; min-height: 0; opacity: 0; transform: translateX(28px);
+  transition: opacity .12s, transform .12s ease-in, display .12s allow-discrete;
 }
-aside#mdpanel.open { display: flex; }
+aside#mdpanel.open { display: flex; opacity: 1; transform: none; transition: opacity .2s, transform .26s var(--ease), display .2s allow-discrete; }
+@starting-style { aside#mdpanel.open { opacity: 0; transform: translateX(28px); } }
 .md-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
 .md-head .seg { display: flex; flex: 1; min-width: 0; }
 .seg { background: var(--chip); border: 1px solid var(--border); border-radius: 11px; padding: 3px; gap: 2px; }
@@ -396,7 +514,17 @@ aside#mdpanel.open { display: flex; }
   color: var(--muted); padding: 4px 14px; font-size: 13.5px;
 }
 .seg button:hover { background: transparent; color: var(--text); }
+/* The highlight slides to the choice you make (slideSeg). */
+.seg { position: relative; }
+.seg button { position: relative; }
+.seg.glide::before {
+  content: ""; position: absolute; top: 3px; bottom: 3px; left: 0; width: var(--w); transform: translateX(var(--x));
+  border-radius: 8px; background: var(--panel); border: 1px solid var(--border); box-shadow: var(--shadow-sm);
+}
+.seg.slide::before { transition: transform .26s var(--ease), width .26s var(--ease); }
 .seg button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); border-color: var(--border); }
+.seg.glide button[aria-pressed="true"] { background: transparent; box-shadow: none; border-color: transparent; }
+.seg.glide button:focus-visible { box-shadow: var(--ring); }
 .md-head > button { padding: 5px 12px; font-size: 13.5px; }
 .md-path { font-size: 12px; color: var(--muted); padding: 10px 16px 0; font-family: var(--mono); overflow-wrap: anywhere; }
 #mdtext {
@@ -408,7 +536,7 @@ aside#mdpanel.open { display: flex; }
 .md-foot { display: flex; gap: 8px; align-items: center; padding: 0 16px 16px; flex-wrap: wrap; }
 .md-foot .note { flex: 1 1 160px; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 860px) {
-  aside#mdpanel.open { position: fixed; inset: 0; width: auto; z-index: 20; border: none; }
+  aside#mdpanel { position: fixed; inset: 0; width: auto; z-index: 20; border: none; }
 }
 
 /* ----------------------------------------------------- chat list (side) -- */
@@ -445,13 +573,15 @@ aside#mdpanel.open { display: flex; }
 .citem.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 18%, transparent); }
 .citem .t { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .citem.active .t { font-weight: 550; }
+/* Clicked and still loading: marked at once, so a slow connection doesn't look like a missed click. */
+.citem.opening { background: var(--accent-soft); }
 .citem .sub { font-size: 11.5px; color: var(--faint); white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
-.citem .st { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--border-strong); }
+.citem .st { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--border-strong); transition: background-color .3s, box-shadow .3s; }
 .citem .st.running { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); animation: pulse 1.2s ease-in-out infinite; }
 .citem .st.queued { background: var(--muted); }
 .citem .st.unseen { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
 .citem .st.error { background: var(--bad); }
-.citem .st.approval { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
+.citem .st.approval { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); animation: ping 1.8s ease-out infinite; }
 .citem .act { display: none; gap: 2px; flex: none; }
 .citem.active .act { display: inline-flex; }
 .citem.active .sub { display: none; }
@@ -478,23 +608,27 @@ aside#mdpanel.open { display: flex; }
   padding: 9px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow-sm);
 }
 .codebar code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; color: var(--text); }
-.secondctl { display: inline-flex; align-items: center; gap: 6px; }
-.secondctl .sstate::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: var(--muted); vertical-align: 1px; }
-.secondctl .sstate.on::before { background: var(--ok, #2e9d5b); }
 .codebar .off { color: var(--warn); font-weight: 600; }
-.codebar select {
-  font: inherit; font-size: 12.5px; font-weight: 500; height: 28px; padding: 0 10px; border: 1px solid var(--border-strong);
-  border-radius: 8px; color: var(--text); max-width: 100%;
-}
+.codebar .pick { font-size: 12.5px; height: 28px; padding: 0 9px 0 10px; border-radius: 8px; color: var(--text); max-width: 100%; }
 .blk-tool { border: 1px solid var(--border); border-radius: 10px; margin: 8px 0; background: var(--panel); overflow: hidden; }
 .blk-tool summary {
   padding: 7px 12px; cursor: pointer; font-size: 12.5px; font-family: var(--mono); white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis; color: var(--muted); list-style-position: inside;
+  text-overflow: ellipsis; color: var(--muted); list-style: none; position: relative; padding-right: 36px;
 }
+.blk-tool summary::after {
+  content: ""; position: absolute; right: 12px; top: 50%; width: 14px; height: 14px; margin-top: -7px; background: currentColor; opacity: .7;
+  -webkit-mask: var(--chev) center / contain no-repeat; mask: var(--chev) center / contain no-repeat; transition: transform .2s var(--ease);
+}
+.blk-tool[open] summary::after { transform: rotate(180deg); }
 .blk-tool summary:hover { background: var(--chip); color: var(--text); }
-.blk-tool.ok summary::before { content: "✓ "; color: var(--ok); font-weight: 700; }
-.blk-tool.bad summary::before { content: "✕ "; color: var(--bad); font-weight: 700; }
-.blk-tool.pending summary::before { content: "… "; color: var(--muted); }
+.blk-tool summary::before { display: inline-block; margin-right: 1ch; }
+.blk-tool.ok summary::before { content: "✓"; color: var(--ok); font-weight: 700; }
+.blk-tool.bad summary::before { content: "✕"; color: var(--bad); font-weight: 700; }
+.blk-tool.pending summary::before { content: "…"; color: var(--muted); }
+.blk-tool.pending.live summary::before {
+  content: ""; box-sizing: border-box; width: 11px; height: 11px; vertical-align: -1px; border-radius: 50%;
+  border: 2px solid var(--border-strong); border-top-color: var(--accent); animation: spin .8s linear infinite;
+}
 .blk-tool pre, .perm pre {
   margin: 0; padding: 10px 12px; font-size: 12px; font-family: var(--mono); max-height: 260px; overflow: auto;
   white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55;
@@ -506,7 +640,9 @@ aside#mdpanel.open { display: flex; }
   background: color-mix(in srgb, var(--warn) 6%, var(--panel)); box-shadow: var(--shadow-sm);
 }
 .perm .q { font-weight: 600; margin-bottom: 8px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
-.perm .q::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
+.perm .q::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; animation: ping 1.8s ease-out infinite; }
+@keyframes ping { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn) 55%, transparent); } 70%, to { box-shadow: 0 0 0 7px transparent; } }
+.perm.answering .q::before { background: transparent; width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 .perm pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; }
 .perm .row { justify-content: flex-start; }
 .perm.done { border-style: dashed; border-color: var(--border-strong); background: transparent; box-shadow: none; color: var(--muted); padding: 6px 14px; font-size: 13px; }
@@ -529,38 +665,62 @@ body.code-mode .composer .meta > :not(#ctxMeter) { display: none; }
   #btnSide { display: inline-flex; }
   #side {
     position: fixed; top: 0; bottom: 0; left: 0; z-index: 30; width: min(300px, 86vw); background: var(--panel);
-    transform: translateX(-105%); transition: transform .22s cubic-bezier(.2, .8, .2, 1); box-shadow: var(--shadow-lg);
+    transform: translateX(-105%); transition: transform .26s var(--ease); box-shadow: var(--shadow-lg);
   }
   #side.open { transform: none; }
-  #side.open + #sideShade {
-    display: block; position: fixed; inset: 0; z-index: 29; background: rgb(8 10 18 / .4);
-    backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+  #sideShade {
+    position: fixed; inset: 0; z-index: 29; background: rgb(8 10 18 / .4); opacity: 0;
+    backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); transition: opacity .22s, display .22s allow-discrete;
   }
+  #side.open + #sideShade { display: block; opacity: 1; }
+  @starting-style { #side.open + #sideShade { opacity: 0; } }
 }
 
 /* -------------------------------------------------------------- dialogs -- */
 dialog {
   border: 1px solid var(--border); border-radius: 20px; background: var(--panel); color: var(--text);
   width: min(520px, calc(100vw - 32px)); padding: 24px; box-shadow: var(--shadow-lg);
+  position: fixed; inset: 0; margin: auto; height: fit-content; z-index: 50; opacity: 0; transform: translateY(10px) scale(.98);
+  transition: opacity .16s, transform .2s var(--ease), overlay .16s allow-discrete, display .16s allow-discrete;
 }
-dialog[open] { animation: pop .18s ease-out; }
-dialog::backdrop { background: rgb(8 10 18 / .45); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+dialog[open] { opacity: 1; transform: none; }
+dialog:not([open]) { pointer-events: none; }
+dialog::backdrop {
+  background: rgb(8 10 18 / .45); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); opacity: 0;
+  transition: opacity .16s, overlay .16s allow-discrete, display .16s allow-discrete;
+}
+dialog[open]::backdrop { opacity: 1; }
+@starting-style {
+  dialog[open] { opacity: 0; transform: translateY(10px) scale(.98); }
+  dialog[open]::backdrop { opacity: 0; }
+}
+/* Reasoning, tool output and summaries unfold instead of jumping (browsers that can animate to "auto"). */
+@supports (interpolate-size: allow-keywords) {
+  :root { interpolate-size: allow-keywords; }
+  details::details-content { height: 0; overflow: clip; transition: height .22s var(--ease), content-visibility .22s allow-discrete; }
+  details[open]::details-content { height: auto; }
+}
 dialog h2 { margin: 0 0 16px; font-size: 19px; font-weight: 650; letter-spacing: -.015em; }
 .field { margin-bottom: 16px; }
 .field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-.field input[type=text], .field input[type=password], .field input[type=url], .field textarea, .field select {
+.field input[type=text], .field input[type=password], .field input[type=url], .field textarea, .field .pick {
   width: 100%; padding: 9px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background-color: var(--panel);
   outline: none; transition: border-color .15s, box-shadow .15s; box-shadow: var(--shadow-sm);
 }
+.field .pickbox { display: flex; }
+.field .pick { font-size: 15px; line-height: 22px; font-weight: 400; }
 .field textarea { resize: vertical; line-height: 1.5; }
-.field input:focus, .field textarea:focus, .field select:focus {
+.field input:focus, .field textarea:focus, .field .pick:focus-visible, .field .pick[aria-expanded="true"] {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: var(--ring);
 }
 .field .hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
 .field .hint code, dialog code { font-family: var(--mono); font-size: .9em; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
 .field.check label { display: flex; gap: 9px; align-items: center; font-weight: 500; }
 .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
-.row .grow { flex: 1; font-size: 13px; }
+#askDlg { width: min(430px, calc(100vw - 32px)); }
+#askText { margin: -4px 0 0; overflow-wrap: anywhere; }
+#askField { margin: 0; }
+.row .grow { min-width: 0; overflow-wrap: anywhere; flex: 1; font-size: 13px; }
 dialog .row { margin-top: 22px; }
 
 /* --------------------------------------------------------------- phones -- */
@@ -570,6 +730,7 @@ dialog .row { margin-top: 22px; }
   .brand { display: none; }
   #btnSide { order: 0; }
   #project, .where { order: 1; flex: 1 1 0; max-width: none; min-height: 38px; }
+  .projmenu { width: calc(100vw - 16px); }
   /* No room for both on a phone: the session's own bar shows its folder. */
   .where { display: none; }
   header::after { content: ""; order: 2; flex-basis: 100%; height: 0; }
@@ -582,12 +743,15 @@ dialog .row { margin-top: 22px; }
   .slashpop { left: 10px; right: 10px; }
   .msg.user .bubble { max-width: 90%; }
   #send { min-width: 64px; padding: 0 14px; }
+  #send svg { display: none; }
   .composer .box { gap: 2px; }
   .empty { margin-top: 7vh; }
   .empty h2 { font-size: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  dialog::backdrop { transition: none !important; }
+  details::details-content { transition: none !important; }
 }
 </style>
 </head>
@@ -600,7 +764,10 @@ dialog .row { margin-top: 22px; }
     <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/><circle cx="19" cy="19" r="1.5"/></svg></span>
     <h1>Wesley's Local LLM</h1>
   </div>
-  <select id="project" title="Project"><option value="">No project</option></select>
+  <button type="button" id="project" aria-haspopup="menu" aria-expanded="false" title="Choose General Chats or a project">
+    <span class="now" id="projectNow"></span>
+    <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+  </button>
   <span id="where" class="where" hidden></span>
   <button type="button" class="status" id="modelBtn" aria-haspopup="menu" aria-expanded="false" title="Bridge status">
     <span class="dot" id="dot"></span><span id="statusText">Not connected</span>
@@ -618,6 +785,8 @@ dialog .row { margin-top: 22px; }
   </div>
 </header>
 
+<div class="modelmenu projmenu" id="projectMenu" role="menu" aria-label="General Chats and projects" hidden></div>
+<div class="modelmenu pickmenu" id="pickMenu" role="menu" hidden></div>
 <div class="modelmenu" id="modelMenu" role="menu" aria-label="Models" hidden></div>
 
 <div class="layout">
@@ -655,11 +824,9 @@ dialog .row { margin-top: 22px; }
         <button id="send" class="primary">Send</button>
       </div>
       <div class="inner meta">
-        <label title="Model to use">Model <select id="model"><option value="">(default)</option></select></label>
-        <span class="secondctl" id="secondCtl" hidden></span>
-        <label title="Let the model change the project and global notes with tools"><input type="checkbox" id="allowEdits" checked> Model can edit project notes</label>
         <span class="ctx" id="ctxMeter" hidden><span class="bar"><i id="ctxFill"></i></span><span id="ctxText"></span></span>
-        <button type="button" class="linkbtn" id="btnCompact" title="Summarize this chat so far to free up context">Compact</button>
+        <button type="button" id="btnCompact" title="Summarize this chat so far to free up context">Compact</button>
+        <label title="Let the model change the project and global notes with tools"><input type="checkbox" id="allowEdits" aria-label="Model can edit project notes" checked><span class="long">Model can edit project notes</span><span class="short">Edit notes</span></label>
       </div>
     </div>
   </div>
@@ -710,6 +877,18 @@ dialog .row { margin-top: 22px; }
       <span class="grow err" id="cdResult"></span>
       <button value="cancel" formnovalidate>Cancel</button>
       <button type="button" class="primary" id="cdGo">Start</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="askDlg" aria-labelledby="askTitle">
+  <form method="dialog">
+    <h2 id="askTitle"></h2>
+    <p class="hint-top" id="askText"></p>
+    <div class="field" id="askField"><input type="text" id="askInput" aria-labelledby="askTitle" autocomplete="off"></div>
+    <div class="row">
+      <button type="button" id="askCancel">Cancel</button>
+      <button type="button" id="askOk"></button>
     </div>
   </form>
 </dialog>
@@ -804,7 +983,14 @@ dialog .row { margin-top: 22px; }
     get(k, d) { try { const v = localStorage.getItem('llm.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem('llm.' + k, JSON.stringify(v)); } catch {} },
   };
-  const NEW_PROJECT = '__new__';
+  // Motion says what just happened; with "reduce motion" on, things simply change.
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  function anim(el, frames, opts) {
+    if (!el || calm.matches || document.hidden || !el.animate) return;
+    el.animate(frames, { duration: 220, easing: 'cubic-bezier(.2, .8, .2, 1)', ...opts });
+  }
+  const RISE = [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }];
+  const FADE = [{ opacity: 0 }, { opacity: 1 }];
   // Your PC's bridge (Tailscale Funnel). Used whenever this browser hasn't saved a different one.
   const DEFAULT_BRIDGE = 'https://wesley.cloudforest-mackarel.ts.net';
   // Addresses that no longer work (the tailnet was renamed) are replaced with the default.
@@ -832,6 +1018,7 @@ dialog .row { margin-top: 22px; }
     theme: store.get('theme', ''),
   };
   let project = store.get('project', '');
+  let plainModel = store.get('model', ''); // the model ordinary chats use ('' = the default), picked in the model menu
   let projects = [];
   let status = null;
   // Chats live on the PC (bridge/chats). This page shows one and follows its changes live.
@@ -893,7 +1080,10 @@ dialog .row { margin-top: 22px; }
   }
   function paintChip(kind, text, title) {
     $('dot').className = 'dot ' + (kind || '');
-    $('statusText').textContent = text;
+    if ($('statusText').textContent !== text) {
+      $('statusText').textContent = text;
+      anim($('statusText'), RISE);
+    }
     $('modelBtn').title = title;
   }
 
@@ -902,17 +1092,17 @@ dialog .row { margin-top: 22px; }
   const allModels = () => (status && status.lmStudio && status.lmStudio.models) || [];
   const modelById = (id) => allModels().find((m) => m.id === id);
   function currentModel() {
-    const picked = isCode() ? chat.model : $('model').value;
+    const picked = isCode() ? chat.model : plainModel;
     return picked || (status && status.defaultModel) || (allModels().find((m) => m.loaded) || {}).id || '';
   }
   const maxContext = (id) => { const m = modelById(id); return (m && (m.context || m.maxContext)) || null; };
-  const loadingNow = () => (status && (status.loading || (status.basalt && status.basalt.state === 'loading' && status.basalt.id))) || '';
+  const loadingNow = () => (status && ((secondBusy.startsWith('loading') && status.secondModel && status.secondModel.id) || status.loading || (status.basalt && status.basalt.state === 'loading' && status.basalt.id))) || '';
   function renderChip() {
     if (problem || !status || !status.lmStudio) return;
     const loading = loadingNow();
     const pending = isCode() ? pendingModel() : undefined;
-    if (loading) paintChip('warn', `Loading ${loading}…`, 'This usually takes about 30 seconds.');
-    else if (pending !== undefined) paintChip('warn', `Switching to ${pending || status.defaultModel || 'the default model'}…`, 'The conversation is compacted first, then the model is switched.');
+    if (loading) paintChip('warn busy', `Loading ${loading}…`, 'This usually takes 10 to 30 seconds.');
+    else if (pending !== undefined) paintChip('warn busy', `Switching to ${pending || status.defaultModel || 'the default model'}…`, 'The conversation is compacted first, then the model is switched.');
     else if (inTerminal()) {
       const loaded = allModels().filter((m) => m.loaded);
       paintChip('ok', loaded.length ? loaded.map((m) => m.id).join(', ') : 'Connected (no model loaded)', 'Loaded models');
@@ -924,6 +1114,150 @@ dialog .row { margin-top: 22px; }
       else paintChip('ok', id, `${id} is loaded. Click to choose a model.`);
     }
     if (!$('modelMenu').hidden) renderModelMenu();
+  }
+
+  // --------------------------------------------------------- dropdowns --
+  // A <select> keeps its options, value and change events; what you see is a button and one shared
+  // menu in the site's style. An option's data-sub is a second line; data-action marks one that
+  // does something instead of being chosen ("+ New project…").
+  const CHEV = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const selectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  function dress(sel) {
+    const box = Object.assign(document.createElement('span'), { className: 'pickbox' });
+    const btn = Object.assign(document.createElement('button'), { type: 'button', className: 'pick', innerHTML: '<span class="now"><span></span></span>' + CHEV });
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', 'false');
+    const label = sel.id && document.querySelector(`label[for="${sel.id}"]`);
+    if (label) label.addEventListener('click', () => btn.focus());
+    if (sel.parentNode) sel.replaceWith(box);
+    sel.hidden = true;
+    box.append(sel, btn);
+    const text = btn.querySelector('.now span');
+    const sync = () => {
+      const o = sel.selectedOptions[0];
+      const now = o ? o.textContent : '';
+      if (text.textContent !== now) {
+        const first = !text.textContent;
+        text.textContent = now;
+        if (!first && btn.isConnected) anim(text, RISE);
+      }
+      btn.disabled = sel.disabled || !sel.options.length;
+      btn.title = sel.title;
+      btn.setAttribute('aria-label', `${label ? label.textContent : sel.getAttribute('aria-label') || ''}: ${now || 'none'}`);
+      if (pick && pick.sel === sel && !pick.closing) renderPick();
+    };
+    Object.defineProperty(sel, 'value', { configurable: true, get() { return selectValue.get.call(this); }, set(v) { selectValue.set.call(this, v); sync(); } });
+    new MutationObserver(sync).observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'title'] });
+    btn.onclick = () => (pick && pick.btn === btn ? closePick() : openPick(sel, btn));
+    btn.onkeydown = (e) => { if (!pick && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openPick(sel, btn); } };
+    sync();
+    return box;
+  }
+  let pick = null; // the open dropdown: { sel, btn, closing }
+  function openPick(sel, btn) {
+    closePick();
+    const menu = $('pickMenu');
+    btn.scrollIntoView({ block: 'nearest' });
+    const home = btn.closest('dialog') || document.body; // a dialog makes everything outside it unclickable
+    if (menu.parentNode !== home) home.append(menu);
+    pick = { sel, btn, closing: 0 };
+    menu.setAttribute('aria-label', btn.getAttribute('aria-label').split(':')[0]);
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    renderPick();
+    placePick();
+    const cur = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button');
+    if (cur) {
+      cur.focus({ preventScroll: true });
+      menu.scrollTop = cur.offsetTop - (menu.clientHeight - cur.offsetHeight) / 2;
+    }
+    rowsIn(menu, menu.classList.contains('up'));
+  }
+  function renderPick() {
+    const menu = $('pickMenu');
+    const { sel } = pick;
+    const at = menu.contains(document.activeElement) ? document.activeElement.dataset.value : undefined;
+    const top = menu.scrollTop;
+    menu.classList.remove('picking');
+    menu.textContent = '';
+    for (const o of sel.options) {
+      const b = Object.assign(document.createElement('button'), { type: 'button' });
+      const on = o.selected && !o.dataset.action;
+      b.dataset.value = o.value;
+      b.setAttribute('role', o.dataset.action ? 'menuitem' : 'menuitemradio');
+      if (o.dataset.action) b.className = 'act';
+      else b.setAttribute('aria-checked', String(on));
+      if (o.disabled) b.setAttribute('aria-disabled', 'true');
+      const mm = Object.assign(document.createElement('span'), { className: 'mm' });
+      mm.append(Object.assign(document.createElement('b'), { textContent: o.textContent }));
+      if (o.dataset.sub) mm.append(Object.assign(document.createElement('small'), { textContent: o.dataset.sub }));
+      b.append(mm);
+      if (on) b.insertAdjacentHTML('beforeend', ICON.tick);
+      b.onclick = () => { if (!o.disabled) choose(o, b); };
+      menu.append(b);
+    }
+    menu.scrollTop = top;
+    if (at !== undefined) { const b = [...menu.children].find((x) => x.dataset.value === at); if (b) b.focus({ preventScroll: true }); }
+  }
+  function choose(o, row) {
+    if (!pick || pick.closing) return;
+    const { sel } = pick;
+    const menu = $('pickMenu');
+    const old = menu.querySelector('[aria-checked="true"]');
+    if (o.selected || o.dataset.action || !old || calm.matches || document.hidden) closePick(true);
+    else {
+      glideTo(menu, old, row);
+      pick.closing = setTimeout(() => closePick(true), 240);
+    }
+    if (o.selected) return;
+    sel.value = o.value;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  // Under the button, or above it where there's more room; as wide as a form field.
+  function placePick() {
+    const { btn } = pick;
+    const menu = $('pickMenu');
+    if (!btn.isConnected) return closePick();
+    const r = btn.getBoundingClientRect();
+    menu.style.width = Math.min(Math.max(r.width, 290), innerWidth - 16) + 'px';
+    menu.style.maxHeight = 'none';
+    const want = Math.min(menu.offsetHeight, 420);
+    const below = innerHeight - r.bottom - 14;
+    const above = r.top - 14;
+    const up = below < want && above > below;
+    menu.classList.toggle('up', up);
+    const h = Math.min(want, up ? above : below);
+    menu.style.maxHeight = h + 'px';
+    menu.style.top = (up ? r.top - 6 - h : r.bottom + 6) + 'px';
+    menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+  }
+  function closePick(focusButton) {
+    if (!pick) return;
+    const { btn, closing } = pick;
+    clearTimeout(closing);
+    pick = null;
+    $('pickMenu').hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    if (focusButton && btn.isConnected && $('pickMenu').contains(document.activeElement)) btn.focus({ preventScroll: true });
+  }
+
+  // Asks with a dialog of the site's own. Resolves to true or the typed text; null when cancelled.
+  function ask({ title, text, value, ok = 'OK', danger, only }) {
+    const dlg = $('askDlg');
+    const typed = value !== undefined;
+    $('askTitle').textContent = title;
+    $('askText').textContent = text || '';
+    $('askText').hidden = !text;
+    $('askField').hidden = !typed;
+    $('askInput').value = value || '';
+    $('askCancel').hidden = !!only;
+    $('askOk').textContent = ok;
+    $('askOk').className = danger ? 'danger' : 'primary';
+    dlg.returnValue = '';
+    dlg.showModal();
+    if (typed) { $('askInput').focus(); $('askInput').select(); }
+    else (danger ? $('askCancel') : $('askOk')).focus(); // Enter never deletes by accident
+    return new Promise((done) => dlg.addEventListener('close', () => done(dlg.returnValue !== 'ok' ? null : typed ? $('askInput').value : true), { once: true }));
   }
 
   // ------------------------------------------------------- model menu --
@@ -951,7 +1285,7 @@ dialog .row { margin-top: 22px; }
       b.setAttribute('aria-checked', String(m.id === cur));
       if (why) b.setAttribute('aria-disabled', 'true');
       const loading = loadingNow() === m.id;
-      b.append(Object.assign(document.createElement('span'), { className: 'dot ' + (loading ? 'warn' : m.loaded ? 'ok' : '') }));
+      b.append(Object.assign(document.createElement('span'), { className: 'dot ' + (loading ? 'warn busy' : m.loaded ? 'ok' : '') }));
       const mm = Object.assign(document.createElement('span'), { className: 'mm' });
       const ctx = maxContext(m.id);
       mm.append(
@@ -997,9 +1331,9 @@ dialog .row { margin-top: 22px; }
     if (first) first.focus({ preventScroll: true });
     refreshStatus(); // what's loaded may have changed
   }
-  function placeModelMenu() {
-    const r = $('modelBtn').getBoundingClientRect();
-    const menu = $('modelMenu');
+  function placeModelMenu() { placeMenu($('modelBtn'), $('modelMenu')); }
+  function placeMenu(button, menu) {
+    const r = button.getBoundingClientRect();
     menu.style.top = r.bottom + 6 + 'px';
     menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
   }
@@ -1018,7 +1352,7 @@ dialog .row { margin-top: 22px; }
     if (m && m.second === 'off') await toggleSecond('load'); // unloaded by hand: picking it loads it again
     const value = status && id === status.defaultModel ? '' : id;
     if (isCode()) return setSessionModel(value);
-    const from = $('model').value;
+    const from = plainModel;
     const compact = needsCompact(id) && sendable(messages).live.length > 0;
     const used = meterInfo().used;
     if (compact) {
@@ -1039,8 +1373,10 @@ dialog .row { margin-top: 22px; }
     if (!compact && chat && messages.length) localInfo(`Model switched to ${id}. It takes over with your next message${m && m.loaded === false ? '; it has to load first, which adds about 30 seconds' : ''}.`);
   }
   function setPlainModel(value) {
-    $('model').value = value;
-    $('model').dispatchEvent(new Event('change'));
+    plainModel = value;
+    store.set('model', value);
+    updateAttach();
+    updateMeter();
   }
 
   let loadingTimer = 0;
@@ -1057,7 +1393,9 @@ dialog .row { margin-top: 22px; }
         clearTimeout(loadingTimer);
         if (loadingNow()) loadingTimer = setTimeout(refreshStatus, 3000); // in case the "loaded" event is missed
       }
-      fillModels(status);
+      // A model that's no longer on the PC: the default, until it's back.
+      const saved = store.get('model', '');
+      plainModel = allModels().some((m) => m.id === saved) ? saved : '';
       renderUser();
       renderSecond();
       updateAttach();
@@ -1071,25 +1409,8 @@ dialog .row { margin-top: 22px; }
     }
   }
 
-  function fillModels(s) {
-    const sel = $('model');
-    const keep = store.get('model', '');
-    sel.innerHTML = '';
-    const def = document.createElement('option');
-    def.value = '';
-    def.textContent = s.defaultModel ? `(default: ${s.defaultModel})` : '(loaded model)';
-    sel.appendChild(def);
-    for (const m of s.lmStudio.models || []) {
-      const o = document.createElement('option');
-      o.value = m.id;
-      o.textContent = m.id + (m.loaded ? ' ●' : '') + (m.second && !m.loaded ? (m.second === 'off' ? ' (unloaded)' : ' (loads on use)') : '');
-      sel.appendChild(o);
-    }
-    sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
-  }
-
   // The second model (the small one on the other GPU, bridge/second-model.js): its state, and
-  // Load / Unload, next to the Model menu and in Settings (with the auto-unload time).
+  // Load / Unload with the auto-unload time, in Settings. Picking it in the model menu loads it too.
   let secondBusy = '';
   function secondText(s) {
     if (secondBusy) return secondBusy;
@@ -1097,18 +1418,10 @@ dialog .row { margin-top: 22px; }
   }
   function renderSecond() {
     const s = status && status.secondModel;
-    const ctl = $('secondCtl');
     $('sSecondField').hidden = !s;
-    ctl.hidden = !s;
     if (!s) return;
     const loaded = s.state === 'loaded' || s.state === 'loading';
     const where = s.gpu ? ` on the ${s.gpu}` : '';
-    ctl.textContent = '';
-    ctl.append(Object.assign(document.createElement('span'), { className: 'sstate ' + (s.state === 'loaded' ? 'on' : 'off'), textContent: `${s.id.split('-').slice(0, 2).join(' ')}: ${secondText(s)}`, title: `${s.id}${where}` }));
-    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'linkbtn', textContent: loaded ? 'Unload' : 'Load', disabled: !!secondBusy });
-    b.title = loaded ? `Unload ${s.id} to free its GPU memory` : `Load ${s.id}${where}`;
-    b.onclick = () => toggleSecond(loaded ? 'unload' : 'load');
-    ctl.append(b);
     $('sSecondLabel').textContent = `Small model${where} (${s.id})`;
     $('sSecondState').textContent = secondText(s) + (s.error ? ` — ${s.error}` : '');
     $('sSecondBtn').textContent = loaded ? 'Unload' : 'Load';
@@ -1120,6 +1433,7 @@ dialog .row { margin-top: 22px; }
   async function toggleSecond(action) {
     secondBusy = action === 'load' ? 'loading… (10–20 s)' : 'unloading…';
     renderSecond();
+    renderChip();
     try {
       status.secondModel = await apiJson('/api/second-model', { method: 'POST', body: JSON.stringify({ action }) });
       flashTray(action === 'load' ? `${status.secondModel.id} is loaded.` : `${status.secondModel.id} is unloaded; its GPU memory is free.`);
@@ -1144,23 +1458,151 @@ dialog .row { margin-top: 22px; }
   }
 
   function fillProjects() {
-    const sel = $('project');
-    sel.innerHTML = '';
-    const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); };
-    add('', 'No project');
-    for (const p of projects) add(p.name, p.name + (p.hasClaudeMd ? '' : ' (no notes)'));
-    add(NEW_PROJECT, '+ New project…');
     if (project && !projects.some((p) => p.name === project)) project = '';
-    sel.value = project;
+    renderProject();
   }
 
-  // Picking a project shows its chats and opens the most recent one (or a new chat). Picked from
-  // inside a Codepad or Note session, it always leaves the session for that project's chats.
+  // ------------------------------------------------------ project menu --
+  const GENERAL = 'General Chats'; // chats that aren't in a project
+  const ICON = {
+    chats: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.2-.7L4 20l1.6-4.6A7.5 7.5 0 1 1 20 11.5z"/></svg>',
+    folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+    tick: '<svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  };
+  // The button at the top. The icon also tells General Chats from a project of that name.
+  function renderProject() {
+    const now = $('projectNow');
+    const key = JSON.stringify(project);
+    if (now.dataset.key !== key) {
+      const first = now.dataset.key === undefined;
+      now.dataset.key = key;
+      now.innerHTML = (project ? ICON.folder : ICON.chats) + '<span></span>';
+      now.lastChild.textContent = project || GENERAL;
+      $('project').title = project ? `Project: ${project}` : "General Chats: chats that aren't in a project";
+      if (!first) anim(now, RISE);
+    }
+    if (!$('projectMenu').hidden && !projectClosing) renderProjectMenu();
+  }
+  function renderProjectMenu() {
+    const menu = $('projectMenu');
+    const at = menu.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
+    const scroll = menu.querySelector('.list') ? menu.querySelector('.list').scrollTop : 0;
+    menu.classList.remove('picking');
+    menu.textContent = '';
+    const item = (name) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', innerHTML: name ? ICON.folder : ICON.chats });
+      b.dataset.key = 'p:' + name;
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(name === project));
+      const p = name && projects.find((x) => x.name === name);
+      const n = chatList.filter((c) => c.kind !== 'code' && (c.project || '') === name).length;
+      const mm = Object.assign(document.createElement('span'), { className: 'mm' });
+      mm.append(
+        Object.assign(document.createElement('b'), { textContent: name || GENERAL }),
+        Object.assign(document.createElement('small'), {
+          textContent: [name ? '' : 'Not part of a project', n ? `${n} chat${n === 1 ? '' : 's'}` : '', p && !p.hasClaudeMd ? (n ? 'no notes yet' : 'No chats or notes yet') : name && !n ? 'No chats yet' : ''].filter(Boolean).join(' · '),
+        })
+      );
+      b.append(mm);
+      if (name === project) b.insertAdjacentHTML('beforeend', ICON.tick);
+      b.onclick = () => pickProject(name, b);
+      return b;
+    };
+    const section = (cls, label) => {
+      const s = div('sec ' + cls);
+      s.setAttribute('role', 'group');
+      s.setAttribute('aria-label', label);
+      menu.append(s);
+      return s;
+    };
+    section('general', GENERAL).append(item(''));
+    const list = section('list', 'Projects');
+    list.append(Object.assign(div('head'), { textContent: 'Projects' }));
+    if (projects.length) list.append(...projects.map((p) => item(p.name)));
+    else list.append(Object.assign(div('none'), { textContent: 'No projects yet.' }));
+    const add = Object.assign(document.createElement('button'), { type: 'button', className: 'new', innerHTML: ICON.plus + '<span>New project…</span>' });
+    add.dataset.key = 'new';
+    add.setAttribute('role', 'menuitem');
+    add.onclick = () => {
+      closeProjectMenu();
+      $('npName').value = '';
+      $('npDesc').value = '';
+      $('npResult').textContent = '';
+      $('newProject').showModal();
+    };
+    section('add', 'New project').append(add);
+    list.scrollTop = scroll;
+    if (at !== undefined) { const b = [...menu.querySelectorAll('button')].find((x) => x.dataset.key === at); if (b) b.focus({ preventScroll: true }); }
+  }
+  let projectClosing = 0; // the timer while a choice is being shown, before the menu closes
+  function openProjectMenu() {
+    clearTimeout(projectClosing);
+    projectClosing = 0;
+    const menu = $('projectMenu');
+    menu.hidden = false;
+    $('project').setAttribute('aria-expanded', 'true');
+    renderProjectMenu();
+    placeProjectMenu();
+    const cur = menu.querySelector('[aria-checked="true"]');
+    if (cur) {
+      cur.focus({ preventScroll: true });
+      const list = cur.closest('.list');
+      if (list) list.scrollTop = cur.offsetTop - list.offsetTop - (list.clientHeight - cur.offsetHeight) / 2;
+    }
+    rowsIn(menu);
+  }
+  function placeProjectMenu() { placeMenu($('project'), $('projectMenu')); }
+  function closeProjectMenu(focusButton) {
+    clearTimeout(projectClosing);
+    projectClosing = 0;
+    if ($('projectMenu').hidden) return;
+    $('projectMenu').hidden = true;
+    $('project').setAttribute('aria-expanded', 'false');
+    if (focusButton) $('project').focus({ preventScroll: true });
+  }
+  // Moves a menu's highlight and tick from the old choice to the new one.
+  function glideTo(menu, old, row) {
+    const m = menu.getBoundingClientRect();
+    const a = old.getBoundingClientRect();
+    const b = row.getBoundingClientRect();
+    const glide = div('glide');
+    Object.assign(glide.style, {
+      width: b.width + 'px', height: b.height + 'px',
+      left: b.left - m.left - menu.clientLeft + 'px', top: b.top - m.top - menu.clientTop + menu.scrollTop + 'px',
+    });
+    menu.append(glide);
+    menu.classList.add('picking');
+    anim(glide, [{ transform: `translateY(${a.top - b.top}px)`, height: a.height + 'px' }, { transform: 'none', height: b.height + 'px' }]);
+    old.setAttribute('aria-checked', 'false');
+    const tick = old.querySelector('.tick');
+    if (tick) { row.append(tick); anim(tick, [{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { delay: 60, fill: 'backwards' }); }
+    row.setAttribute('aria-checked', 'true');
+  }
+  // The rows of a menu follow it in, from the top.
+  function rowsIn(menu, up) {
+    const rows = [...menu.querySelectorAll('button, .head')];
+    if (up) rows.reverse();
+    rows.forEach((b, i) => anim(b, [{ opacity: 0, transform: `translateY(${up ? 8 : -8}px)` }, { opacity: 1, transform: 'none' }], { delay: Math.min(i, 9) * 22, duration: 240, fill: 'backwards' }));
+  }
+  function pickProject(name, row) {
+    if (projectClosing) return;
+    if (name === project) { closeProjectMenu(true); switchProject(name); return; }
+    const menu = $('projectMenu');
+    const old = menu.querySelector('[aria-checked="true"]');
+    const show = old && !calm.matches && !document.hidden;
+    if (show) {
+      glideTo(menu, old, row);
+      projectClosing = setTimeout(() => closeProjectMenu(true), 240);
+    } else closeProjectMenu(true);
+    switchProject(name); // at once: the chats change while the menu closes
+  }
+
   function switchProject(name, opts = {}) {
     project = name;
     mdScope = project ? 'project' : 'global';
     store.set('project', project);
-    $('project').value = project;
+    renderProject();
     renderChatList();
     updateMdControls();
     if ($('mdpanel').classList.contains('open')) loadMd();
@@ -1188,73 +1630,96 @@ dialog .row { margin-top: 22px; }
     return new Date(t).toLocaleDateString();
   }
 
+  // Rows are kept from one update to the next: a status dot fades to its new colour, and a chat
+  // that moves to the top slides there.
+  const chatRows = new Map(); // chat id -> its row
+  const listParts = new Map(); // headings and the "no chats" line
+  function placeRows(box, nodes) {
+    if (nodes.length === box.children.length && nodes.every((n, i) => box.children[i] === n)) return;
+    const before = new Map([...box.children].map((n) => [n, n.getBoundingClientRect().top]));
+    const keep = new Set(nodes);
+    for (const n of before.keys()) if (!keep.has(n)) n.remove();
+    nodes.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
+    if (calm.matches || document.hidden) return;
+    const moves = nodes.map((n) => [n, before.has(n) ? before.get(n) - n.getBoundingClientRect().top : null]);
+    for (const [n, dy] of moves) {
+      if (dy === null) anim(n, FADE);
+      else if (Math.abs(dy) > 1) anim(n, [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 260 });
+    }
+  }
+  function listPart(cls, text) {
+    const key = cls + text;
+    if (!listParts.has(key)) listParts.set(key, Object.assign(div(cls), { textContent: text }));
+    return listParts.get(key);
+  }
+
   function renderChatList() {
-    const box = $('chatList');
-    box.textContent = '';
+    const nodes = [];
     const byTime = (a, b) => b.updatedAt - a.updatedAt;
     // Every session is always listed, whatever project is picked; the project list below holds its chats.
     const code = chatList.filter((c) => c.kind === 'code' && c.origin !== 'terminal').sort(byTime);
     const note = chatList.filter((c) => c.kind === 'code' && c.origin === 'terminal').sort(byTime);
     const items = chatList.filter((c) => c.kind !== 'code' && (c.project || '') === project).sort(byTime);
-    const section = (text) => { const h = div('side-sec'); h.textContent = text; box.appendChild(h); };
+    const section = (text) => nodes.push(listPart('side-sec', text));
     // Note sessions are started in a terminal on some computer (the Note app); they're listed on their own.
     if (note.length) {
       section('Note sessions');
-      for (const c of note) box.appendChild(chatItem(c));
+      for (const c of note) nodes.push(chatItem(c));
     }
     if (code.length) {
       section('Codepad sessions');
-      for (const c of code) box.appendChild(chatItem(c));
+      for (const c of code) nodes.push(chatItem(c));
     }
-    section(project ? `Chats in ${project}` : 'Chats (no project)');
-    if (!items.length) {
-      const e = div('side-empty');
-      e.textContent = 'No chats yet. Send a message to start one.';
-      box.appendChild(e);
-    }
-    for (const c of items) box.appendChild(chatItem(c));
+    section(project ? `Chats in ${project}` : GENERAL);
+    if (!items.length) nodes.push(listPart('side-empty', 'No chats yet. Send a message to start one.'));
+    for (const c of items) nodes.push(chatItem(c));
+    placeRows($('chatList'), nodes);
+    const ids = new Set(chatList.map((c) => c.id));
+    for (const id of chatRows.keys()) if (!ids.has(id)) chatRows.delete(id);
   }
 
   function chatItem(c) {
-    const active = !!(chat && chat.id === c.id);
-    const it = div('citem' + (active ? ' active' : ''));
-    const st = div('st');
+    let row = chatRows.get(c.id);
+    if (!row) chatRows.set(c.id, (row = newRow()));
+    row.c = c;
+    const { it, st, t, sub } = row;
+    it.className = 'citem' + (chat && chat.id === c.id ? ' active' : '') + (opening === c.id ? ' opening' : '');
     const k = c.waiting ? 'approval' : c.state === 'running' ? 'running' : c.state === 'queued' ? 'queued'
       : unseen(c) ? (c.lastRun.state === 'error' ? 'error' : 'unseen') : '';
-    if (k) st.classList.add(k);
+    st.className = 'st' + (k ? ' ' + k : '');
     st.title = { approval: 'Waiting for your approval', running: 'Working…', queued: 'Waiting for the model', unseen: 'Finished', error: 'Ended with an error' }[k] || '';
-    const t = div('t');
-    t.textContent = c.title || 'New chat';
     // A session in one of the PC's project folders shows which project it belongs to.
-    if (c.kind === 'code' && c.project) {
-      const tag = div('tag');
-      tag.textContent = c.project;
-      t.prepend(tag);
-    }
+    const tag = c.kind === 'code' && c.project ? c.project : '';
     // An admin looking at someone else's chats sees whose each one is.
-    if (c.owner && status && status.user && c.owner !== status.user.id) {
-      const who = document.createElement('span');
-      who.className = 'owner';
-      who.textContent = userName(c.owner);
-      t.prepend(who);
+    const who = c.owner && status && status.user && c.owner !== status.user.id ? userName(c.owner) : '';
+    const title = c.title || 'New chat';
+    const key = JSON.stringify([title, tag, who]);
+    if (row.key !== key) {
+      t.textContent = title;
+      t.title = c.title || '';
+      if (tag) t.prepend(Object.assign(div('tag'), { textContent: tag }));
+      if (who) t.prepend(Object.assign(document.createElement('span'), { className: 'owner', textContent: who }));
+      if (row.key) anim(t, FADE, { duration: 350 }); // the title was just written
+      row.key = key;
     }
-    t.title = c.title || '';
-    const sub = div('sub');
-    sub.textContent = ago(c.updatedAt);
-    it.append(st, t, sub);
-    if (active) {
-      const act = div('act');
-      const ren = document.createElement('button');
-      ren.textContent = 'Rename';
-      ren.onclick = (e) => { e.stopPropagation(); renameChat(c); };
-      const del = document.createElement('button');
-      del.textContent = 'Delete';
-      del.onclick = (e) => { e.stopPropagation(); deleteChat(c); };
-      act.append(ren, del);
-      it.appendChild(act);
-    }
-    it.onclick = () => { if (!active) openChat(c.id); else closeSide(); };
+    const when = ago(c.updatedAt);
+    if (sub.textContent !== when) sub.textContent = when;
     return it;
+  }
+  function newRow() {
+    const row = { it: div('citem'), st: div('st'), t: div('t'), sub: div('sub'), key: '', c: null };
+    // Shown on the open chat only (.citem.active .act).
+    const act = div('act');
+    const btn = (label, fn) => {
+      const b = Object.assign(document.createElement('button'), { textContent: label });
+      b.onclick = (e) => { e.stopPropagation(); fn(row.c); };
+      act.appendChild(b);
+    };
+    btn('Rename', renameChat);
+    btn('Delete', deleteChat);
+    row.it.append(row.st, row.t, row.sub, act);
+    row.it.onclick = () => { if (chat && chat.id === row.c.id && !opening) closeSide(); else openChat(row.c.id); };
+    return row;
   }
 
   function upsertSummary(s) {
@@ -1361,8 +1826,17 @@ dialog .row { margin-top: 22px; }
     streamAbort = null;
   }
 
+  // The chat being loaded after a click ('' if none).
+  let opening = '';
+  function setOpening(id) {
+    opening = id;
+    document.body.classList.toggle('opening', !!id);
+    for (const [cid, row] of chatRows) row.it.classList.toggle('opening', cid === id);
+  }
+
   function newChat() {
     stopFollowing();
+    setOpening('');
     chat = null;
     updateMode();
     messages = [];
@@ -1375,6 +1849,7 @@ dialog .row { margin-top: 22px; }
   }
 
   function showChat(c) {
+    const other = !chat || chat.id !== c.id;
     chat = c;
     updateMode();
     messages = c.messages;
@@ -1385,15 +1860,21 @@ dialog .row { margin-top: 22px; }
     // A session outside any project leaves the project menu as it is.
     if ((c.kind !== 'code' || c.project) && (c.project || '') !== project) switchProject(c.project || '', { keepChat: true });
     render();
+    if (other && messages.length) anim($('messages'), FADE, { duration: 200 });
     updateSend();
     renderChatList();
   }
 
   async function openChat(id) {
     stopFollowing();
+    setOpening(id);
     try {
-      showChat(await apiJson('/api/chats/' + id));
+      const c = await apiJson('/api/chats/' + id);
+      if (opening !== id) return; // something else was opened meanwhile
+      setOpening('');
+      showChat(c);
     } catch (e) {
+      if (opening !== id) return;
       flashTray(e.message);
       return newChat();
     }
@@ -1461,7 +1942,7 @@ dialog .row { margin-top: 22px; }
         // The welcome text goes; a Codepad session keeps its bar (mode and model).
         if (!messages.length) for (const e of $('list').querySelectorAll('.empty')) e.remove();
         messages.push(ev.message);
-        $('list').appendChild(msgEl(ev.message, isStreaming(ev.message)));
+        $('list').appendChild(entering(msgEl(ev.message, isStreaming(ev.message))));
         scrollDown(ev.message.role === 'user');
         updateMeter();
         return;
@@ -1498,7 +1979,7 @@ dialog .row { margin-top: 22px; }
         }
         const after = byId(ev.after);
         messages.splice(after ? messages.indexOf(after) + 1 : messages.length, 0, ev.summary);
-        const el = msgEl(ev.summary);
+        const el = entering(msgEl(ev.summary));
         const ae = after && elOf.get(after);
         if (ae && ae.isConnected) ae.after(el);
         else $('list').appendChild(el);
@@ -1548,24 +2029,24 @@ dialog .row { margin-top: 22px; }
   }
 
   async function renameChat(c) {
-    const title = prompt('Rename this chat', c.title || '');
-    if (title === null || !title.trim()) return;
+    const title = await ask({ title: 'Rename chat', value: c.title || '', ok: 'Rename' });
+    if (title === null || !title.trim() || title.trim() === c.title) return;
     try {
       upsertSummary(await apiJson('/api/chats/' + c.id, { method: 'PATCH', body: JSON.stringify({ title }) }));
     } catch (e) {
-      alert(e.message);
+      ask({ title: "The chat wasn't renamed", text: e.message, only: true });
     }
   }
 
   async function deleteChat(c) {
-    if (!confirm(`Delete "${c.title || 'this chat'}"? It moves to bridge/chats/.trash on your PC.`)) return;
+    if (!(await ask({ title: 'Delete this chat?', text: `“${c.title || 'New chat'}” moves to bridge/chats/.trash on your PC.`, ok: 'Delete', danger: true }))) return;
     try {
       await apiJson('/api/chats/' + c.id, { method: 'DELETE' });
       chatList = chatList.filter((x) => x.id !== c.id);
       if (chat && chat.id === c.id) newChat();
       else renderChatList();
     } catch (e) {
-      alert(e.message);
+      ask({ title: "The chat wasn't deleted", text: e.message, only: true });
     }
   }
 
@@ -1825,6 +2306,13 @@ dialog .row { margin-top: 22px; }
 
   function render() {
     const list = $('list');
+    const p0 = projects.find((x) => x.name === project);
+    const welcome = !messages.length && !isCode() ? JSON.stringify([project, !!(p0 && !p0.hasClaudeMd)]) : '';
+    if (welcome && list.children.length === 1 && list.firstElementChild.dataset.welcome === welcome) {
+      updateLiveBar();
+      updateMeter();
+      return;
+    }
     list.innerHTML = '';
     updateLiveBar();
     if (isCode()) {
@@ -1840,9 +2328,10 @@ dialog .row { margin-top: 22px; }
       return;
     }
     if (!messages.length) {
-      const p = projects.find((x) => x.name === project);
+      const p = p0;
       const div = document.createElement('div');
       div.className = 'empty';
+      div.dataset.welcome = welcome;
       if (project) {
         div.innerHTML = '<h2></h2><p></p><div class="cta"></div>';
         div.querySelector('h2').textContent = project;
@@ -1954,6 +2443,12 @@ dialog .row { margin-top: 22px; }
     return el;
   }
 
+  // A message that arrives while you watch, rather than with the rest of a chat being opened.
+  function entering(el) {
+    el.classList.add('enter');
+    return el;
+  }
+
   function fileEl(name, badge) {
     const w = div('thumb');
     const box = div('file');
@@ -2009,13 +2504,18 @@ dialog .row { margin-top: 22px; }
     return f;
   }
   const box = $('messages');
-  const updateJump = () => { $('jump').hidden = distanceOf(box) < 200; };
+  const updateJump = () => {
+    $('jump').hidden = distanceOf(box) < 200;
+    $('jump').classList.toggle('live', running());
+  };
   const page = follower(box, updateJump);
   function scrollDown(force) {
     if (force) page.on = true;
     if (page.on) page.toBottom();
     updateJump();
   }
+  // The space for messages changes (the status line, a longer draft, a phone's keyboard): stay at the end.
+  if ('ResizeObserver' in window) new ResizeObserver(() => scrollDown()).observe(box);
   box.addEventListener('keydown', (e) => {
     if (['PageUp', 'ArrowUp', 'Home'].includes(e.key)) page.on = false;
     if (e.key === 'End') page.on = true;
@@ -2046,7 +2546,12 @@ dialog .row { margin-top: 22px; }
       }
     }
     bar.hidden = !text;
-    if (text && bar.textContent !== text) bar.textContent = text;
+    if (!text || bar.textContent === text) return; // while it closes it keeps its last words
+    const label = bar.firstElementChild || bar.appendChild(document.createElement('span'));
+    const phase = text.split(/[ …]/)[0];
+    label.textContent = text;
+    bar.classList.toggle('wait', /your approval/.test(text));
+    if (label.dataset.phase !== phase) { label.dataset.phase = phase; anim(label, RISE); }
   }
 
   // ------------------------------------------------------- compaction --
@@ -2064,7 +2569,7 @@ dialog .row { margin-top: 22px; }
   function loadedContext() {
     if (!status || !status.lmStudio || !status.lmStudio.models) return null;
     const models = status.lmStudio.models;
-    const id = $('model').value || status.defaultModel;
+    const id = plainModel || status.defaultModel;
     const m = (id && models.find((x) => x.id === id)) || models.find((x) => x.loaded);
     return (m && (m.context || m.maxContext)) || null;
   }
@@ -2101,6 +2606,26 @@ dialog .row { margin-top: 22px; }
     }
     return { used: roughTokens(), ctx: null, approx: true };
   }
+  // The number runs to its new value within a chat, so a compaction is seen to free up space.
+  const count = { id: '', now: 0, text: '', frame: 0 };
+  function countTo(used, text) {
+    const id = (chat && chat.id) || '';
+    const last = text(used);
+    if (count.id === id && count.text === last) return;
+    const from = count.now;
+    const jump = count.id !== id || calm.matches || document.hidden || Math.abs(used - from) < 100;
+    Object.assign(count, { id, text: last });
+    cancelAnimationFrame(count.frame);
+    if (jump) { count.now = used; $('ctxText').textContent = last; return; }
+    const t0 = performance.now();
+    const step = (t) => {
+      const k = Math.max(0, Math.min(1, (t - t0) / 500));
+      count.now = from + (used - from) * (1 - (1 - k) ** 3);
+      $('ctxText').textContent = k < 1 ? text(count.now) : last;
+      if (k < 1) count.frame = requestAnimationFrame(step);
+    };
+    count.frame = requestAnimationFrame(step);
+  }
   function updateMeter() {
     renderChip();
     const info = meterInfo();
@@ -2113,9 +2638,9 @@ dialog .row { margin-top: 22px; }
     if (!ctx) return;
     const pct = Math.min(1, (info.used || 0) / ctx);
     const at = info.code ? Math.max(0.5, compactLimit(ctx, true) / ctx) : (status && status.compactAt) || 0.7;
-    el.className = 'ctx' + (pct >= 0.9 ? ' full' : pct >= at - 0.05 ? ' warn' : '');
+    el.className = 'ctx' + (pct >= 0.9 ? ' full' : pct >= at - 0.05 ? ' warn' : '') + (chat && chat.run && chat.run.kind === 'compact' ? ' busy' : '');
     $('ctxFill').style.width = (pct * 100).toFixed(1) + '%';
-    $('ctxText').textContent = `${info.approx ? '~' : ''}${kTok(info.used || 0)} / ${kTok(ctx)}`;
+    countTo(info.used || 0, (n) => `${info.approx ? '~' : ''}${kTok(n)} / ${kTok(ctx)}`);
     el.title =
       `Context: about ${Math.round(info.used || 0).toLocaleString()} of ${ctx.toLocaleString()} tokens in use` +
       (info.tools && info.peak > info.used + 1000 ? ` (up to ${info.peak.toLocaleString()} during the last reply, while it used tools)` : '') +
@@ -2166,7 +2691,7 @@ dialog .row { margin-top: 22px; }
       await apiJson(`/api/chats/${chat.id}/compact`, {
         method: 'POST',
         body: JSON.stringify({
-          model: $('model').value || undefined,
+          model: plainModel || undefined,
           instructions: $('cpFocus').value,
           saveProgress: $('cpSave').checked,
           allowEdits: $('allowEdits').checked,
@@ -2351,6 +2876,7 @@ dialog .row { margin-top: 22px; }
       rm.onclick = () => { pending = pending.filter((x) => x !== p); renderTray(); };
       t.appendChild(rm);
       tray.appendChild(t);
+      if (!p.shown) { p.shown = true; anim(t, [{ opacity: 0, transform: 'scale(.85)' }, { opacity: 1, transform: 'none' }]); }
     }
   }
 
@@ -2364,7 +2890,7 @@ dialog .row { margin-top: 22px; }
   function visionAvailable() {
     if (!status || !status.lmStudio || !status.lmStudio.models) return true;
     const models = status.lmStudio.models;
-    const id = $('model').value || status.defaultModel || (models.find((m) => m.loaded) || {}).id;
+    const id = plainModel || status.defaultModel || (models.find((m) => m.loaded) || {}).id;
     const m = models.find((x) => x.id === id);
     return !m || m.vision !== false;
   }
@@ -2384,7 +2910,16 @@ dialog .row { margin-top: 22px; }
 
   // -------------------------------------------------------------- chat --
   function updateSend() {
-    $('send').textContent = running() ? 'Stop' : sending ? 'Sending…' : 'Send';
+    const state = running() ? 'stop' : sending ? 'sending' : 'send';
+    if ($('send').dataset.state !== state) {
+      $('send').dataset.state = state;
+      $('send').innerHTML = {
+        send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span>Send</span>',
+        sending: '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg><span>Send</span>',
+        stop: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/></svg><span>Stop</span>',
+      }[state];
+      for (const el of $('send').children) anim(el, FADE, { duration: 160 });
+    }
     $('send').disabled = sending && !running();
     updateMeter();
   }
@@ -2431,7 +2966,7 @@ dialog .row { margin-top: 22px; }
       case 'mode': {
         if (!arg) {
           const sel = $('list').querySelector('.modesel');
-          if (sel) { sel.focus(); try { sel.showPicker(); } catch {} }
+          if (sel) openPick(sel, sel.nextElementSibling);
           flashTray(`Mode: ${MODE_LABEL[chat.permissionMode || 'default']}. Type /mode ask, edits, auto or plan.`);
           return true;
         }
@@ -2467,7 +3002,7 @@ dialog .row { margin-top: 22px; }
         try {
           await apiJson(`/api/chats/${chat.id}/compact`, {
             method: 'POST',
-            body: JSON.stringify({ model: $('model').value || undefined, instructions: arg, saveProgress: true, allowEdits: $('allowEdits').checked }),
+            body: JSON.stringify({ model: plainModel || undefined, instructions: arg, saveProgress: true, allowEdits: $('allowEdits').checked }),
           });
           flashTray('Compacting…');
         } catch (e) { flashTray(e.message); }
@@ -2565,7 +3100,7 @@ dialog .row { margin-top: 22px; }
         body: JSON.stringify({
           content: text,
           attachments: atts.map((a) => ({ kind: a.kind, name: a.name, thumb: a.thumb, note: a.note, images: a.images })),
-          model: $('model').value || undefined,
+          model: plainModel || undefined,
           allowEdits: $('allowEdits').checked,
           system: settings.system || undefined,
         }),
@@ -2661,11 +3196,12 @@ dialog .row { margin-top: 22px; }
     for (const m of ['default', 'acceptEdits', 'allowAll', 'plan', ...(cur === 'yolo' ? ['yolo'] : [])]) {
       const o = new Option(MODE_LABEL[m], m, m === cur, m === cur);
       if (m === 'yolo') o.disabled = true;
+      o.dataset.sub = modeHelp(m);
       sel.appendChild(o);
     }
     sel.title = modeHelp(cur);
     sel.onchange = () => setSessionMode(sel.value);
-    return sel;
+    return dress(sel);
   }
   // A Codepad session's model (bridge/hosts.js setModel). Switching restarts Codepad on
   // the new model with the next message and keeps the conversation; one too long for the new
@@ -2680,7 +3216,13 @@ dialog .row { margin-top: 22px; }
     const def = status && status.defaultModel;
     sel.appendChild(new Option(def ? `Default (${def})` : 'Default model', '', !cur, !cur));
     const models = sessionModels();
-    for (const m of models) sel.appendChild(new Option(m.id + (m.loaded ? ' ●' : ''), m.id, m.id === cur, m.id === cur));
+    sel.options[0].dataset.sub = 'Follows the default if it changes';
+    for (const m of models) {
+      const o = new Option(m.id, m.id, m.id === cur, m.id === cur);
+      const ctx = m.context || m.maxContext;
+      o.dataset.sub = [ctx ? `${kTok(ctx)} context` : '', m.loaded ? 'loaded' : 'not loaded'].filter(Boolean).join(' · ');
+      sel.appendChild(o);
+    }
     if (cur && !models.some((m) => m.id === cur)) sel.appendChild(new Option(cur, cur, true, true));
     const pending = pendingModel();
     if (pending !== undefined) {
@@ -2688,11 +3230,11 @@ dialog .row { margin-top: 22px; }
       sel.title = `Compacting, then switching to ${pending || 'the default model'}…`;
     } else sel.title = "This session's model. Switching restarts Codepad on it with your next message and keeps the conversation; if the conversation is too long for it, it's compacted first.";
     sel.onchange = () => setSessionModel(sel.value);
-    return sel;
+    return dress(sel);
   }
   // A line in the conversation on this device only (what happened with a command).
   function localInfo(text) {
-    $('list').appendChild(msgEl({ role: 'info', content: text, at: Date.now() }));
+    $('list').appendChild(entering(msgEl({ role: 'info', content: text, at: Date.now() })));
     scrollDown(true);
   }
   async function setSessionModel(model) {
@@ -2712,8 +3254,24 @@ dialog .row { margin-top: 22px; }
   }
   function refreshCodeBar() {
     updateMeter();
+    swapCodeBar();
+  }
+  // Leaves the bar alone when nothing in it changed, and an open dropdown open when something did.
+  function swapCodeBar() {
     const old = $('list').querySelector('.codebar');
-    if (old && isCode()) old.replaceWith(codeBar());
+    if (!old || !isCode()) return;
+    const next = codeBar();
+    const was = pick && old.contains(pick.btn) ? [...old.querySelectorAll('.pick')].indexOf(pick.btn) : -1;
+    const btn = next.querySelectorAll('.pick')[was];
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    if (old.isEqualNode(next)) return;
+    const focused = [...old.querySelectorAll('.pick')].indexOf(document.activeElement);
+    old.replaceWith(next);
+    if (btn) {
+      Object.assign(pick, { btn, sel: btn.previousElementSibling });
+      if (!pick.closing) { renderPick(); placePick(); }
+    } else if (was >= 0) closePick();
+    if (focused >= 0) next.querySelectorAll('.pick')[focused]?.focus({ preventScroll: true });
   }
   async function setSessionMode(mode) {
     if (!isCode()) return;
@@ -2733,8 +3291,7 @@ dialog .row { margin-top: 22px; }
   function hostsChanged() {
     if (isCode()) {
       updateMode();
-      const old = $('list').querySelector('.codebar');
-      if (old) old.replaceWith(codeBar());
+      swapCodeBar();
     }
     if ($('codeDlg').open) fillHosts();
   }
@@ -2799,10 +3356,12 @@ dialog .row { margin-top: 22px; }
 
   async function answerPermission(b, allow, always, card) {
     for (const btn of card.querySelectorAll('button')) btn.disabled = true;
+    card.classList.add('answering');
     try {
       await apiJson(`/api/chats/${chat.id}/permission`, { method: 'POST', body: JSON.stringify({ requestId: b.requestId, allow, always }) });
     } catch (e) {
       for (const btn of card.querySelectorAll('button')) btn.disabled = false;
+      card.classList.remove('answering');
       flashTray(e.message);
     }
   }
@@ -2816,6 +3375,7 @@ dialog .row { margin-top: 22px; }
       el.append(v.notice, v.blocks, v.err, v.foot);
     }
     const blocks = m.blocks || [];
+    const asking = blocks.some((b) => b.type === 'permission' && b.state === 'pending'); // waiting for you, not running
     v.notice.hidden = true; // the status while it works is shown above the message box (updateLiveBar)
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
@@ -2836,6 +3396,7 @@ dialog .row { margin-top: 22px; }
           it.el.append(it.sum, it.pre);
         } else it.el = div('perm');
         v.blocks.appendChild(it.el);
+        if (streaming && el.isConnected && b.type !== 'text') anim(it.el, RISE);
       }
       const last = streaming && i === blocks.length - 1;
       if (b.type === 'text') {
@@ -2845,12 +3406,15 @@ dialog .row { margin-top: 22px; }
         it.sum.textContent = last ? 'Thinking…' : 'Thinking';
         if (it.key !== b.text) { it.key = b.text; it.box.textContent = b.text; followBox(it.box); }
       } else if (b.type === 'tool') {
-        it.el.className = 'blk-tool ' + (b.ok === undefined ? 'pending' : b.ok ? 'ok' : 'bad');
+        it.el.className = 'blk-tool ' + (b.ok === undefined ? 'pending' + (streaming && !asking ? ' live' : '') : b.ok ? 'ok' : 'bad');
+        if (it.waiting && b.ok !== undefined) anim(it.sum, [{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { pseudoElement: '::before', duration: 280 });
+        it.waiting = b.ok === undefined;
         it.sum.textContent = toolLine(b.name, b.input);
         it.sum.title = it.sum.textContent;
         const res = b.result === undefined ? '(running…)' : b.result || '(no output)';
         if (it.pre.textContent !== res) it.pre.textContent = res;
       } else if (b.type === 'permission' && it.key !== b.state) {
+        const was = it.key === 'pending' ? it.el.offsetHeight : 0;
         it.key = b.state;
         it.el.textContent = '';
         if (b.state === 'pending') {
@@ -2872,6 +3436,8 @@ dialog .row { margin-top: 22px; }
           const what = { allowed: b.always ? (alwaysWhat(b) ? `Allowed, with ${alwaysWhat(b)} this session` : 'Allowed for this session') : 'Allowed', denied: 'Denied', expired: 'Not answered' }[b.state] || b.state;
           it.el.textContent = `${what}: ${toolLine(b.toolName, b.input)}`;
           it.el.title = it.el.textContent;
+          // The card folds into its one-line answer.
+          if (was) anim(it.el, [{ height: was + 'px' }, { height: it.el.offsetHeight + 'px' }], { duration: 260 });
         }
       }
     }
@@ -2939,6 +3505,7 @@ dialog .row { margin-top: 22px; }
       const o = document.createElement('option');
       o.value = NEW_FOLDER;
       o.textContent = '+ New project…';
+      o.dataset.action = 'new';
       sel.appendChild(o);
     }
     // The selected project's folder first, else the folder used last time.
@@ -2987,7 +3554,14 @@ dialog .row { margin-top: 22px; }
       const p = projects.find((x) => x.name === ev.project);
       if (p && !p.hasClaudeMd) { p.hasClaudeMd = true; fillProjects(); }
     }
-    if ($('mdpanel').classList.contains('open') && ev.scope === mdScope) loadMd(true);
+    const glow = 'color-mix(in srgb, var(--accent) 45%, transparent)';
+    if ($('mdpanel').classList.contains('open') && ev.scope === mdScope) {
+      loadMd(true);
+      anim($('mdtext'), [{ boxShadow: '0 0 0 3px ' + glow }, { boxShadow: '0 0 0 3px transparent' }], { duration: 1400, easing: 'ease-out' });
+    } else if (ev.scope === 'global' || ev.project === mdProj()) {
+      // The panel is closed: its button says the notes just changed.
+      anim($('btnMd'), [{ boxShadow: '0 0 0 0 ' + glow, color: 'var(--accent)' }, { boxShadow: '0 0 0 9px transparent' }], { duration: 1000, iterations: 2, easing: 'ease-out' });
+    }
   }
 
   function handleEvent(a, ev) {
@@ -3182,7 +3756,7 @@ dialog .row { margin-top: 22px; }
       if (e.touches.length !== 1 || !narrow() || document.querySelector('dialog[open]')) { tracking = false; return; }
       const t = e.touches[0];
       // Leave sideways-scrolling things (code blocks, tables) and text boxes alone.
-      tracking = !inScroller(e.target) && !e.target.closest('textarea, input, select');
+      tracking = !inScroller(e.target) && !e.target.closest('textarea, input, .modelmenu');
       sx = t.clientX; sy = t.clientY; st = Date.now();
     }, { passive: true });
     document.addEventListener('touchend', (e) => {
@@ -3196,18 +3770,6 @@ dialog .row { margin-top: 22px; }
       else if (dx < 0 && open) closeSide();
     }, { passive: true });
   }
-  $('project').addEventListener('change', () => {
-    const v = $('project').value;
-    if (v === NEW_PROJECT) {
-      $('project').value = project;
-      $('npName').value = '';
-      $('npDesc').value = '';
-      $('npResult').textContent = '';
-      $('newProject').showModal();
-      return;
-    }
-    switchProject(v);
-  });
   $('npCreate').addEventListener('click', createProject);
   $('npName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); createProject(); } });
   $('btnMd').addEventListener('click', () => {
@@ -3216,22 +3778,60 @@ dialog .row { margin-top: 22px; }
   });
   $('segProject').addEventListener('click', () => { mdScope = 'project'; updateMdControls(); mdLoaded = $('mdtext').value; loadMd(); });
   $('segGlobal').addEventListener('click', () => { mdScope = 'global'; updateMdControls(); mdLoaded = $('mdtext').value; loadMd(); });
+  // Segmented controls: the highlight slides from the old choice to the new one.
+  function slideSeg(seg) {
+    const b = seg.querySelector('[aria-pressed="true"]');
+    if (!b || !b.offsetWidth) return;
+    seg.style.setProperty('--x', b.offsetLeft + 'px');
+    seg.style.setProperty('--w', b.offsetWidth + 'px');
+    if (!seg.classList.contains('glide')) {
+      seg.classList.add('glide');
+      requestAnimationFrame(() => seg.classList.add('slide'));
+    }
+  }
+  for (const seg of document.querySelectorAll('.seg')) {
+    new MutationObserver(() => slideSeg(seg)).observe(seg, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-pressed', 'hidden'] });
+    if ('ResizeObserver' in window) new ResizeObserver(() => slideSeg(seg)).observe(seg);
+    slideSeg(seg);
+  }
   $('mdClose').addEventListener('click', () => $('mdpanel').classList.remove('open'));
   $('mdReload').addEventListener('click', () => { mdLoaded = $('mdtext').value; loadMd(); });
   $('mdSave').addEventListener('click', saveMd);
   $('mdGenerate').addEventListener('click', () => { if (window.innerWidth <= 860) $('mdpanel').classList.remove('open'); generateMd(); });
-  $('modelBtn').addEventListener('click', () => ($('modelMenu').hidden ? openModelMenu() : closeModelMenu()));
-  document.addEventListener('pointerdown', (e) => { if (!$('modelMenu').contains(e.target) && !$('modelBtn').contains(e.target)) closeModelMenu(); });
-  $('modelMenu').addEventListener('keydown', (e) => {
-    const items = [...$('modelMenu').querySelectorAll('button')];
-    const i = items.indexOf(document.activeElement);
-    const to = { ArrowDown: (i + 1) % items.length, ArrowUp: (i - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[e.key];
-    if (to !== undefined && items.length) { e.preventDefault(); items[to].focus(); }
-    else if (e.key === 'Escape') { e.preventDefault(); closeModelMenu(true); }
-    else if (e.key === 'Tab') closeModelMenu();
-  });
-  addEventListener('resize', () => { if (!$('modelMenu').hidden) placeModelMenu(); });
-  $('model').addEventListener('change', () => { store.set('model', $('model').value); updateAttach(); updateMeter(); });
+  // The menus under the header: click or arrow keys to open, arrows or a typed name to move, Esc to close.
+  function wireMenu(button, menu, open, close, place) {
+    if (button) {
+      button.addEventListener('click', () => (menu.hidden ? open() : close()));
+      button.addEventListener('keydown', (e) => { if (menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); open(); } });
+    }
+    document.addEventListener('pointerdown', (e) => { const b = button || (pick && pick.btn); if (!menu.contains(e.target) && !(b && b.contains(e.target))) close(); });
+    let typed = '', typedAt = 0;
+    menu.addEventListener('keydown', (e) => {
+      const items = [...menu.querySelectorAll('button')];
+      const i = items.indexOf(document.activeElement);
+      const to = { ArrowDown: (i + 1) % items.length, ArrowUp: (i - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[e.key];
+      if (to !== undefined && items.length) { e.preventDefault(); items[to].focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(true); }
+      else if (e.key === 'Tab') close();
+      else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key !== ' ' || (typed && e.timeStamp - typedAt < 800))) {
+        e.preventDefault();
+        typed = (e.timeStamp - typedAt < 800 ? typed : '') + e.key.toLowerCase();
+        typedAt = e.timeStamp;
+        const hit = items.find((b) => (b.querySelector('b') || b).textContent.trim().toLowerCase().startsWith(typed));
+        if (hit) hit.focus();
+      }
+    });
+    addEventListener('resize', () => { if (!menu.hidden) place(); });
+  }
+  wireMenu($('modelBtn'), $('modelMenu'), openModelMenu, closeModelMenu, placeModelMenu);
+  wireMenu(null, $('pickMenu'), null, closePick, placePick);
+  for (const sel of document.querySelectorAll('select')) dress(sel);
+  document.addEventListener('scroll', (e) => { if (pick && !pick.closing && !$('pickMenu').contains(e.target)) placePick(); }, true);
+  for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => { if (pick && d.contains(pick.btn)) closePick(); });
+  $('askOk').addEventListener('click', () => $('askDlg').close('ok'));
+  $('askCancel').addEventListener('click', () => $('askDlg').close(''));
+  $('askInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('askDlg').close('ok'); } });
+  wireMenu($('project'), $('projectMenu'), openProjectMenu, closeProjectMenu, placeProjectMenu);
   $('sSecondBtn').addEventListener('click', () => {
     const s = status && status.secondModel;
     if (s) toggleSecond(s.state === 'loaded' || s.state === 'loading' ? 'unload' : 'load');
