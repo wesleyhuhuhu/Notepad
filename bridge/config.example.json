@@ -1,7 +1,6 @@
 {
   "port": 8787,
   "host": "127.0.0.1",
-  "lmStudioUrl": "http://127.0.0.1:1234",
   "model": "",
   "claudeMdPath": "~/Documents/Projects/CLAUDE.md",
   "projectsRoot": "~/Documents/Projects",
@@ -12,7 +11,6 @@
   "allowCodeReading": true,
   "maxToolRounds": 12,
   "maxBackups": 50,
-  "contextLength": 0,
   "autoCompact": true,
   "compactAt": 0.8,
   "webSearchProvider": "exa",
@@ -32,8 +30,8 @@
   },
   "basalt": {
     "enabled": false,
-    "id": "qwen4-35b-a3b",
-    "models": ["qwen4-35b-a3b", "mistral-5-nano"],
+    "id": "qwen4-35b-a3b-unbound",
+    "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano"],
     "freeRamGB": { "mistral-5-nano": 55 },
     "exe": "C:/basalt/basalt-v0.11.0-windows-x64/bin/basalt.exe",
     "config": "C:/basalt/basalt_config.json",

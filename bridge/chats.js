@@ -321,7 +321,7 @@ module.exports = function createChats(d) {
           if (!firstPrompt) firstPrompt = ev.prompt;
           const peak = Math.max((a.usage && a.usage.peak) || 0, ev.prompt + ev.completion);
           a.usage = { used: firstPrompt + Math.max(0, ev.completion - ev.reasoning), peak, context: ev.context };
-          // Like LM Studio's stats: tokens, tokens per second, time to first token, prompt size.
+          // Stats: tokens, tokens per second, time to first token, prompt size.
           const st = a.stats || { tokens: 0, thinking: 0, genSeconds: 0, ttft: ev.ttft, prompt: ev.prompt, rounds: 0 };
           st.tokens += ev.completion || 0;
           st.thinking += ev.reasoning || 0;

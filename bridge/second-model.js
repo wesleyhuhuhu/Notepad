@@ -1,10 +1,10 @@
 'use strict';
 // A second, smaller model on its own GPU, served by llama.cpp's llama-server.
 //
-// LM Studio runs one GGUF engine at a time (CUDA here, for the main model on the NVIDIA card),
-// so a model on the other card (the AMD one) gets its own llama-server with the Vulkan build.
+// Basalt runs the main models on the NVIDIA card. A model on the other card (the AMD one) gets
+// its own llama-server with the Vulkan build.
 // The bridge starts it, restarts it if it stops, and sends requests for its model id to it
-// instead of LM Studio. Set it up with "secondModel" in config.json (see config.example.json).
+// instead of Basalt. Set it up with "secondModel" in config.json (see config.example.json).
 //
 // Loading and unloading (website, `second-model.ps1`, or /api/second-model):
 //   on    loaded, and started again if it stops

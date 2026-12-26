@@ -1089,7 +1089,7 @@ dialog .row { margin-top: 22px; }
 
   // The chip at the top: this chat's model, green once it's loaded. Clicking it opens the model menu.
   const inTerminal = () => isCode() && chat.origin === 'terminal';
-  const allModels = () => (status && status.lmStudio && status.lmStudio.models) || [];
+  const allModels = () => (status && status.modelServer && status.modelServer.models) || [];
   const modelById = (id) => allModels().find((m) => m.id === id);
   function currentModel() {
     const picked = isCode() ? chat.model : plainModel;
@@ -1098,7 +1098,7 @@ dialog .row { margin-top: 22px; }
   const maxContext = (id) => { const m = modelById(id); return (m && (m.context || m.maxContext)) || null; };
   const loadingNow = () => (status && ((secondBusy.startsWith('loading') && status.secondModel && status.secondModel.id) || status.loading || (status.basalt && status.basalt.state === 'loading' && status.basalt.id))) || '';
   function renderChip() {
-    if (problem || !status || !status.lmStudio) return;
+    if (problem || !status || !status.modelServer) return;
     const loading = loadingNow();
     const pending = isCode() ? pendingModel() : undefined;
     if (loading) paintChip('warn busy', `Loading ${loading}…`, 'This usually takes 10 to 30 seconds.');
@@ -1387,7 +1387,8 @@ dialog .row { margin-top: 22px; }
       if (r.status === 401) { setStatus('bad', 'Wrong access token'); return null; }
       if (!r.ok) { setStatus('bad', 'Bridge error ' + r.status); return null; }
       status = await r.json();
-      if (!status.lmStudio.reachable) setStatus('warn', 'PC online, LM Studio off');
+      status.modelServer = status.modelServer || status.lmStudio || { reachable: false, models: [] }; // a bridge from before 2026-12-26
+      if (!status.modelServer.reachable) setStatus('warn', 'PC online, no model available');
       else {
         problem = false;
         clearTimeout(loadingTimer);
@@ -2361,14 +2362,14 @@ dialog .row { margin-top: 22px; }
 
   const elOf = new WeakMap(); // message object -> its element
   const num = (n) => Math.round(n || 0).toLocaleString();
-  // Live status while the model works, like LM Studio's: reading the prompt, thinking, writing.
+  // Live status while the model works, reading the prompt, thinking, writing.
   function genText(g) {
     if (!g) return '';
     if (g.phase === 'reading') return `Reading the prompt${g.prompt ? ` (~${kTok(g.prompt)} tokens)` : ''} · ${Math.round(g.waited || 0)} s`;
     const rate = g.tps ? ` · ${g.tps.toFixed(1)} tok/s` : '';
     if (g.phase === 'done') return '';
     if (g.phase === 'thinking') return `Thinking · ${num(g.tokens)} tokens${rate}`;
-    // No token for a few seconds: usually a tool call, which LM Studio sends only once it's complete.
+    // No token for a few seconds: usually a tool call, which some servers send only once it's complete.
     if (g.phase === 'quiet') return `Working · ${num(g.tokens)} tokens${rate} · nothing new for ${Math.round(g.quiet || 0)} s`;
     return `Writing · ${num(g.tokens)} tokens${g.thinking ? ` (${num(g.thinking)} thinking)` : ''}${rate}`;
   }
@@ -2567,8 +2568,8 @@ dialog .row { margin-top: 22px; }
 
   // ------------------------------------------------------ context meter --
   function loadedContext() {
-    if (!status || !status.lmStudio || !status.lmStudio.models) return null;
-    const models = status.lmStudio.models;
+    if (!status || !status.modelServer || !status.modelServer.models) return null;
+    const models = status.modelServer.models;
     const id = plainModel || status.defaultModel;
     const m = (id && models.find((x) => x.id === id)) || models.find((x) => x.loaded);
     return (m && (m.context || m.maxContext)) || null;
@@ -2888,8 +2889,8 @@ dialog .row { margin-top: 22px; }
   }
 
   function visionAvailable() {
-    if (!status || !status.lmStudio || !status.lmStudio.models) return true;
-    const models = status.lmStudio.models;
+    if (!status || !status.modelServer || !status.modelServer.models) return true;
+    const models = status.modelServer.models;
     const id = plainModel || status.defaultModel || (models.find((m) => m.loaded) || {}).id;
     const m = models.find((x) => x.id === id);
     return !m || m.vision !== false;
@@ -3206,7 +3207,7 @@ dialog .row { margin-top: 22px; }
   // A Codepad session's model (bridge/hosts.js setModel). Switching restarts Codepad on
   // the new model with the next message and keeps the conversation; one too long for the new
   // model is compacted first, on the current model.
-  const sessionModels = () => (status && status.lmStudio && status.lmStudio.models) || [];
+  const sessionModels = () => (status && status.modelServer && status.modelServer.models) || [];
   const pendingModel = () => (chat && chat.pendingModel && typeof chat.pendingModel === 'object' ? chat.pendingModel.model : undefined);
   function modelSelect() {
     const sel = document.createElement('select');
@@ -3694,7 +3695,7 @@ dialog .row { margin-top: 22px; }
       if (!r.ok) throw new Error('bridge error ' + r.status);
       const s = await r.json();
       const as = s.user ? ' as ' + s.user.name : '';
-      $('sResult').textContent = s.lmStudio.reachable ? '✓ Connected' + as : '⚠ PC reached' + as + ', but no model server is running';
+      $('sResult').textContent = (s.modelServer || s.lmStudio).reachable ? '✓ Connected' + as : '⚠ PC reached' + as + ', but no model server is running';
     } catch (e) {
       $('sResult').textContent = '✕ ' + (/fetch|network|load failed/i.test(e.message) ? 'could not reach that URL' : e.message);
     }

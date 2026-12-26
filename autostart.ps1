@@ -1,8 +1,8 @@
 <#
   autostart.ps1 - what the "Local LLM bridge" login task runs (see install-autostart.ps1).
 
-  Waits for the network after you log in, then runs start.ps1 so that LM Studio's server, the
-  model, Tailscale Funnel and the bridge are all running, and keeps the bridge running: if it
+  Waits for the network after you log in, then runs start.ps1 so that Tailscale Funnel
+  and the bridge (which starts the model) are running, and keeps the bridge running: if it
   stops, it starts again. Everything it prints goes to bridge\logs\bridge-<date>.log (the access
   token is not printed). Logs older than 14 days are deleted.
 #>
@@ -28,5 +28,5 @@ for ($i = 0; $i -lt 30; $i++) {
   Start-Sleep -Seconds 5
 }
 
-Log 'Starting LM Studio server, model, Funnel and bridge'
+Log 'Starting Funnel and bridge'
 & (Join-Path $root 'start.ps1') -KeepRunning -Quiet *>&1 | ForEach-Object { "$_" } | Out-File $log -Append -Encoding utf8

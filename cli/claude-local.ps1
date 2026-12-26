@@ -1,5 +1,5 @@
 <#
-  claude-local.ps1 - start Claude Code using the local model on your PC (LM Studio, through the bridge).
+  claude-local.ps1 - start Claude Code using the local model on your PC (through the bridge).
 
   The first run asks for the bridge address and access token and saves them to
   %APPDATA%\claude-local\config.json. Your normal `claude` command is not changed:
@@ -77,7 +77,7 @@ foreach ($line in ($info -split "`n")) {
   if ($line -match '^MODEL=(.*)$') { $model = $Matches[1].Trim() }
   if ($line -match '^CONTEXT=(\d+)') { $ctx = [int]$Matches[1] }
 }
-if (-not $model) { Write-Host 'The bridge has no model available in LM Studio.' -ForegroundColor Red; exit 1 }
+if (-not $model) { Write-Host 'The bridge has no model available.' -ForegroundColor Red; exit 1 }
 if ($context) { $ctx = $context }
 if (-not $ctx) { $ctx = 32768; Write-Host "Couldn't read the model's context size; assuming $ctx." -ForegroundColor Yellow }
 

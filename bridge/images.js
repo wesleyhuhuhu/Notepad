@@ -1,9 +1,9 @@
 'use strict';
-// Shrinks big images in model requests before they reach LM Studio.
+// Shrinks big images in model requests before they reach the model.
 //
 // Encoding an image takes extra GPU memory on top of the model and its context: measured on the
 // 27B at a 92k context, a 1577x916 screenshot needed ~340 MiB more and a 2560x1440 one needed a
-// 422 MiB buffer that didn't fit (LM Studio's engine fails or crashes, and every retry re-reads
+// 422 MiB buffer that didn't fit (the engine failed or crashed, and every retry re-reads
 // the same image). The website already shrinks images to 1280 px, but Claude Code and Note send
 // screenshots and image files at full size. So the bridge caps every image's longest side at
 // MAX_SIDE. Shrunk images are cached, since each turn sends the whole conversation again.

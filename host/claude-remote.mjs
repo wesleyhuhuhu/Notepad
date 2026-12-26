@@ -163,7 +163,7 @@ async function modelInfo(requested) {
   const text = await r.text();
   const model = (/^MODEL=(.*)$/m.exec(text) || [])[1];
   const ctx = Number((/^CONTEXT=(\d+)/m.exec(text) || [])[1]) || 0;
-  if (!model) throw new Error('The bridge has no model available (LM Studio or Basalt).');
+  if (!model) throw new Error('The bridge has no model available (see "basalt" in bridge/config.json).');
   // Guessing a context would make Claude Code compact far too early or too late: say so instead.
   if (!ctx) throw new Error(`${model} didn't finish loading, so its context size is unknown. Send the message again in a minute.`);
   return { model: model.trim(), ctx };
@@ -318,7 +318,7 @@ async function retire(s) {
 }
 
 // Live progress for one model call: reading the prompt, then thinking or writing, with tokens/s.
-// LM Studio holds a tool call back until it is complete, so the model can be busy for a while with
+// The model server may hold a tool call back until it is complete, so the model can be busy for a while with
 // nothing arriving. After QUIET_MS without a token the phase becomes 'quiet' (not 'writing'), and
 // when the call ends the phase becomes 'done' so the website stops showing it.
 const QUIET_MS = 3000;

@@ -33,7 +33,7 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
   -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $name -Action $action -Trigger @($atLogon, $every5) -Settings $settings -Principal $principal `
-  -Description 'Starts LM Studio''s server, Tailscale Funnel and the Local LLM bridge (autostart.ps1).' -Force | Out-Null
+  -Description 'Starts Tailscale Funnel and the Local LLM bridge (autostart.ps1).' -Force | Out-Null
 Write-Host "Created the '$name' task: the bridge now starts when you log in." -ForegroundColor Green
 
 Start-ScheduledTask -TaskName $name

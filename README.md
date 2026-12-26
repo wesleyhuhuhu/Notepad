@@ -1,6 +1,6 @@
 # Local LLM, from anywhere
 
-Chat with a model running in LM Studio on your PC from a website hosted on GitHub Pages, and run Claude Code sessions on any of your computers from the same site.
+Chat with models running on your PC from a website hosted on GitHub Pages, and run Claude Code sessions on any of your computers from the same site.
 - **Chats and sessions live on the PC.** Every device shows the same list, and replies keep going when you close the page.
 - **Projects have memory.** Every project folder gets its own `CLAUDE.md`. The model reads it on every message, can read the project's code (read-only), and can write or update the `CLAUDE.md` for you.
 
@@ -11,8 +11,8 @@ Phone / laptop browser
    ▼  https://<pc-name>.<tailnet>.ts.net   (Tailscale Funnel, public HTTPS)
 bridge/server.js  on your PC, port 8787    (token check, CORS, CLAUDE.md tools)
    │
-   ▼  http://127.0.0.1:1234                (LM Studio local server)
-LM Studio  ──  your model on the GPU
+   ▼  http://127.0.0.1:8090                (Basalt)
+Basalt  ──  your model on the GPU
 ```
 
 GitHub Pages only serves static files, so the page can't run the model itself. It sends your messages to the **bridge** on your PC, which Tailscale Funnel makes reachable over the internet. Your PC has to be on with the bridge running.
@@ -22,7 +22,7 @@ GitHub Pages only serves static files, so the page can't run the model itself. I
 | Path | What it does |
 |---|---|
 | `docs/index.html` | The website. GitHub Pages serves this folder. |
-| `bridge/server.js` | Local server: checks the access token, streams chat from LM Studio, manages projects and their CLAUDE.md files, keeps the model loaded with a context that fits your GPU. No npm install needed (Node 18+). |
+| `bridge/server.js` | Local server: checks the access token, streams chat from the model, manages projects and their CLAUDE.md files. No npm install needed (Node 18+). |
 | `bridge/chats.js` | Chats stored on the PC, and replies that run in the background. |
 | `bridge/hosts.js` | Computers that run Claude Code sessions for the website, and those sessions. |
 | `bridge/chats/` | Your chats and sessions, one folder each (messages plus attached images). Never committed. |
@@ -30,7 +30,7 @@ GitHub Pages only serves static files, so the page can't run the model itself. I
 | `cli/` | `claude-local` (Claude Code in a terminal with your model) and `claude-remote` (let the website run sessions on another computer). |
 | `bridge/config.json` | Your settings and **secret access token**. Created on first run; never committed. |
 | `bridge/backups/` | A copy of each CLAUDE.md is saved here before every change (last 50 per file). |
-| `start.ps1` | Starts LM Studio's server, loads the model, turns on Funnel, runs the bridge. |
+| `start.ps1` | Turns on Funnel and runs the bridge, which starts Basalt and loads the model. |
 | `install-autostart.ps1`, `autostart.ps1`, `stop-bridge.ps1` | Start all of that automatically at login (a Windows task), and stop it. |
 
 ## Projects and CLAUDE.md
@@ -67,7 +67,7 @@ What the model can and can't touch:
 
 ## Images and video
 
-If the model can see images (LM Studio lists it as a vision model), attach them with the paperclip button, by pasting, or by dragging files onto the chat.
+If the model can see images (the model menu says so), attach them with the paperclip button, by pasting, or by dragging files onto the chat.
 
 - **Images** are shrunk in the browser to at most 1280 px on the longest side before sending.
 - **Video** is turned into still frames, about one per second, up to 8 frames, along with a note telling the model the timestamps. The model sees images, not motion, and there's no audio. The browser has to be able to play the file: MP4 and WebM work everywhere, while iPhone HEVC videos work in Safari.
@@ -112,7 +112,7 @@ Chats are stored by the bridge in `bridge/chats/`, not in the browser. The websi
 - **Math:** formulas in replies (`$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `\begin{…}` environments) are drawn with [KaTeX](https://katex.org), loaded from cdnjs like the other two libraries. Code blocks, prices and shell variables are left as text.
 - **Status dots:** pulsing = replying, green = finished since you last looked, red = ended with an error, orange = a Claude Code session waiting for your approval. If you allow notifications, the site also tells you when a reply finishes or a session needs approval while the page is in the background.
 - **Stop:** works from any device. If the bridge restarts mid-reply, that reply is marked as stopped.
-- **Generation status:** while a reply or Claude Code session works, a line under it shows what the model is doing, like LM Studio: *Reading the prompt (~12k tokens) · 4 s*, then *Thinking · 512 tokens · 54 tok/s*, then *Writing*. A finished reply shows its stats: tokens (and how many were thinking), tokens per second, time to first token and prompt size. A low tokens/s (below ~40) usually means the model has spilled out of GPU memory (see Model loading).
+- **Generation status:** while a reply or Claude Code session works, a line under it shows what the model is doing: *Reading the prompt (~12k tokens) · 4 s*, then *Thinking · 512 tokens · 54 tok/s*, then *Writing*. A finished reply shows its stats: tokens (and how many were thinking), tokens per second, time to first token and prompt size. A low tokens/s (below ~40) usually means the model has spilled out of GPU memory (see Model loading).
 
 ## Claude Code with your local model
 
@@ -140,11 +140,11 @@ Both are saved (Windows: `%APPDATA%\claude-local\config.json`, macOS/Linux: `~/.
 | `--all-tools` | Every Claude Code tool. By default only Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch are sent, which keeps the setup at ~5.3k tokens instead of ~16.5k. |
 | `--max-output N` | Longest reply, thinking included (default 32768 with a 192k+ context, as with Qwen4 in Basalt; else 16384). Lower leaves more room before compaction; higher allows longer thinking. |
 | `--context N` | Tell Claude Code a smaller context than the loaded model's. |
-| `--reserve N` | Tokens kept free before Claude Code auto-compacts, beyond room for one full reply (default 8000 with a 192k+ context, else 3000). Lower compacts later. But if a turn overflows the real context, LM Studio silently cuts the middle of the conversation (Basalt refuses the request), so don't go much lower. |
+| `--reserve N` | Tokens kept free before Claude Code auto-compacts, beyond room for one full reply (default 8000 with a 192k+ context, else 3000). Lower compacts later. But if a turn overflows the real context, Basalt refuses the request, so don't go much lower. |
 | `--setup` | Change the saved address or token. |
 
 **How it works:**
-- **The bridge's endpoint:** the bridge exposes Anthropic's API format at `/v1/messages`, protected by the access token, and forwards it to LM Studio. Claude Code puts some system messages in the middle of the conversation, and Qwen's chat template rejects those ("System message must be at the beginning"), so the bridge folds them into the neighbouring user message.
+- **The bridge's endpoint:** the bridge exposes Anthropic's API format at `/v1/messages`, protected by the access token, and forwards it to the model server. Claude Code puts some system messages in the middle of the conversation, and Qwen's chat template rejects those ("System message must be at the beginning"), so the bridge folds them into the neighbouring user message.
 - **Settings the launcher passes:** it asks the bridge which model is loaded and its context size, then starts Claude Code with:
   - `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` pointing at the bridge;
   - every model setting set to that model;
@@ -153,18 +153,14 @@ Both are saved (Windows: `%APPDATA%\claude-local\config.json`, macOS/Linux: `~/.
 
 **Web access.**
 - **WebFetch** reads a page at an address (it asks before each new site). Bash can also use `curl`, `git clone` and `gh`.
-- **WebSearch** normally runs on Anthropic's servers: Claude Code sends a small request carrying Anthropic's `web_search` server tool, which LM Studio can't run. The bridge answers those requests itself with [Exa](https://exa.ai), in the same format, so the model gets titles, addresses and excerpts from each page, then reads the useful ones with WebFetch.
+- **WebSearch** normally runs on Anthropic's servers: Claude Code sends a small request carrying Anthropic's `web_search` server tool, which a local model server can't run. The bridge answers those requests itself with [Exa](https://exa.ai), in the same format, so the model gets titles, addresses and excerpts from each page, then reads the useful ones with WebFetch.
 - **Setup:** create an Exa account, copy an API key, put it in `bridge/config.json` as `"exaApiKey": "…"` and restart the bridge. The key stays on the PC: other computers running `claude-local` search through the bridge and need nothing extra. Without a key, searches fail at once with a message saying what to add.
 - **Cost:** Exa's free balance is $10 a month. With the defaults (`"webSearchType": "auto"`, 8 results, 1,500-character excerpts) a search costs about $0.007, so roughly 1,400 searches a month; `"lite"` costs about $0.004. The bridge window logs each search with its cost.
 - **Other services:** `"webSearchProvider"` picks the service. `exa` is the only one so far; others can be added to `searchProviders` in `bridge/server.js`.
 
 **Room to work.** Sessions compact at the real context minus the reply cap (32,768 at a 192k+ context, else 16,384) minus a reserve (8,000 or 3,000). With Qwen4 in Basalt at 524k that is about **483.5k**. Claude Code itself compacts at its *declared* context minus 13,000 minus the reply cap, but it counts at most 20,000 of the cap, so the launchers and `host/claude-remote.mjs` work the declared context back from the point we want. Until 2026-12-25 they didn't allow for that limit: compaction was due at 501k, after requests had stopped fitting at 491.5k, and a session failed with "request exceeds the context window". If a request still doesn't fit, the bridge rewrites Basalt's error into Anthropic's wording (`contextOverflow` in `bridge/server.js`), and Claude Code asks for a shorter reply or compacts by itself.
 
-The numbers below are for heretic in LM Studio at 88k. The reserve is ~3k. With the current 88k context, sessions compact at about **68.7k**: the size of the next request, conversation plus new tool results. The website's meter shows only the last call's prompt, so it reads a few thousand lower.
-- Worst case: 68.7k sent + a full 16,384-token reply = ~85k, inside the real 88,064. Until 2026-11-27 the reserve was 7k, which compacted at ~64.7k (the meter showed ~60k).
-- Later than this isn't safe without a smaller reply cap. A turn that overflows doesn't fail: LM Studio silently cuts the middle of the conversation ("truncateMiddle"). Replies in a real session reached 11.9k tokens.
-
-**Token counts from LM Studio are corrected.** LM Studio reports the whole prompt as `input_tokens` and repeats the part it reused from its cache as `cache_read_input_tokens`. Claude Code adds them up, so before 2026-11-26 it saw sessions at nearly twice their size: 74,305 "used" for a 40,226-token prompt. It compacted at about half the real limit, and right after each compaction the next call looked full again, so it compacted every few calls (14 times in one session). The bridge now subtracts the reused part before passing the numbers on (`fixAnthropicUsage` in `bridge/server.js`). Checked: the same 6,524-token prompt sent again now reports 256 + 6,268 cached = 6,524, where it used to report 12,792. The website's context meter, which used the same numbers, is right too.
+**Token counts are checked.** Some servers report the whole prompt as `input_tokens` and repeat the part they reused from their cache as `cache_read_input_tokens`. Claude Code adds them up, so it would see a session at nearly twice its size and compact far too early. The bridge subtracts the reused part when a server does that (`fixAnthropicUsage` in `bridge/server.js`).
 
 The reply cap covers thinking too. At 8,192 a long think, for example while weighing several pages of web search results, could hit it ("API Error: Claude's response exceeded the 8192 output token maximum"), so the default became 16,384. Since 2026-12-08 sessions on a 192k+ context (Qwen4 in Basalt) get 32,768: at 524k that still leaves ~483.5k before compaction. Measured earlier with a 55.3k context:
 
@@ -174,8 +170,6 @@ The reply cap covers thinking too. At 8,192 a long think, for example while weig
 | **16,384 (launcher default)** | about 21k | about 26k |
 | 8,192 | 29.2k | 34k, but long thinking can hit the cap |
 | 4,096 | 33.3k | 38k, but long thinking may get cut off |
-
-**Thinking amount.** Through LM Studio this model only reliably supports thinking on or off. `reasoning_effort` (low/medium/high) and Claude-style thinking budgets made no consistent difference in tests. Turning thinking off is faster but got a simple arithmetic question wrong, so it's left on.
 
 **Tested:**
 - **Windows:** Claude Code found and fixed two bugs in a small Python project and ran its tests, in 29 seconds.
@@ -207,7 +201,7 @@ The website calls these sessions **Codepad**; underneath, they are Claude Code. 
   - In every mode, web searches and page reads never ask, reading files in the folder never asks, and changing a file outside the session's folder always asks.
   - Commands that name a path outside the folder ask too, but that check can't be complete: `cd .. && …` or a program the command starts can still reach outside once commands are allowed.
 - **Attachments:** the paperclip (or paste or drag) takes images, videos and any other file, up to 10 MB each and 25 MB per message. Images and video frames go to the model directly. Other files are saved in the session's folder under `uploads/` (never overwriting) and Claude Code is told where they are.
-- **Context meter:** shows how much of the context the session's last model call used. Right after a compaction it shows an estimate (`~`): Claude Code's count of what's left plus the system prompt and tools, which that count leaves out. The next call replaces it with the exact size. Claude Code compacts the session by itself one reply cap plus a reserve before the end: ~41k at 524k with the 32,768 cap (~483.5k), ~19k at 88k with the 16,384 cap (~68.7k). `CLAUDE_REMOTE_RESERVE_TOKENS` sets the reserve (default 8000 with a 192k+ context, else 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which LM Studio handles by silently cutting the middle of the conversation.
+- **Context meter:** shows how much of the context the session's last model call used. Right after a compaction it shows an estimate (`~`): Claude Code's count of what's left plus the system prompt and tools, which that count leaves out. The next call replaces it with the exact size. Claude Code compacts the session by itself one reply cap plus a reserve before the end: ~41k at 524k with the 32,768 cap (~483.5k). `CLAUDE_REMOTE_RESERVE_TOKENS` sets the reserve (default 8000 with a 192k+ context, else 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which Basalt refuses.
 - **Keeps working:** the session continues while the page is closed. The chat list shows an orange dot while it waits for you.
 - **Stop and resume:** **Stop** interrupts it. If that computer or the bridge restarts, the next message resumes the same session with its memory.
 - **Tools:** sessions get Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch, with the same model settings as `claude-local`.
@@ -232,77 +226,30 @@ The first run downloads `claude-remote.mjs` and installs the SDK (skipping the S
 
 Measured with the PC's own host: a "create a file and run it" task took about 45 s including two approvals.
 
-## Model loading
+## Replies and images
 
-By default (`"contextLength": 0`) the bridge leaves loading to LM Studio, which uses the model's saved settings in **My Models**: context length, GPU offload, Flash Attention and KV cache quantization. If the model isn't loaded, LM Studio loads it on the first message with those settings.
+The model and its settings are in Basalt's config (next section).
 
-**Current setting: 88k (88,000), the MTP model with the 5070 Ti doing nothing but the LLM.** Text alone fits at 96k, but reading an image needs extra GPU memory. At 96k there was only ~300 MB to spare, and even a 360×360 screenshot crashed LM Studio's engine ("CUDA error: out of memory"). The crash repeated on every retry, because each turn re-reads every image in the conversation. Measured on 2026-11-26 (ceiling ~15.7 GB used):
-
-| Context | After loading | Results with images |
-|---|---|---|
-| 96k | 15,444 MiB | a 360×360 image crashes it |
-| 94k | 15,390 MiB | 360×360 works; 1577×916 crashes it |
-| 92k | 15,328 MiB | 1577×916 works; 2560×1440 fails (its encoder needs a 422 MiB buffer) |
-| 90k | 15,270 MiB | images up to 1600 px work, peaking at 15,608 MiB |
-| **88k** | 15,208 MiB | images up to 1600 px work, peaking at 15,546 MiB; also at the end of an 87k-token prompt, and with 3 images in one message |
-
-**Sampling (saved in the same LM Studio settings file, under `operation`):** Qwen's values for thinking are temperature 0.6, top-k 20, top-p 0.95, min-p 0 and repeat penalty off. The **presence penalty is 0** (`llm.prediction.llama.presencePenalty`); loops are caught by the bridge instead (below). Claude Code sends no sampling settings, so these saved ones apply. LM Studio ignores a `presence_penalty` sent in a Claude-format request, though it honors one in OpenAI format. The saved settings are read when the model loads, so reload the model after changing them.
-- Why no presence penalty: it was tried on 2026-11-27 (at 1.5, then 0.5) after a Claude Code turn looped, repeating the same list of names for thousands of tokens. It does stop loops: "write *apple* 60 times" at temperature 0 went 61 → 56 at 2.0. But at 1.5 MTP draft acceptance fell from 0.68 to 0.57, so generation dropped from ~89 to ~67 tok/s at short context, and file names and names in code came out slightly wrong, because the penalty pushes against tokens that should repeat. 0.5 still cost some speed.
-
-**Loop breaker (`bridge/loops.js`):** the bridge watches the thinking and text of every streamed reply: Claude Code, website chats and Note. When the text ends in the same passage repeated back to back at least 3 times (and at least 600 characters), it stops the reply. The connection to LM Studio closes, which stops the generation, and the reply ends normally with a note: *The model started repeating itself, so the bridge stopped this reply. Say "continue" to pick up from here.* The log says `stopped a loop`.
+**Loop breaker (`bridge/loops.js`):** the bridge watches the thinking and text of every streamed reply: Claude Code, website chats and Note. When the text ends in the same passage repeated back to back at least 3 times (and at least 600 characters), it stops the reply. The connection to the model closes, which stops the generation, and the reply ends normally with a note: *The model started repeating itself, so the bridge stopped this reply. Say "continue" to pick up from here.* The log says `stopped a loop`.
 - Only back-to-back copies count, so repetitive code (the same block with different lines between) and lists of numbers are left alone. Run over 14,855 real files (549 million characters: this repo, Note's source, the projects folder), it flagged 5, all genuinely the same line over and over (log dumps, a generated data table).
 - A loop that changes a number each time ("Step 5…", "Step 6…") isn't caught; tool-call arguments (file contents being written) aren't checked.
 
-The bridge shrinks bigger images to 1600 px on the long side before they reach the model (`bridge/images.js`, using Windows' own image library). The website already sends them at 1280 px or less. So 88k is safe for screenshots of any size, with ~150 MiB to spare.
-
-Older measurements, from before the 6800 XT took over the display, with the earlier model (`qwen3.8-27b-heretic-gsq-rco`) and a q8_0 key / q4_0 value cache:
-
-| Context | GPU memory used in total | Generation speed |
-|---|---|---|
-| 64k (64,000) | 14.7 GB | ~53.5 tokens/s |
-| 90k (90,000) | 15.4 GB | ~54 tokens/s, even with a browser and other apps open. Load it like this when 96k is slow: `lms load qwen3.8-27b-heretic-gsq-rco -y --context-length 90000` |
-| 92k (92,000) | 15.5 GB | ~34 tokens/s with the Claude app and a browser open; full speed with fewer apps open |
-| **96k (96,000, the saved default)** | 15.4 GB | ~54.5 tokens/s with GPU-heavy apps closed; 18–31 with apps open |
-| 98k (98,304) | 15.5 GB | ~34 tokens/s |
-| 100k (100,000) | 15.6 GB | ~16 tokens/s, even with everything else closed |
-| 112k and up | | fails to load |
-
-Measured on 2026-11-20 with only ~0.6 GB in use before loading. An earlier measurement with less in use ran 100k–104k at ~49 tokens/s, so the limit moves with whatever else is using the card.
-
-For comparison, the previous model (`…@iq3_m`, q8_0 cache) slowed from ~45 to ~4 tokens/s above 55k because part of it ended up in system RAM.
-
-**92k–96k leave almost no spare GPU memory.** Everything else on screen shares the card's 16 GB: Windows itself, both monitors, and every open app that draws with the GPU, such as Firefox, Edge, the Claude app and LM Studio's window. When those take a few hundred MB more, part of the model moves into system RAM and speed falls from ~54 to anywhere between 1 and 34 tokens/s. The stats under each reply show it (tok/s). Claude Code then times out and resends its requests, so a task that should take a minute takes half an hour.
-
-**If it's slow:** close GPU-heavy apps, or turn off hardware acceleration in the browser, then reload the model:
-```
-lms unload --all
-lms load qwen3.8-27b-heretic-gsq-rco -y
-```
-If you'd rather keep apps open, set the context to 90k in LM Studio's **My Models**.
-
-**Saved settings file:** LM Studio keeps each model's settings in `%USERPROFILE%\.lmstudio\.internal\user-concrete-model-default-config\…\<file>.gguf.json`. If you edit it by hand, save it without a BOM. Windows PowerShell's `Set-Content -Encoding utf8` adds one, and LM Studio then silently ignores the file.
-
-The limit moves with whatever else is using the GPU. If replies suddenly crawl, something else is taking GPU memory.
-
-While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then treats 16,384 as a cap: on the next message, if the model is loaded with a bigger context (or not loaded), it reloads it at 16,384. You can also set a permanent cap with `"contextLength"` in `config.json`. The chat shows "Loading the model…" while that happens, which takes about 20 seconds. Set `"contextLength": 0` to leave loading to LM Studio.
+The bridge shrinks bigger images to 1600 px on the long side before they reach the model (`bridge/images.js`, using Windows' own image library). The website already sends them at 1280 px or less.
 
 ## The main models in Basalt (Qwen4-35B-A3B and Mistral 5 Nano)
 
-[Basalt](https://github.com/jesdga95/basalt) is an inference engine for NVIDIA Blackwell cards (RTX 50 series). It keeps the experts of a mixture-of-experts model that don't fit in VRAM in system RAM, and serves the OpenAI and Anthropic APIs itself. Since 2026-12-08 the default model is **Qwen4-35B-A3B** in Basalt (`"model": "qwen4-35b-a3b"` and the `"basalt"` block in `config.json`; see `config.example.json`). The bridge code is `bridge/basalt.js`.
+[Basalt](https://github.com/jesdga95/basalt) is an inference engine for NVIDIA Blackwell cards (RTX 50 series). It keeps the experts of a mixture-of-experts model that don't fit in VRAM in system RAM, and serves the OpenAI and Anthropic APIs itself. The default model is **Qwen4-35B-A3B Unbound**, an uncensored version of Qwen4 (`"model": "qwen4-35b-a3b-unbound"` and the `"basalt"` block in `config.json`; see `config.example.json`). The bridge code is `bridge/basalt.js`.
 
 **Files (outside this repo):**
-- `C:\basalt\basalt-v0.11.0-windows-x64\` (since 2026-12-25; 0.7.2 is kept beside it for going back): the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`). LM Studio's CUDA 12 runtime is separate and untouched.
-- `C:\basalt\models\Qwen4-35B-A3B-NVFP4.basalt` (34.4 GB, from `jesdga/Qwen4-35B-A3B-Basalt`).
+- `C:\basalt\basalt-v0.11.0-windows-x64\` (since 2026-12-25; 0.7.2 is kept beside it for going back): the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`).
+- `C:\basalt\models\Qwen4-35B-A3B-Unbound-NVFP4.basalt` (34.4 GB, from `nokeepai/Qwen4-35B-A3B-Unbound-Basalt`).
 - `C:\basalt\models\Mistral-5-Nano-Preview-MXFP4.basalt` (59.2 GB, from `jesdga/Mistral-5-Nano-Basalt`).
 - `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`. Nano: `"kv": "fp8"`, 262,144 context, `"vision": "off"`. The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
-- `C:\basalt\start-basalt.ps1` runs it by hand (unload LM Studio first). The bridge doesn't use it.
+- `C:\basalt\start-basalt.ps1` runs it by hand (stop the bridge first). The bridge doesn't use it.
 
-**How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for `qwen4-35b-a3b` to it on port 8090. The 5070 Ti holds one big model, so Basalt and LM Studio take turns:
-- a request for Qwen4 unloads LM Studio's models, then starts Basalt (about 20 s);
+**How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for its models to it on port 8090. A model name the bridge does not know, such as one that has been deleted, gets the default model, and saved sessions set to one follow the default from the next start.
 - the chip at the top of the website shows this chat's model (green once it's loaded). Click or tap it for a menu of every model, with its context size and whether it's loaded; `/model` alone opens the same menu;
-- a request for an LM Studio model (`/model heretic`, or picking it on the website) stops Basalt first, and LM Studio loads its model as usual;
 - switches are shown as they happen: a line in the session says which model it was switched to, and while a model loads, the status at the top and the line above the message box say **Loading <model>…**;
-- `/model heretic` means the 27B (a name that fits both the main model and the small one on the other card picks the main one; `/model 9b` picks the small one);
 - a conversation too long for the new model (its context minus the room kept for compacting) is compacted on the current model before the switch, in Claude Code sessions and ordinary chats alike. The menu says so beforehand, and if compacting fails or is stopped the model stays as it was. It works even when the new model isn't loaded: the bridge remembers each model's context from the last time it was loaded (`bridge/model-contexts.json`);
 - while Qwen4 is the one in use, the bridge starts Basalt again if it stops. Basalt left running by an earlier bridge is reused.
 
@@ -312,7 +259,21 @@ While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then tre
 - **Making room:** Basalt only takes RAM that is already free, and apps such as Chrome hold more than they need while there is plenty. So when less than `"freeRamGB"` (in the `"basalt"` block) is free, the bridge first runs `bridge/squeeze-ram.ps1`: other apps' idle memory goes to Windows' compressed store or the page file. Nothing is closed. The PC is short of RAM for up to about 25 s meanwhile, so the heavy part is skipped while CS2 runs. The bridge log says `made room for mistral-5-nano: 50.6 -> 55.3 GB`.
 - **Commit charge:** with an 18 GB page file only 0.3-1.4 GB of commit was left while it ran. With 32 GB (maximum 40, since 2026-12-25) it is 15 GB or more.
 
-**Basalt 0.11.0 against 0.7.2 (2026-12-25, `basalt-bench --community`, mean of two runs each):**
+**Unbound against the original Qwen4 (2026-12-25).** Same tests, same settings. The differences are within chance, so Unbound replaced the original:
+
+| | Original | Unbound |
+|---|---|---|
+| Picking the right tool | 37/37 | 37/37 |
+| Small bug-fixing jobs | 24/24 | 24/24 |
+| Facts hidden in a 150k-token document | 2/2 questions | 2/2 (also at 379k tokens) |
+| Reading an image | 1/1 | 1/1 |
+| HumanEval (Python) | 157/164 | 160/164 |
+| MMLU-Pro (150 questions) | 131 | 131 |
+| Spelling codes backwards | 36/40 | 37/40 |
+| Conversation / prose / structured, tok/s (mean of 2) | 345 / 289 / 799 | 349 / 281 / 816 |
+| Prompt 16k / 64k, tok/s | 8,480 / 12,226 | 8,515 / 12,185 |
+
+**Basalt 0.11.0 against 0.7.2 (original Qwen4, 2026-12-25, `basalt-bench --community`, mean of two runs each):**
 
 | | Conversation | Prose | Structured | Prompt 16k / 64k |
 |---|---|---|---|---|
@@ -338,16 +299,16 @@ While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then tre
   - Cost: Basalt measured NVFP4 KV at KLD +0.006 and top-1 agreement −0.23 points against int8 (its quality suite, ordinary-length conversations). Not measured at very long context.
   - Claude Code compacts at about 490k (with the 32,768 reply cap). Reading a whole 450k conversation again after a compaction or restart takes about 40 s.
 
-**Sampling:** Basalt uses the model's own defaults (temperature 1.0, top-p 0.95, top-k 20), which is what Qwen recommends for thinking. LM Studio's saved settings don't apply. The loop breaker works the same way, since it reads the streamed reply.
+**Sampling:** Basalt uses the model's own defaults (temperature 1.0, top-p 0.95, top-k 20), which is what Qwen recommends for thinking. The loop breaker works the same way, since it reads the streamed reply.
 
 ## A second model on the other GPU
 
-The RTX 5070 Ti runs the 27B in LM Studio; the RX 6800 XT (which drives the screens and games) runs a smaller model at the same time, with room left for a game.
+The RTX 5070 Ti runs the main models in Basalt; the RX 6800 XT (which drives the screens and games) runs a smaller model at the same time, with room left for a game.
 
-- **What runs:** `Qwen3.8-9B-heretic-uncensored` Q4_K_M ([mradermacher's GGUF](https://huggingface.co/mradermacher/Qwen3.8-9B-heretic-uncensored-GGUF), 5.24 GB) with a 64k context, in llama.cpp's own `llama-server` (Vulkan build). LM Studio can't serve it: it runs one GGUF engine at a time, and that one is CUDA, which only sees the NVIDIA card.
+- **What runs:** `Qwen3.8-9B-heretic-uncensored` Q4_K_M ([mradermacher's GGUF](https://huggingface.co/mradermacher/Qwen3.8-9B-heretic-uncensored-GGUF), 5.24 GB) with a 64k context, in llama.cpp's own `llama-server` (Vulkan build).
 - **Where:** `amd\llama.cpp\` (the [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases) `llama-bXXXXX-bin-win-vulkan-x64.zip`, unzipped) and `amd\models\`. The `amd` folder isn't in git.
 - **How it starts:** the bridge starts it (hidden, port 1235, local only) and checks it every 30 s, starting it again if it stops. Restarting the bridge restarts it too (~20 s to load); one that's already running is reused. Its output goes to `bridge\logs\second-model.log`. The card is found by name (`"gpu": "6800 XT"`), so device numbering doesn't matter.
-- **Loading and unloading:** it isn't in LM Studio, so LM Studio's eject button doesn't apply. Instead:
+- **Loading and unloading:** three ways:
   - **Website:** **Settings** shows its state, with a **Load / Unload** button and **auto-unload** after 10 min, 30 min, 1 hour or 2 hours unused. Picking it in the model menu at the top loads it too.
   - **On the PC:**
     - `.\second-model.ps1` shows its state.
@@ -410,14 +371,13 @@ In `bridge/config.json`, change `"allowedOrigins": ["*"]` to `["https://<your-us
 
 ## Every day
 
-**Automatic (set up on this PC).** The **Local LLM bridge** task starts everything when you log in to Windows. It starts LM Studio's server and the model, turns on Funnel, and runs the bridge hidden, restarting it within about 10 seconds if it ever stops. It runs on its own, so closing other apps doesn't stop it.
+**Automatic (set up on this PC).** The **Local LLM bridge** task starts everything when you log in to Windows. It turns on Funnel and runs the bridge hidden, which loads the model in Basalt. The task keeps the bridge going, restarting it within about 10 seconds if it ever stops. It runs on its own, so closing other apps doesn't stop it.
 - **Recovers by itself:**
-  - **LM Studio:** the bridge checks it every minute. If its server is down for over a minute, the bridge starts it again and, if the model was unloaded, loads it again at the same context. Measured: back about a minute after it stopped. `"watchLmStudio": false` in `bridge/config.json` turns this off.
+  - **Basalt:** the bridge checks it every 30 s and starts it again, with the model it had, if it stopped.
   - **The bridge:** the task also runs every 5 minutes. While the bridge runs, those runs are skipped; if the bridge has ended for any reason, the next one starts it again. Measured: back 40 s after a full stop.
 - **Log:** `bridge\logs\bridge-<date>.log` has the bridge window's output, without the access token. Logs older than 14 days are deleted.
 - **Stop it:** `.\stop-bridge.ps1`. The task's 5-minute check starts it again; to keep it off, remove the task (below).
 - **Remove it:** `.\install-autostart.ps1 -Remove`. Running `.\install-autostart.ps1` sets it up again (no administrator rights needed).
-- **Context at login:** the task loads the model with LM Studio's saved settings (88k; see "Model loading" for why not more).
 
 **By hand:**
 
@@ -427,16 +387,10 @@ In `bridge/config.json`, change `"allowedOrigins": ["*"]` to `["https://<your-us
 
 It prints your **public bridge URL** and **access token**. Open the GitHub Pages site, click **Settings**, paste both, and **Test connection**. The browser remembers them. (If `siteUrl` is set, just open the printed one-click link instead.)
 
-Options: `-Model <id>` picks a model, `-ContextLength <tokens>` caps the context for this run (the bridge follows it), `-NoFunnel` keeps it local-only.
+Option: `-NoFunnel` keeps it local-only. The model is `"model"` in `bridge/config.json`.
 
 To stop public access entirely: `tailscale funnel --https=443 off`.
 
-## Model and performance notes
-
-- **Current model:** `qwen3.8-27b-heretic-gsq-rco`, the same uncensored RVN model as before but compressed with the GSQ-RCO method. It's 11.8 GB plus the 0.63 GB vision file (12.42 GB in all, 0.79 GB less than the old IQ3_M). Its publisher measured it within 0.95% of full weights (wikitext-2 perplexity), against +2.9% for a standard IQ3_S. It's from [0bserverx/Qwen3.8-27B-Heretic-GSQ-RCO-GGUF](https://huggingface.co/0bserverx/Qwen3.8-27B-Heretic-GSQ-RCO-GGUF); the vision file is linked from the original RVN folder.
-- **Speed and context:** with keys at q8_0 and values at q4_0, it runs at ~54 tokens/s with a 90k context, less at 92k–96k when other apps use the GPU. It thinks before answering; open **Reasoning** to see it.
-- **Long-context check:** with an 87.6k-token document, it found three facts hidden at 10%, 50% and 90% depth. Reading the document took ~87 s before the first word, and replies ran at ~26 tokens/s while the context was that full.
-- **Old files:** the previous `@iq3_m` and `@iq4_xs` files are still in LM Studio. The IQ4_XS won't fit on the GPU with any useful context.
 - **CLAUDE.md generation:** takes about a minute for a small project. The model reads the key files, not a whole large codebase.
 
 ## Security

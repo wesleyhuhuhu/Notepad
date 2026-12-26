@@ -2,10 +2,11 @@
 /*
  * Local LLM bridge
  * ----------------
- * Sits between the public internet (via Tailscale Funnel) and LM Studio.
+ * Sits between the public internet (via Tailscale Funnel) and the models on this PC
+ *    (Basalt on the main GPU, llama-server on the second one).
  *  - Requires a bearer token on every /api request.
  *  - Adds CORS headers so the GitHub Pages site can call it.
- *  - Streams chat completions from LM Studio back to the browser.
+ *  - Streams chat completions from the model back to the browser.
  *  - Projects: every folder in `projectsRoot` is a project with its own CLAUDE.md.
  *    The model sees the global CLAUDE.md plus the selected project's CLAUDE.md,
  *    can update either with tools, and can read (never write) the project's code.
@@ -15,7 +16,6 @@
 'use strict';
 
 const http = require('http');
-const { execFile } = require('child_process');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -30,7 +30,6 @@ const CONFIG_PATH = path.join(__dirname, 'config.json');
 const DEFAULTS = {
   port: 8787,
   host: '127.0.0.1',
-  lmStudioUrl: 'http://127.0.0.1:1234',
   model: '',
   claudeMdPath: '../CLAUDE.md',
   projectsRoot: '',
@@ -39,10 +38,6 @@ const DEFAULTS = {
   allowCodeReading: true,
   maxToolRounds: 12,
   maxBackups: 50,
-  // 0 = leave model loading to LM Studio (it uses the model's saved settings in My Models).
-  // A number = an upper limit: if the model is loaded with a bigger context, or not loaded,
-  // the bridge loads it with this context instead (e.g. 16384 while a game uses the GPU).
-  contextLength: 0,
   // Compaction: when a chat passes this share of the model's context, the older part is
   // summarized (like Claude Code's auto-compact) so the chat can keep going.
   autoCompact: true,
@@ -82,26 +77,23 @@ function loadConfig() {
   }
   // Environment overrides (handy for one-off runs)
   if (process.env.BRIDGE_PORT) cfg.port = Number(process.env.BRIDGE_PORT);
-  if (process.env.LMSTUDIO_URL) cfg.lmStudioUrl = process.env.LMSTUDIO_URL;
   if (process.env.CLAUDE_MD_PATH) cfg.claudeMdPath = process.env.CLAUDE_MD_PATH;
   if (process.env.PROJECTS_ROOT) cfg.projectsRoot = process.env.PROJECTS_ROOT;
   if (process.env.BRIDGE_MODEL) cfg.model = process.env.BRIDGE_MODEL;
-  if (process.env.BRIDGE_CONTEXT_LENGTH) cfg.contextLength = Number(process.env.BRIDGE_CONTEXT_LENGTH);
 
   cfg.claudeMdAbs = expandPath(cfg.claudeMdPath);
   cfg.projectsRootAbs = cfg.projectsRoot ? expandPath(cfg.projectsRoot) : '';
   cfg.backupDir = path.join(__dirname, 'backups');
-  cfg.lmStudioUrl = cfg.lmStudioUrl.replace(/\/+$/, '');
   return cfg;
 }
 
 const cfg = loadConfig();
 const second = require('./second-model')(cfg, log);
-const basalt = require('./basalt')(cfg, log, (...a) => lms(...a));
+const basalt = require('./basalt')(cfg, log);
 const { shrinkImages } = require('./images');
 const { loopWatcher, LOOP_NOTE } = require('./loops');
-// Where requests for `model` go: the second model's llama-server, Basalt, or LM Studio.
-const baseUrl = (model) => (second.has(model) ? second.url : basalt.has(model) ? basalt.url : cfg.lmStudioUrl);
+// Where requests for `model` go: the second model's llama-server or Basalt.
+const baseUrl = (model) => (second.has(model) ? second.url : basalt.url);
 
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -549,7 +541,7 @@ function inline(md, max, missing) {
 
 function buildSystemPrompt({ globalMd, project, projectDir, projectMd, allowEdits, allowCode, allowWeb, extra, summary }) {
   const L = [
-    "You are a helpful assistant running locally on the user's own computer through LM Studio.",
+    "You are a helpful assistant running locally on the user's own computer.",
     `Today's date is ${new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}.`,
     'You have memory files called CLAUDE.md. Follow the instructions in them.',
     '',
@@ -665,7 +657,7 @@ function lastSummary(messages) {
 }
 
 // ------------------------------------------------------- token estimates ---
-// LM Studio only reports exact counts after a request, so before one the bridge estimates
+// The model server only reports exact counts after a request, so before one the bridge estimates
 // from text length, and recalibrates the ratio from the real counts it gets back.
 
 let tokensPerChar = 0.3;
@@ -692,7 +684,7 @@ function imageSize(dataUrl) {
   return { w: 1024, h: 1024 };
 }
 
-// Measured on Qwen3.8 27B in LM Studio: one token per ~32x32 pixels (1280x800 = ~1,000 tokens).
+// Measured on Qwen3.8 27B: one token per ~32x32 pixels (1280x800 = ~1,000 tokens).
 const pixelsPerImageToken = 32 * 32;
 const imageTokens = (url) => {
   const { w, h } = imageSize(url);
@@ -725,7 +717,7 @@ function estimate(messages, tools) {
 
 const estimateMessage = (m) => estimate([m]).tokens;
 
-// After a real request: nudge the ratio toward what LM Studio actually counted.
+// After a real request: nudge the ratio toward what the model server actually counted.
 function calibrate(est, promptTokens) {
   if (!promptTokens || est.chars < 3000) return;
   const textTokens = promptTokens - est.images - est.count * PER_MESSAGE_TOKENS;
@@ -735,13 +727,7 @@ function calibrate(est, promptTokens) {
 
 async function loadedContext(model) {
   if (second.has(model)) return second.context();
-  if (basalt.has(model)) return rememberContext(model, await basalt.context(model));
-  try {
-    const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(5000) });
-    const m = ((await r.json()).data || []).find((x) => x.id === model);
-    if (m && m.state === 'loaded' && m.loaded_context_length) return rememberContext(model, m.loaded_context_length);
-  } catch {}
-  return cfg.contextLength || null;
+  return basalt.has(model) ? rememberContext(model, await basalt.context(model)) : null;
 }
 
 // The context each model had when it was last loaded (bridge/model-contexts.json). A model's
@@ -763,13 +749,7 @@ const knownContext = async (model) => (await loadedContext(model)) || contexts[m
 
 async function isLoaded(model) {
   if (second.has(model)) return second.ready();
-  if (basalt.has(model)) return !!(await basalt.context(model));
-  try {
-    const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(5000) });
-    return ((await r.json()).data || []).some((x) => x.id === model && x.state === 'loaded');
-  } catch {
-    return false;
-  }
+  return basalt.has(model) && !!(await basalt.context(model));
 }
 
 // Tells the website which model is being loaded (the status at the top), until it's in memory.
@@ -843,7 +823,7 @@ async function summaryCall(model, userPrompt, signal) {
     }),
     signal,
   });
-  if (!r.ok) throw new Error(`LM Studio returned ${r.status} while summarizing: ${(await r.text().catch(() => '')).slice(0, 300)}`);
+  if (!r.ok) throw new Error(`The model server returned ${r.status} while summarizing: ${(await r.text().catch(() => '')).slice(0, 300)}`);
   const j = await r.json();
   const text = stripThink((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '');
   if (!text) throw new Error('The model returned an empty summary.');
@@ -890,7 +870,7 @@ async function summarize({ messages, previous, instructions, model, ctxLen, sign
 }
 
 // Faster compaction: sends the chat exactly as the model last read it (same system prompt, tools
-// and messages) with a request to summarize added at the end. LM Studio then reuses what it has
+// and messages) with a request to summarize added at the end. The server then reuses what it has
 // already processed instead of reading the whole chat again, and the model sees the real chat,
 // images included. Returns null when this can't be used (the chat doesn't fit, or the model
 // replied or called a tool instead of summarizing); the caller then falls back to summarize().
@@ -924,7 +904,7 @@ async function summarizeInPlace({ system, tools, messages, previous, instruction
       }),
       signal,
     });
-    if (!r.ok) throw new Error(`LM Studio returned ${r.status}: ${(await r.text().catch(() => '')).slice(0, 300)}`);
+    if (!r.ok) throw new Error(`The model server returned ${r.status}: ${(await r.text().catch(() => '')).slice(0, 300)}`);
     j = await r.json();
   } catch (e) {
     if (signal && signal.aborted) throw e;
@@ -968,7 +948,7 @@ async function saveProgress(target, summary) {
   return true;
 }
 
-// ------------------------------------------------------- LM Studio call ---
+// ------------------------------------------------------ model requests ---
 
 // Also sends { type: 'gen' } progress about twice a second: phase reading (before the first token,
 // with the prompt's estimated size), thinking or writing, tokens so far and tokens per second.
@@ -999,7 +979,7 @@ async function streamCompletion(payload, send, signal, promptEstimate) {
     });
   };
   gen('reading', true);
-  // Before the first token: 'reading'. After 3 s with no token (LM Studio holds a tool call back
+  // Before the first token: 'reading'. After 3 s with no token (the server may hold a tool call back
   // until it is complete): 'quiet', so the website doesn't keep saying "writing".
   const readingTimer = setInterval(() => {
     if (!tFirst) gen('reading', true);
@@ -1014,7 +994,7 @@ async function streamCompletion(payload, send, signal, promptEstimate) {
   });
   if (!r.ok) {
     const t = await r.text().catch(() => '');
-    throw new Error(`LM Studio returned ${r.status}: ${t.slice(0, 400)}`);
+    throw new Error(`The model server returned ${r.status}: ${t.slice(0, 400)}`);
   }
 
   const dec = new TextDecoder();
@@ -1078,7 +1058,7 @@ async function streamCompletion(payload, send, signal, promptEstimate) {
       handleLine(buf.slice(0, i));
       buf = buf.slice(i + 1);
     }
-    if (looped) break; // leaving the loop closes the connection, which stops LM Studio
+    if (looped) break; // leaving the loop closes the connection, which stops the model
   }
   if (looped) {
     // Stopped mid-loop (bridge/loops.js): say so in the reply, and run no half-made tool calls.
@@ -1107,7 +1087,7 @@ async function streamCompletion(payload, send, signal, promptEstimate) {
 // where messages = an optional { role: 'summary' } message plus the live user/assistant messages.
 // Progress goes out through send(event); errors are thrown. Used by background runs (chats.js).
 // The tools and system prompt a chat runs with. Compaction uses the same ones, so its request
-// starts exactly like the chat's own requests and LM Studio can reuse its cache (summarizeInPlace).
+// starts exactly like the chat's own requests and the server can reuse its cache (summarizeInPlace).
 // Throws if the project doesn't exist.
 async function chatSetup(body) {
   const allowEdits = cfg.allowModelEdits && body.allowEdits !== false;
@@ -1245,7 +1225,7 @@ async function chatCore(body, send, signal) {
 }
 
 // ------------------------------------------------------ Claude Code API ---
-// LM Studio already serves Anthropic's /v1/messages format. Claude Code also puts system
+// Basalt and llama-server already serve Anthropic's /v1/messages format. Claude Code also puts system
 // messages in the middle of the conversation, which Qwen's chat template rejects ("System
 // message must be at the beginning"), so they are folded into the neighbouring user turn.
 
@@ -1286,7 +1266,7 @@ function foldSystemMessages(messages) {
 
 // ------------------------------------------------------------ web search ---
 // Claude Code's WebSearch tool doesn't search by itself: it sends a small request carrying
-// Anthropic's `web_search` server tool and expects the API to run the search. LM Studio can't,
+// Anthropic's `web_search` server tool and expects the API to run the search. The model server can't,
 // so the bridge answers those requests itself, using a search service, in the same format.
 
 const isWebSearchTool = (t) => !!t && typeof t.type === 'string' && t.type.startsWith('web_search');
@@ -1541,7 +1521,7 @@ function anthropicTokens(body) {
   return Math.round(chars * tokensPerChar) + images;
 }
 
-// LM Studio's Claude-format usage counts the reused (cached) part of the prompt twice: its
+// Some servers' Claude-format usage counts the reused (cached) part of the prompt twice: its
 // input_tokens is the whole prompt, and cache_read_input_tokens repeats the cached part. In
 // Claude's API input_tokens is only the uncached part, and Claude Code adds the three up, so it
 // saw sessions at nearly twice their size and compacted every few calls (measured: 74,305
@@ -1582,7 +1562,7 @@ async function handleAnthropic(req, res, route) {
   body.messages = foldSystemMessages(body.messages);
 
   if (route.endsWith('/count_tokens')) {
-    // Estimate (LM Studio has no exact count endpoint), using the bridge's calibrated ratio.
+    // Estimate (there is no exact count endpoint for every model), using the bridge's calibrated ratio.
     return json(res, 200, { input_tokens: anthropicTokens(body) });
   }
 
@@ -1636,7 +1616,7 @@ async function handleAnthropic(req, res, route) {
   }
   if (!upstream.ok) {
     const text = await upstream.text().catch(() => '');
-    log(`Claude Code: ${basalt.has(model) ? 'Basalt' : 'LM Studio'} returned ${upstream.status}: ${text.slice(0, 300)}`);
+    log(`Claude Code: ${basalt.has(model) ? 'Basalt' : 'the second model'} returned ${upstream.status}: ${text.slice(0, 300)}`);
     const overflow = contextOverflow(upstream.status, text);
     if (overflow) return json(res, 400, overflow);
     res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') || 'application/json' });
@@ -1723,7 +1703,7 @@ async function handleAnthropic(req, res, route) {
     if (!ac.signal.aborted) log('Claude Code stream error: ' + e.message);
   }
   if (looped) {
-    ac.abort(); // LM Studio stops generating when the connection closes
+    ac.abort(); // the model stops generating when the connection closes
     return endLooped();
   }
   res.end(buf ? fixLine(buf + dec.decode()) : dec.decode());
@@ -1783,13 +1763,13 @@ async function handleNoteChat(req, res) {
   } catch (e) {
     return json(res, 502, { error: { message: friendlyError(e), type: 'api_error' } });
   }
-  // The server names the model in "model" and in "system_fingerprint" (LM Studio: the model;
-  // llama-server: its build), so both are replaced with Note's name for it.
+  // The server names the model in "model" and in "system_fingerprint"
+  // (llama-server: its build), so both are replaced with Note's name for it.
   const modelRe = new RegExp(`"model"\\s*:\\s*"${String(model).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`, 'g');
   const rename = (s) => s.replace(modelRe, `"model":"${alias}"`).replace(/"system_fingerprint"\s*:\s*"[^"]*"/g, `"system_fingerprint":"${alias}"`);
   if (!upstream.ok) {
     const text = await upstream.text().catch(() => '');
-    log(`Note: LM Studio returned ${upstream.status}: ${text.slice(0, 300)}`);
+    log(`Note: the model server returned ${upstream.status}: ${text.slice(0, 300)}`);
     res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') || 'application/json' });
     return res.end(rename(text));
   }
@@ -1837,7 +1817,7 @@ async function handleNoteChat(req, res) {
     if (!ac.signal.aborted) log('Note stream error: ' + e.message);
   }
   if (looped) {
-    ac.abort(); // LM Studio stops generating when the connection closes
+    ac.abort(); // the model stops generating when the connection closes
     const chunk = (delta, finish) =>
       'data: ' + JSON.stringify({ id: lastId, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: alias, choices: [{ index: 0, delta, finish_reason: finish }] }) + '\n\n';
     res.end('\n' + chunk({ content: `\n\n${LOOP_NOTE}` }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n');
@@ -1924,15 +1904,12 @@ function summarizeArgs(args) {
 }
 
 async function handleStatus(res, user) {
-  let lmStudio = { reachable: false, models: [] };
-  try {
-    lmStudio = { reachable: true, models: await listModels() };
-  } catch (e) {
-    lmStudio.error = friendlyError(e);
-  }
+  const models = await listModels();
+  const modelServer = { reachable: models.length > 0, models };
   json(res, 200, {
     ok: true,
-    lmStudio,
+    modelServer,
+    lmStudio: modelServer, // its name on pages opened before 2026-12-26
     defaultModel: cfg.model || null,
     allowModelEdits: cfg.allowModelEdits,
     allowCodeReading: cfg.allowCodeReading,
@@ -1951,189 +1928,46 @@ async function handleStatus(res, user) {
   });
 }
 
-// Always send a concrete model id: LM Studio then loads it on demand ("JIT loading")
-// if it is not already in memory, instead of failing with "No models loaded".
+// The model a request gets: the one it asks for, or the default. Chats and sessions can still name
+// a model that has since been removed or replaced: they carry on with the default.
+const retired = new Set();
 async function resolveModel(requested) {
-  if (typeof requested === 'string' && requested) return requested;
-  if (cfg.model) return cfg.model;
-  try {
-    // The default is always one of LM Studio's models, never the second model.
-    const models = await lmStudioModels();
-    const pick = models.find((m) => m.loaded) || models[0];
-    if (pick) return pick.id;
-  } catch {}
-  return undefined;
+  if (requested && (second.has(requested) || basalt.has(requested))) return requested;
+  const model = (second.has(cfg.model) || basalt.has(cfg.model) ? cfg.model : basalt.id) || undefined;
+  if (requested && !retired.has(requested)) {
+    retired.add(requested);
+    log(`${String(requested).slice(0, 80)} is not on this PC: using ${model}`);
+  }
+  return model;
 }
 
 // ------------------------------------------------------- model loading ---
 
-const LMS_BIN = (() => {
-  const p = path.join(os.homedir(), '.lmstudio', 'bin', process.platform === 'win32' ? 'lms.exe' : 'lms');
-  return fs.existsSync(p) ? p : 'lms';
-})();
-
-function lms(args, timeoutMs = 300000) {
-  return new Promise((resolve, reject) => {
-    execFile(LMS_BIN, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
-      if (err) reject(new Error(`lms ${args[0]} failed: ${(stderr || stdout || err.message).toString().trim().slice(-300)}`));
-      else resolve(String(stdout));
-    });
-  });
-}
-
-let loadLock = Promise.resolve();
-
 // Before every request: gets `model` ready on its GPU. Returns true if something had to load.
-// Basalt and LM Studio share the main GPU, so a request for one moves the other off it.
-// Errors for the second model and Basalt are thrown (the request can't work); LM Studio's are
-// only logged, since LM Studio loads the model itself when the request arrives.
+// Throws if it can't be loaded.
 async function prepareModel(model, onStatus = () => {}) {
   const job = { failed: false };
   announceLoad(model, job).catch(() => {});
-  if (second.has(model) || basalt.has(model)) {
-    try {
-      return await (second.has(model) ? second.ensureReady(onStatus) : basalt.ensureReady(model, onStatus));
-    } catch (e) {
-      job.failed = true;
-      if (loadingModel === model) setLoading('');
-      throw e;
-    }
-  }
-  let changed = false;
   try {
-    if (basalt.wanted()) {
-      onStatus('Switching the GPU from Basalt to LM Studio…');
-      changed = await basalt.stop();
-    }
-    return (await ensureModelLoaded(model, onStatus)) || changed;
+    return await (second.has(model) ? second.ensureReady(onStatus) : basalt.ensureReady(model, onStatus));
   } catch (e) {
-    log('model load: ' + e.message);
-    onStatus('');
-    return false;
+    job.failed = true;
+    if (loadingModel === model) setLoading('');
+    throw e;
   }
 }
 
-// Make sure `model` is in memory with a context that fits on the GPU. Returns true if it (re)loaded.
-function ensureModelLoaded(model, onLoading) {
-  if (!cfg.contextLength || !model) return Promise.resolve(false);
-  const run = loadLock.then(async () => {
-    const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(5000) });
-    if (!r.ok) return false;
-    const all = (await r.json()).data || [];
-    const m = all.find((x) => x.id === model);
-    if (!m) return false; // unknown id: let LM Studio report the error
-    const okCtx = m.loaded_context_length && m.loaded_context_length <= cfg.contextLength;
-    if (m.state === 'loaded' && okCtx) return false;
-
-    onLoading(m.state === 'loaded' ? 'Reloading the model with a smaller context…' : 'Loading the model into memory…');
-    // One GPU: unload every other LLM so they don't compete for memory.
-    if (all.some((x) => x.state === 'loaded' && x.type !== 'embeddings')) await lms(['unload', '--all'], 60000);
-    log(`Loading ${model} with context ${cfg.contextLength}`);
-    // GPU offload, KV cache type etc. come from the model's saved LM Studio settings.
-    await lms(['load', model, '-y', '--context-length', String(cfg.contextLength)]);
-    return true;
-  });
-  loadLock = run.catch(() => {});
-  return run;
-}
-
-// ------------------------------------------------------ LM Studio watch ---
-// Checks LM Studio every minute. If its server stops answering (LM Studio closed, crashed, or
-// was stopped along with the app that started it), the bridge starts the server again and
-// reloads the model that was loaded before, with the same context size.
-let lastLoaded = null; // { id, context } seen while LM Studio was up
-let lmDownSince = 0;
-let reviving = false;
-
-async function watchLmStudio() {
-  if (reviving) return;
-  try {
-    const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(5000) });
-    if (!r.ok) throw new Error('LM Studio returned ' + r.status);
-    const loaded = ((await r.json()).data || []).find((m) => m.state === 'loaded' && m.type !== 'embeddings');
-    if (loaded) lastLoaded = { id: loaded.id, context: loaded.loaded_context_length || 0 };
-    if (lmDownSince) log('LM Studio is answering again.');
-    lmDownSince = 0;
-    return;
-  } catch (e) {
-    if (!lmDownSince) {
-      lmDownSince = Date.now();
-      log(`LM Studio isn't answering (${friendlyError(e)}). Checking again in a minute.`);
-      return; // one miss could be a hiccup
-    }
-  }
-  reviving = true;
-  try {
-    log('LM Studio has been down for over a minute: starting its server again.');
-    await lms(['server', 'start'], 120000);
-    const model = ((lastLoaded && lastLoaded.id) || cfg.model || '').replace(/:\d+$/, '');
-    // Stopping only the server keeps models loaded: never load a second copy.
-    let already = false;
-    try {
-      const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(10000) });
-      already = ((await r.json()).data || []).some((m) => m.state === 'loaded' && m.type !== 'embeddings');
-    } catch {}
-    if (already) log('The model is still loaded.');
-    else if (basalt.wanted()) log('Basalt has the GPU: not loading an LM Studio model.');
-    else if (model && !basalt.has(model)) {
-      const ctx = cfg.contextLength || (lastLoaded && lastLoaded.context) || 0;
-      log(`Loading ${model}${ctx ? ` with context ${ctx}` : " with LM Studio's saved settings"}`);
-      await lms(['load', model, '-y', ...(ctx ? ['--context-length', String(ctx)] : [])]);
-    }
-    log('LM Studio is back.');
-    lmDownSince = 0;
-  } catch (e) {
-    log('Could not restart LM Studio: ' + e.message.slice(0, 300));
-  } finally {
-    reviving = false;
-  }
-}
-
-// Basalt's models (if it's set up), LM Studio's models, then the second model (if there is one).
-// LM Studio being down doesn't hide Basalt's model.
+// Basalt's models, then the second model (if there is one).
 async function listModels() {
-  const b = await basalt.models();
-  let lm = [];
-  try {
-    lm = await lmStudioModels();
-  } catch (e) {
-    if (!b.length) throw e;
-  }
   // maxContext: the context a model has, or had when it was last loaded (the website compares it
   // with the conversation's size before switching).
-  return [...b, ...lm, ...(await second.models())].map((m) => ({ ...m, maxContext: m.context || contexts[m.id] || m.maxContext || null }));
-}
-
-async function lmStudioModels() {
-  // LM Studio's native REST API reports load state; fall back to the OpenAI list.
-  try {
-    const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(4000) });
-    if (r.ok) {
-      const j = await r.json();
-      return (j.data || [])
-        .filter((m) => m.type !== 'embeddings')
-        .map((m) => ({
-          id: m.id,
-          loaded: m.state === 'loaded',
-          vision: m.type === 'vlm',
-          context: m.state === 'loaded' ? m.loaded_context_length || null : null,
-        }));
-    }
-  } catch (e) {
-    if (e.name === 'TimeoutError') throw e;
-  }
-  const r = await fetch(cfg.lmStudioUrl + '/v1/models', { signal: AbortSignal.timeout(4000) });
-  if (!r.ok) throw new Error(`LM Studio returned ${r.status}`);
-  const j = await r.json();
-  return (j.data || []).filter((m) => !/embed/i.test(m.id)).map((m) => ({ id: m.id, loaded: null }));
+  return [...(await basalt.models()), ...(await second.models())].map((m) => ({ ...m, maxContext: m.context || contexts[m.id] || m.maxContext || null }));
 }
 
 function friendlyError(e) {
   const msg = String((e && e.message) || e);
   if (/ECONNREFUSED|fetch failed|TimeoutError|aborted due to timeout/i.test(msg + (e && e.cause ? e.cause.code : '')))
-    return basalt.wanted()
-      ? 'Cannot reach Basalt at ' + basalt.url + '. The bridge starts it again within a minute; see bridge/logs/basalt.log if it keeps failing.'
-      : 'Cannot reach LM Studio at ' + cfg.lmStudioUrl + '. Is the LM Studio server running?';
+    return 'Cannot reach Basalt at ' + basalt.url + '. The bridge starts it again within a minute; see bridge/logs/basalt.log if it keeps failing.';
   if (/context|n_ctx|too long|exceeds/i.test(msg) && /token|context/i.test(msg))
     return 'The conversation no longer fits in the model\'s context window. Start a new chat, or load the model with a larger context.';
   return msg;
@@ -2336,7 +2170,7 @@ const server = http.createServer(async (req, res) => {
         const model = await resolveModel(url.searchParams.get('model'));
         let ctx = (await loadedContext(model)) || 0;
         if (!ctx && model && url.searchParams.get('load') === '1') {
-          // Not in memory: load it (the bridge's cap if set, else LM Studio's saved settings) to learn its context.
+          // Not in memory: load it to learn its context.
           await prepareModel(model).catch(() => {});
           await fetch(baseUrl(model) + '/v1/chat/completions', {
             method: 'POST',
@@ -2344,7 +2178,7 @@ const server = http.createServer(async (req, res) => {
             body: JSON.stringify({ model, max_tokens: 1, reasoning_effort: 'none', messages: [{ role: 'user', content: 'hi' }] }),
             signal: AbortSignal.timeout(180000),
           }).catch(() => {});
-          // LM Studio may still be loading it (swapping out another 27B takes a minute or two):
+          // It may still be loading (swapping models takes a minute):
           // wait for the real context rather than reporting 0, which made sessions fall back to 32k.
           const until = Date.now() + 240000;
           while (!(ctx = (await loadedContext(model)) || 0) && Date.now() < until) await new Promise((r) => setTimeout(r, 2000));
@@ -2383,9 +2217,19 @@ const server = http.createServer(async (req, res) => {
 
 module.exports = { listProjectFiles, readProjectFile, searchProject, getProjectDir, validProjectName, saveProgress, imageSize, foldSystemMessages, fetchPage, privateAddress, htmlToText, chatSetup, summarize, summarizeInPlace, sanitizeHistory, estimate };
 
-if (require.main === module) chats.init().then(() => hosts.adoptExisting()).then(() => server.listen(cfg.port, cfg.host, () => {
+// Sessions set to a model that has been removed or replaced follow the default from now on, so the
+// website shows the model they really use.
+function forgetRemovedModels() {
+  for (const chat of chats.chats.values()) {
+    if (!chat.model || second.has(chat.model) || basalt.has(chat.model)) continue;
+    log(`Session ${chat.id}: ${chat.model} is not on this PC any more, so it uses the default model`);
+    chat.model = undefined;
+    chats.saveSoon(chat);
+  }
+}
+
+if (require.main === module) chats.init().then(forgetRemovedModels).then(() => hosts.adoptExisting()).then(() => server.listen(cfg.port, cfg.host, () => {
   log(`Bridge listening on http://${cfg.host}:${cfg.port}`);
-  log(`LM Studio:        ${cfg.lmStudioUrl}`);
   log(`Global CLAUDE.md: ${cfg.claudeMdAbs}`);
   log(`Projects folder:  ${cfg.projectsRootAbs || '(not set)'}`);
   log(`Model edits to CLAUDE.md: ${cfg.allowModelEdits ? 'allowed' : 'disabled'}; code reading: ${cfg.allowCodeReading ? 'allowed' : 'disabled'}`);
@@ -2396,9 +2240,4 @@ if (require.main === module) chats.init().then(() => hosts.adoptExisting()).then
   second.start();
   if (basalt.enabled) log(`Basalt:           ${basalt.ids.join(', ')} at ${basalt.url}`);
   basalt.start(basalt.has(cfg.model), cfg.model);
-  // Restart LM Studio if it stops (turn off with "watchLmStudio": false).
-  if (cfg.watchLmStudio !== false) {
-    watchLmStudio();
-    setInterval(watchLmStudio, 60000).unref();
-  }
 }));

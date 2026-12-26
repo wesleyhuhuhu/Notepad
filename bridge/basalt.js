@@ -1,21 +1,18 @@
 'use strict';
-// The main models in Basalt (https://github.com/jesdga95/basalt) instead of LM Studio.
+// The main models, in Basalt (https://github.com/jesdga95/basalt).
 //
 // Basalt is an inference engine for NVIDIA Blackwell cards that keeps the experts of a
 // mixture-of-experts model that don't fit in VRAM in system RAM. It serves the OpenAI and
 // Anthropic APIs itself, so requests for its model id go to it unchanged.
 //
-// The main GPU holds one big model at a time, so Basalt and LM Studio take turns on it:
-//   a request for a Basalt model     unloads LM Studio's models, then starts Basalt
-//   a request for its other model    makes Basalt swap (it holds one model at a time)
-//   a request for an LM Studio model stops Basalt first; LM Studio then loads its model
-// While Basalt is wanted (the last main-GPU request was for it) the bridge starts it again if it stops.
+// Basalt holds one model at a time: a request for another one makes it swap. Once a request has
+// needed it, the bridge starts Basalt again if it stops.
 //
 // Set it up with "basalt" in config.json (see config.example.json):
-//   "basalt": { "id": "qwen4-35b-a3b", "exe": "C:/basalt/.../bin/basalt.exe", "config": "C:/basalt/basalt_config.json",
+//   "basalt": { "id": "qwen4-35b-a3b-unbound", "exe": "C:/basalt/.../bin/basalt.exe", "config": "C:/basalt/basalt_config.json",
 //               "port": 8090, "cudaPath": "C:/basalt/.../nvidia/cu13/bin/x86_64" }
 // "id" must match the model's "alias" in Basalt's own config file. More models in that file:
-// list all their aliases in "models": ["qwen4-35b-a3b", "mistral-5-nano"].
+// list all their aliases in "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano"].
 // A model that needs a lot of free RAM to load whole: "freeRamGB": { "mistral-5-nano": 55 }. With
 // less than that free, the bridge first takes back RAM that other apps hold but don't use.
 
@@ -25,13 +22,13 @@ const path = require('path');
 const { spawn, execFile } = require('child_process');
 
 const OFF = {
-  enabled: false, id: '', ids: [], url: '', has: () => false, wanted: () => false, models: async () => [], context: async () => null,
-  status: async () => null, ensureReady: async () => false, stop: async () => false, start() {},
+  enabled: false, id: '', ids: [], url: '', has: () => false, models: async () => [], context: async () => null,
+  status: async () => null, ensureReady: async () => { throw new Error('No model is set up: see "basalt" in bridge/config.example.json.'); }, start() {},
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = function basalt(cfg, log, lms) {
+module.exports = function basalt(cfg, log) {
   const c = cfg.basalt;
   if (!c || c.enabled === false || !c.id || !c.exe || !c.config) return OFF;
   const ids = [...new Set([c.id, ...(Array.isArray(c.models) ? c.models.map(String) : [])])];
@@ -48,7 +45,6 @@ module.exports = function basalt(cfg, log, lms) {
   let target = c.id; // the model the last request was for
   let starting = null;
   let startingId = '';
-  let stopping = null;
   let lastError = '';
   let quickExits = 0;
   let pausedUntil = 0;
@@ -63,19 +59,6 @@ module.exports = function basalt(cfg, log, lms) {
     return health;
   }
   const loaded = (h, id = target) => !!(h && h.loaded && !h.loading && !h.swap && (ids.length === 1 || h.model === id));
-
-  // Basalt's server runs Python as a child of basalt.exe: stop the whole tree.
-  function killTree(pid) {
-    return new Promise((r) => execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => r()));
-  }
-  // A Basalt left running by an earlier bridge (or started by hand): found by its executable.
-  function findPids() {
-    return new Promise((resolve) => {
-      execFile('powershell', ['-NoProfile', '-Command',
-        `Get-CimInstance Win32_Process -Filter "Name='${path.basename(exe)}'" | Where-Object { $_.ExecutablePath -eq '${exe.replace(/'/g, "''")}' } | ForEach-Object { $_.ProcessId }`],
-      { windowsHide: true, timeout: 30000 }, (e, out) => resolve(String(out || '').split(/\s+/).filter(Boolean).map(Number).filter((p) => p !== process.pid)));
-    });
-  }
 
   function launch() {
     if (!fs.existsSync(exe)) throw new Error(`Basalt not found at ${exe}`);
@@ -96,7 +79,6 @@ module.exports = function basalt(cfg, log, lms) {
     proc.on('exit', (code) => {
       if (child === proc) child = null;
       health = null;
-      if (proc.stopping) return;
       lastError = `Basalt exited (code ${code}); see bridge/logs/basalt.log`;
       log('Basalt: ' + lastError);
       quickExits = Date.now() - started < 120000 ? quickExits + 1 : 0;
@@ -180,20 +162,11 @@ module.exports = function basalt(cfg, log, lms) {
       .catch((e) => (loadError = e.message));
   }
 
-  // Loads the model: LM Studio's models off the GPU, Basalt started (or adopted), weights loaded.
+  // Loads the model: Basalt started (or adopted), weights loaded.
   async function startUp(id, onLoading) {
-    if (stopping) await stopping;
     if (loaded(await probe(), id)) return false;
     if (onLoading) onLoading(`Loading ${id} in Basalt…`);
-    if (!health) {
-      // The GPU holds one big model: LM Studio's go first.
-      try {
-        await lms(['unload', '--all'], 60000);
-      } catch (e) {
-        log('Basalt: could not unload LM Studio: ' + e.message);
-      }
-      launch();
-    }
+    if (!health) launch();
     const end = Date.now() + loadTimeout;
     let asked = ids.length === 1;
     while (Date.now() < end) {
@@ -217,27 +190,13 @@ module.exports = function basalt(cfg, log, lms) {
     throw Object.assign(new Error(`Basalt couldn't load ${id}: ${why}`), { status: 503 });
   }
 
-  async function stopServer() {
-    const pids = child ? [child.pid] : await findPids();
-    if (child) child.stopping = true;
-    for (const pid of pids) await killTree(pid);
-    for (let i = 0; i < 40 && (await probe()); i++) await sleep(250);
-    child = null;
-    health = null;
-    if (pids.length) {
-      log('Basalt: stopped.');
-      await sleep(2000); // let the driver hand the memory back before LM Studio loads
-    }
-    return pids.length > 0;
-  }
-
   async function status() {
     const h = await probe();
     return {
       id: target,
       url,
       wanted,
-      state: stopping ? 'unloading' : loaded(h) ? 'loaded' : h || starting ? 'loading' : 'stopped',
+      state: loaded(h) ? 'loaded' : h || starting ? 'loading' : 'stopped',
       context: loaded(h) ? h.max_context || null : null,
       percent: h && h.percent != null ? h.percent : undefined,
       error: lastError || undefined,
@@ -246,7 +205,7 @@ module.exports = function basalt(cfg, log, lms) {
 
   // Every 30 s: while Basalt is wanted, start it again if it stopped.
   async function tick() {
-    if (!wanted || starting || stopping || Date.now() < pausedUntil) return;
+    if (!wanted || starting || Date.now() < pausedUntil) return;
     if (await probe()) return;
     log('Basalt is not answering: starting it again.');
     api.ensureReady(target).catch((e) => log(e.message));
@@ -258,7 +217,6 @@ module.exports = function basalt(cfg, log, lms) {
     url,
     ids,
     has: (model) => ids.includes(model),
-    wanted: () => wanted,
     async models() {
       const h = await probe();
       if (h) await learnVision();
@@ -283,13 +241,6 @@ module.exports = function basalt(cfg, log, lms) {
         starting = startUp(id, onLoading).finally(() => (starting = null));
       } else if (onLoading) onLoading(`Loading ${id} in Basalt…`);
       return starting;
-    },
-    // Before a request to an LM Studio model on the same GPU. Returns true if Basalt was running.
-    async stop() {
-      wanted = false;
-      if (starting) await starting.catch(() => {});
-      if (!stopping) stopping = stopServer().finally(() => (stopping = null));
-      return stopping;
     },
     // At bridge start: load Basalt if it's the default model (or adopt one already running).
     start(isDefault, defaultId = c.id) {

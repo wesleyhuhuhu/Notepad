@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-local - start Claude Code using the local model on your PC (LM Studio, through the bridge).
+# claude-local - start Claude Code using the local model on your PC (through the bridge).
 # For macOS and Linux.
 #
 # The first run asks for the bridge address and access token and saves them to
@@ -75,7 +75,7 @@ fi
 model="$(printf '%s\n' "$info" | sed -n 's/^MODEL=//p' | tr -d '\r')"
 ctx="$(printf '%s\n' "$info" | sed -n 's/^CONTEXT=\([0-9]*\).*/\1/p')"
 ctx="${ctx:-0}"
-if [ -z "$model" ]; then echo "The bridge has no model available in LM Studio." >&2; exit 1; fi
+if [ -z "$model" ]; then echo "The bridge has no model available." >&2; exit 1; fi
 if [ "$context" -gt 0 ] 2>/dev/null; then ctx="$context"; fi
 if [ "$ctx" -eq 0 ]; then ctx=32768; echo "Couldn't read the model's context size; assuming $ctx." >&2; fi
 
