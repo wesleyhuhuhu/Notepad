@@ -244,7 +244,7 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
 - `C:\basalt\basalt-v0.11.0-windows-x64\` (since 2026-12-25; 0.7.2 is kept beside it for going back): the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`).
 - `C:\basalt\models\Qwen4-35B-A3B-Unbound-NVFP4.basalt` (34.4 GB, from `nokeepai/Qwen4-35B-A3B-Unbound-Basalt`).
 - `C:\basalt\models\NemoChonk-Nano-95B-A7B-Heretic-MXFP4.basalt` (59.2 GB, from `L3Digital/NemoChonk-Nano-95B-A7B-Heretic-Basalt`).
-- `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`. Nano: `"kv": "fp8"`, 262,144 context, `"vision": "off"`. The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
+- `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`. Nano (all four entries): `"kv": "fp8"`, 524,288 context, `"vision": "off"`. The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
 - `C:\basalt\start-basalt.ps1` runs it by hand (stop the bridge first). The bridge doesn't use it.
 
 **How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for its models to it on port 8090. A model name the bridge does not know, such as one that has been deleted, gets the default model, and saved sessions set to one follow the default from the next start.
@@ -255,6 +255,17 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
 
 **Mistral 5 Nano Heretic** (95B, 7B active; an uncensored version of Mistral 5 Nano) is a second Basalt model, `mistral-5-nano-heretic`: type `/model mistral`, or pick it in the menu. Basalt holds one model at a time, so the bridge unloads the old one, waits 8 s for Windows to hand its RAM back, then loads the new one (45-75 s to Nano, 35-40 s back). A reply that is still running finishes first.
 - **Speed through the bridge:** 92-120 tok/s; a 94k-token prompt is read in 16 s.
+- **524k context (raised from 262k on 2026-12-26):** Basalt's recommended size is 262k; the model goes up to 1M. The context is on the card (1.6 GB at 262k, about 3.2 GB at 524k when full), so RAM use stays the same. Measured through the bridge, one run each, 10 codes hidden in each document:
+
+  | | 262k | 524k |
+  |---|---|---|
+  | Short replies (3) | 103 / 108 / 127 tok/s | 101 / 109 / 120 tok/s |
+  | 59k-token document | 15 s to the first word, 92 tok/s, 10/10 | 15 s, 95 tok/s, 10/10 |
+  | 217k-token document | 38 s, 116 tok/s, 10/10 | 38 s, 104 tok/s, 10/10 |
+  | 435k-token document | too long | 80 s, 107 tok/s, 10/10 |
+  | Most graphics memory used | 14.6 GB | 14.7 GB |
+
+  The 36 GB version read a 280k-token document in 112 s and wrote at 37 tok/s, also 10/10. The setup before is saved as `basalt_config.before-nano-524k.json`.
 - **It needs nearly all the RAM:** about 48 GB for itself, so about 55 GB free as Windows counts it. The step is sharp: with every expert in RAM, Basalt fills the rest of the card with copies of the busiest ones (110-120 tok/s). Just short of that it drops the copies (about 60), and with less still, part of it stays on the SSD (`experts on SSD` in `basalt.log`, 26-45). Images are off because the image encoder takes about 3 GB of RAM.
 - **Making room:** Basalt only takes RAM that is already free, and apps such as Chrome hold more than they need while there is plenty. So when less than `"freeRamGB"` (in the `"basalt"` block) is free, the bridge first runs `bridge/squeeze-ram.ps1`: other apps' idle memory goes to Windows' compressed store or the page file. Nothing is closed. The PC is short of RAM for up to about 25 s meanwhile, so the heavy part is skipped while CS2 runs. The bridge log says `made room for mistral-5-nano-heretic: 50.6 -> 55.3 GB`.
 - **Beside a game (since 2026-12-26):** the full model leaves too little RAM: with CS2 open, free RAM fell under the 2 GB where Basalt refuses requests (`RAM low`). So while CS2 runs, the bridge loads the same model with a limit on the RAM its experts take; the rest is read from the SSD.

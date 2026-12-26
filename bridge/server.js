@@ -1950,7 +1950,7 @@ async function prepareModel(model, onStatus = () => {}) {
 async function listModels() {
   // maxContext: the context a model has, or had when it was last loaded (the website compares it
   // with the conversation's size before switching).
-  return [...(await basalt.models()), ...(await second.models())].map((m) => ({ ...m, maxContext: m.context || contexts[m.id] || m.maxContext || null }));
+  return [...(await basalt.models()), ...(await second.models())].map((m) => ({ ...m, maxContext: rememberContext(m.id, m.context) || contexts[m.id] || m.maxContext || null }));
 }
 
 function friendlyError(e) {
