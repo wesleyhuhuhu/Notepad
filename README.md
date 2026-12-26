@@ -304,7 +304,16 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
   - **If RAM is still short:** with less than 48 GB free before loading it takes the 28 GB limit, then 20 GB. The same if a limit doesn't load, or Basalt stops a request for lack of RAM; the request is asked again if nothing of the reply was sent yet. Running short without CS2 (another big program) also switches to low memory for 10 minutes.
   - **Speed:** 36 GB: 39-43 tok/s (29-43 with CS2 in a deathmatch), 28 GB: 26-38, 20 GB: 27-37. A 13k-token prompt takes 19-25 s, a 44k one about 35 s. Tested with CS2, Chrome and Discord open for 25 minutes: no stopped requests, 1.9 GB free at the lowest.
   - **Settings:** `"gaming"` in `config.json` (`"processes"`: add other games' .exe names; `"backAfterMinutes"`) and `"lowMemory"` in the `"basalt"` block, whose ids are entries in Basalt's config with a `resident-budget-gib`. The code is `bridge/gaming.js`. The model menu says when and why Nano is slower.
-- **Processor:** the 5700X3D works out about 40% of the experts itself, so CPU use sits around 60-80% while Nano writes.
+- **Processor:** the 5700X3D works out about 40% of the experts itself. Basalt uses one worker per core minus one, plus a coordinating thread, so Nano alone takes about 56% of the CPU while it writes (almost none while idle). `"pool-workers"` in a model's entry in Basalt's config changes that. Measured 2026-12-26 with no game open:
+
+  | Workers | Full: CPU | Full: speed | 36 GB: CPU | 36 GB: speed |
+  |---|---|---|---|---|
+  | 7 (default) | 56% | 109 tok/s | 52% | 40 tok/s |
+  | 4 | 37% | 103 tok/s | 35% | 37 tok/s |
+  | 3 | 31% | 100 tok/s | 30% | 36 tok/s |
+  | 2 | 25% | 85 tok/s | 24% | 33 tok/s |
+
+  The low-memory versions used beside a game have `"pool-workers": 3`, which leaves the game about half the cores; the full Nano keeps the default. Reading a 12k prompt took the same time at every count. Basalt has no `no-pool` for this model.
 - **One crash (2026-12-25, 11:03 PM):** `illegal memory access` while reading a 140k-token prompt, with NVIDIA driver errors 13 and 153 in the Windows log. It matches a known bug in Basalt 0.11.0 ([issue 4627](https://github.com/jesdga95/basalt/issues/4627)); the likely fix (PR 4180) is merged but not in a release yet. Basalt restarts itself. 24 more prompts of 143k tokens ran clean.
 
 **Unbound against the original Qwen4 (2026-12-25).** Same tests, same settings. The differences are within chance, so Unbound replaced the original:
