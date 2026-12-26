@@ -775,6 +775,20 @@ dialog .row { margin-top: 22px; }
   .empty { margin-top: 7vh; }
   .empty h2 { font-size: 24px; }
 }
+/* ------------------------------------------------------------- hover tips -- */
+.tip {
+  position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(340px, calc(100vw - 16px)); padding: 7px 11px;
+  border: 1px solid var(--border-strong); border-radius: 10px; background: var(--panel); color: var(--text); box-shadow: var(--shadow-lg);
+  font: 500 12.5px/1.5 var(--sans); letter-spacing: 0; text-align: left; text-wrap: pretty; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums; pointer-events: none; overflow: hidden; z-index: 60;
+  opacity: 0; transform: translateY(var(--from, -4px)) scale(.98); transition: opacity .14s, transform .18s var(--ease);
+}
+.tip:not(.on) { transition-duration: .1s; }
+.tip.on { opacity: 1; transform: none; }
+.tip span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 10; overflow: hidden; }
+/* A command or path. */
+.tip.code { max-width: min(560px, calc(100vw - 16px)); font-family: var(--mono); font-weight: 400; font-size: 12px; text-wrap: wrap; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   dialog::backdrop { transition: none !important; }
@@ -1018,6 +1032,115 @@ dialog .row { margin-top: 22px; }
   }
   const RISE = [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }];
   const FADE = [{ opacity: 0 }, { opacity: 1 }];
+
+  // ---------------------------------------------------------- hover tips --
+  // Any element's `title` is shown in the site's own style instead of the browser's plain box. While
+  // the mouse is over it the title is taken off (and off what's around it, which the browser would
+  // show instead), then put back, so the rest of the code just sets titles. Touch screens have none.
+  (() => {
+    const DELAY = 380;
+    const tip = document.createElement('div');
+    tip.className = 'tip';
+    tip.setAttribute('aria-hidden', 'true');
+    // In the top layer, so it also shows over dialogs.
+    const layered = 'popover' in tip;
+    if (layered) tip.popover = 'manual'; else tip.hidden = true;
+    const words = document.createElement('span');
+    tip.append(words);
+    document.body.append(tip);
+    let at = null; // the element it belongs to
+    let taken = []; // [element, title] taken off while the mouse is there
+    let x = 0, timer = 0, gone = 0, alive = 0, hiddenAt = -1e9;
+
+    const cut = (el) => [el, ...el.querySelectorAll('*')].some((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible');
+    const textOf = () => (taken.find(([el]) => el === at) || [0, at.title])[1];
+    // Nothing to add when it only repeats what can already be read, or its menu is open.
+    function useful(text) {
+      if (!text.trim() || !at.isConnected || at.getAttribute('aria-expanded') === 'true') return false;
+      return at.innerText.trim() !== text.trim() || cut(at);
+    }
+    function place() {
+      const r = at.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+      const mid = r.width > 260 && x ? Math.max(r.left, Math.min(x, r.right)) : r.left + r.width / 2;
+      const above = r.bottom + 8 + h > innerHeight - 8 && r.top - 8 - h >= 8;
+      tip.style.setProperty('--from', above ? '4px' : '-4px');
+      tip.style.left = Math.round(Math.max(8, Math.min(mid - w / 2, innerWidth - w - 8))) + 'px';
+      tip.style.top = Math.round(above ? r.top - 8 - h : Math.min(r.bottom + 8, innerHeight - h - 8)) + 'px';
+    }
+    function show() {
+      const text = at ? textOf() : '';
+      if (!at || !useful(text)) return hide();
+      words.textContent = text.slice(0, 1500);
+      tip.classList.toggle('code', at.matches('.blk-tool summary, .perm.done, #where'));
+      clearTimeout(gone);
+      if (!tip.classList.contains('on')) {
+        if (layered) { if (tip.matches(':popover-open')) tip.hidePopover(); tip.showPopover(); } else tip.hidden = false;
+      }
+      place();
+      tip.offsetWidth; // start the fade from here
+      tip.classList.add('on');
+      clearInterval(alive);
+      alive = setInterval(() => { if (!at || !at.isConnected) leave(); }, 250);
+    }
+    function hide() {
+      clearTimeout(timer);
+      clearInterval(alive);
+      if (!tip.classList.contains('on')) return;
+      tip.classList.remove('on');
+      hiddenAt = performance.now();
+      clearTimeout(gone);
+      gone = setTimeout(() => { if (layered) tip.hidePopover(); else tip.hidden = true; }, 160);
+    }
+    function leave() {
+      hide();
+      watch.disconnect();
+      for (const [el, title] of taken) if (!el.hasAttribute('title')) el.title = title;
+      taken = [];
+      at = null;
+    }
+    // The title changed while the mouse is on it (the context numbers, "Copied").
+    const watch = new MutationObserver((list) => {
+      for (const { target } of list) {
+        const e = taken.find(([el]) => el === target);
+        if (!e || !target.hasAttribute('title')) continue;
+        e[1] = target.title;
+        target.removeAttribute('title');
+      }
+      if (at && tip.classList.contains('on')) show();
+    });
+    function enter(el, byMouse) {
+      at = el;
+      if (byMouse)
+        for (let e = el; e; e = e.parentElement && e.parentElement.closest('[title]')) {
+          taken.push([e, e.title]);
+          e.removeAttribute('title');
+          watch.observe(e, { attributes: true, attributeFilter: ['title'] });
+        }
+      // Moving from one to the next doesn't wait again.
+      timer = setTimeout(show, performance.now() - hiddenAt < 250 ? 60 : DELAY);
+    }
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType === 'touch' || !e.target.closest) return;
+      x = e.clientX;
+      if (at && taken.length && at.contains(e.target) && !(e.target.closest('[title]') && at.contains(e.target.closest('[title]')))) return;
+      leave();
+      const el = e.target.closest('[title]');
+      if (el) enter(el, true);
+    });
+    document.addEventListener('pointermove', (e) => { if (!tip.classList.contains('on')) x = e.clientX; }, { passive: true });
+    document.documentElement.addEventListener('pointerleave', leave);
+    document.addEventListener('focusin', (e) => {
+      if (at || !e.target.matches(':focus-visible') || !e.target.title) return;
+      x = 0;
+      enter(e.target, false);
+    });
+    document.addEventListener('focusout', () => { if (at && !taken.length) leave(); });
+    // Out of the way as soon as something is done; the title stays off until the mouse leaves.
+    for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, hide, { passive: true, capture: true });
+    document.addEventListener('scroll', () => { if (at && !tip.classList.contains('on')) return; hide(); }, { passive: true, capture: true });
+    window.addEventListener('blur', leave);
+  })();
+
   // Your PC's bridge (Tailscale Funnel). Used whenever this browser hasn't saved a different one.
   const DEFAULT_BRIDGE = 'https://wesley.cloudforest-mackarel.ts.net';
   // Addresses that no longer work (the tailnet was renamed) are replaced with the default.
