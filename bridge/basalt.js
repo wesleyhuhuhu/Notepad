@@ -12,8 +12,8 @@
 //   "basalt": { "id": "qwen4-35b-a3b-unbound", "exe": "C:/basalt/.../bin/basalt.exe", "config": "C:/basalt/basalt_config.json",
 //               "port": 8090, "cudaPath": "C:/basalt/.../nvidia/cu13/bin/x86_64" }
 // "id" must match the model's "alias" in Basalt's own config file. More models in that file:
-// list all their aliases in "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano"].
-// A model that needs a lot of free RAM to load whole: "freeRamGB": { "mistral-5-nano": 55 }. With
+// list all their aliases in "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano-heretic"].
+// A model that needs a lot of free RAM to load whole: "freeRamGB": { "mistral-5-nano-heretic": 55 }. With
 // less than that free, the bridge first takes back RAM that other apps hold but don't use.
 
 const fs = require('fs');

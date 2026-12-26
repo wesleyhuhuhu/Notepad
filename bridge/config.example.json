@@ -31,8 +31,8 @@
   "basalt": {
     "enabled": false,
     "id": "qwen4-35b-a3b-unbound",
-    "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano"],
-    "freeRamGB": { "mistral-5-nano": 55 },
+    "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano-heretic"],
+    "freeRamGB": { "mistral-5-nano-heretic": 55 },
     "exe": "C:/basalt/basalt-v0.11.0-windows-x64/bin/basalt.exe",
     "config": "C:/basalt/basalt_config.json",
     "cudaPath": "C:/basalt/basalt-v0.11.0-windows-x64/.venv/Lib/site-packages/nvidia/cu13/bin/x86_64",

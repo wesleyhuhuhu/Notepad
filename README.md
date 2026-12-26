@@ -243,7 +243,7 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
 **Files (outside this repo):**
 - `C:\basalt\basalt-v0.11.0-windows-x64\` (since 2026-12-25; 0.7.2 is kept beside it for going back): the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`).
 - `C:\basalt\models\Qwen4-35B-A3B-Unbound-NVFP4.basalt` (34.4 GB, from `nokeepai/Qwen4-35B-A3B-Unbound-Basalt`).
-- `C:\basalt\models\Mistral-5-Nano-Preview-MXFP4.basalt` (59.2 GB, from `jesdga/Mistral-5-Nano-Basalt`).
+- `C:\basalt\models\NemoChonk-Nano-95B-A7B-Heretic-MXFP4.basalt` (59.2 GB, from `L3Digital/NemoChonk-Nano-95B-A7B-Heretic-Basalt`).
 - `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`. Nano: `"kv": "fp8"`, 262,144 context, `"vision": "off"`. The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
 - `C:\basalt\start-basalt.ps1` runs it by hand (stop the bridge first). The bridge doesn't use it.
 
@@ -253,10 +253,13 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
 - a conversation too long for the new model (its context minus the room kept for compacting) is compacted on the current model before the switch, in Claude Code sessions and ordinary chats alike. The menu says so beforehand, and if compacting fails or is stopped the model stays as it was. It works even when the new model isn't loaded: the bridge remembers each model's context from the last time it was loaded (`bridge/model-contexts.json`);
 - while Qwen4 is the one in use, the bridge starts Basalt again if it stops. Basalt left running by an earlier bridge is reused.
 
-**Mistral 5 Nano** (95B, 7B active; since 2026-12-25) is a second Basalt model: `/model mistral`, or pick it in the menu. Basalt holds one model at a time, so the bridge unloads the old one, waits 8 s for Windows to hand its RAM back, then loads the new one (45-75 s to Nano, 35-40 s back). A reply that is still running finishes first.
+**Mistral 5 Nano Heretic** (95B, 7B active; an uncensored version of Mistral 5 Nano) is a second Basalt model, `mistral-5-nano-heretic`: type `/model mistral`, or pick it in the menu. Basalt holds one model at a time, so the bridge unloads the old one, waits 8 s for Windows to hand its RAM back, then loads the new one (45-75 s to Nano, 35-40 s back). A reply that is still running finishes first.
 - **Speed through the bridge:** 92-120 tok/s; a 94k-token prompt is read in 16 s.
 - **It needs nearly all the RAM:** about 48 GB for itself, so about 55 GB free as Windows counts it. The step is sharp: with every expert in RAM, Basalt fills the rest of the card with copies of the busiest ones (110-120 tok/s). Just short of that it drops the copies (about 60), and with less still, part of it stays on the SSD (`experts on SSD` in `basalt.log`, 26-45). Images are off because the image encoder takes about 3 GB of RAM.
-- **Making room:** Basalt only takes RAM that is already free, and apps such as Chrome hold more than they need while there is plenty. So when less than `"freeRamGB"` (in the `"basalt"` block) is free, the bridge first runs `bridge/squeeze-ram.ps1`: other apps' idle memory goes to Windows' compressed store or the page file. Nothing is closed. The PC is short of RAM for up to about 25 s meanwhile, so the heavy part is skipped while CS2 runs. The bridge log says `made room for mistral-5-nano: 50.6 -> 55.3 GB`.
+- **Making room:** Basalt only takes RAM that is already free, and apps such as Chrome hold more than they need while there is plenty. So when less than `"freeRamGB"` (in the `"basalt"` block) is free, the bridge first runs `bridge/squeeze-ram.ps1`: other apps' idle memory goes to Windows' compressed store or the page file. Nothing is closed. The PC is short of RAM for up to about 25 s meanwhile, so the heavy part is skipped while CS2 runs. The bridge log says `made room for mistral-5-nano-heretic: 50.6 -> 55.3 GB`.
+- **Not while gaming:** Basalt refuses requests when less than 2 GB of RAM is free (`RAM low`). With Nano loaded and CS2 open, free RAM fell to 1.7-2 GB and every request was refused. Use Qwen4 then: about 26 GB stayed free with CS2 running.
+- **Processor:** the 5700X3D works out about 40% of the experts itself, so CPU use sits around 60-80% while Nano writes.
+- **One crash (2026-12-25, 11:03 PM):** `illegal memory access` while reading a 140k-token prompt, with NVIDIA driver errors 13 and 153 in the Windows log. Basalt restarted itself. The overclock (+225 core, +2000 memory) was on. Not reproduced: 12 more prompts of 143k tokens on each Nano version ran clean. Cause unknown.
 - **Commit charge:** with an 18 GB page file only 0.3-1.4 GB of commit was left while it ran. With 32 GB (maximum 40, since 2026-12-25) it is 15 GB or more.
 
 **Unbound against the original Qwen4 (2026-12-25).** Same tests, same settings. The differences are within chance, so Unbound replaced the original:
@@ -273,7 +276,20 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
 | Conversation / prose / structured, tok/s (mean of 2) | 345 / 289 / 799 | 349 / 281 / 816 |
 | Prompt 16k / 64k, tok/s | 8,480 / 12,226 | 8,515 / 12,185 |
 
-**Basalt 0.11.0 against 0.7.2 (original Qwen4, 2026-12-25, `basalt-bench --community`, mean of two runs each):**
+**Nano Heretic against the original Nano (2026-12-25).** It replaced the original too:
+
+| | Original | Heretic |
+|---|---|---|
+| Picking the right tool | 33/37 | 34/37 |
+| Small bug-fixing jobs | 24/24 | 24/24 |
+| Facts hidden in a 140k-token document | 2/2 questions | 2/2 (one after the crash above) |
+| HumanEval (Python) | 163/164 | 161/164 (the two extra misses are questions whose own example contradicts the check) |
+| Conversation / prose / structured, tok/s (mean of 2) | 98 / 128 / 274 | 97 / 128 / 283 |
+| Prompt 16k / 64k, tok/s | 2,278 / 4,415 | 2,288 / 4,422 |
+
+General knowledge and refusals were not tested.
+
+**Basalt 0.11.0 against 0.7.2 (original models, 2026-12-25, `basalt-bench --community`, mean of two runs each):**
 
 | | Conversation | Prose | Structured | Prompt 16k / 64k |
 |---|---|---|---|---|
