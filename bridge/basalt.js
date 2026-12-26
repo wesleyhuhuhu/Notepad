@@ -32,7 +32,7 @@ const path = require('path');
 const { spawn, execFile } = require('child_process');
 
 const OFF = {
-  enabled: false, id: '', ids: [], url: '', has: () => false, models: async () => [], context: async () => null,
+  enabled: false, id: '', ids: [], url: '', has: () => false, parallel: () => false, models: async () => [], context: async () => null,
   status: async () => null, ensureReady: async () => { throw new Error('No model is set up: see "basalt" in bridge/config.example.json.'); },
   send: async () => { throw new Error('No model is set up: see "basalt" in bridge/config.example.json.'); }, start() {},
 };
@@ -433,6 +433,15 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     url,
     ids,
     has: (model) => ids.includes(model),
+    // Whether it answers more than one request at a time ("max-running" in Basalt's own config).
+    parallel(id) {
+      try {
+        const m = JSON.parse(fs.readFileSync(configFile, 'utf8')).models.find((x) => x.alias === id);
+        return Number(m && m['max-running']) > 1;
+      } catch {
+        return false;
+      }
+    },
     async models() {
       const h = await probe();
       if (h) await learnVision();

@@ -196,6 +196,48 @@ module.exports = function createHosts(d) {
     }
   }
 
+  // A side question (chats.js): Claude Code answers it from the session's conversation in a call of
+  // its own, next to the turn in progress. The host says it got the question, then sends the answer.
+  const asking = new Map(); // side question id -> { chat, got, done, fail }
+  async function aside(chat, m, signal) {
+    if (!chat.sdkSessionId && !chat.run) throw httpError(409, 'Codepad has no conversation here yet. Send it a normal message first.');
+    let timer;
+    try {
+      return await new Promise((resolve, reject) => {
+        asking.set(m.id, { chat, got: () => clearTimeout(timer), done: resolve, fail: (text) => reject(httpError(409, text)) });
+        timer = setTimeout(() => reject(httpError(504, `"${chat.hostName}" didn't answer. If it's another computer, update its Codepad host.`)), 15000);
+        signal.addEventListener('abort', () => {
+          try {
+            command(chat.host, { type: 'aside_stop', chatId: chat.id, asideId: m.id });
+          } catch {}
+          reject(httpError(499, 'Stopped.'));
+        });
+        command(chat.host, {
+          type: 'aside',
+          chatId: chat.id,
+          asideId: m.id,
+          question: m.question,
+          cwd: chat.cwd,
+          permissionMode: chat.permissionMode,
+          alwaysAllow: chat.alwaysAllow || undefined,
+          model: chat.model || undefined,
+          resume: chat.resumeAt === 'start' ? undefined : chat.sdkSessionId || undefined,
+          resumeAt: chat.resumeAt || undefined,
+        });
+      });
+    } finally {
+      clearTimeout(timer);
+      asking.delete(m.id);
+    }
+  }
+  function asideAnswer(ev) {
+    const a = asking.get(ev.asideId);
+    if (!a) return;
+    if (ev.got) return a.got();
+    if (ev.error) return a.fail(String(ev.error).replace(/Claude Code/g, 'Codepad'));
+    a.done(String(ev.text || ''));
+  }
+
   // A line in the conversation that isn't from the user or the agent, e.g. a model switch.
   function info(chat, text, more) {
     const m = { id: chats.newId(), role: 'info', content: text, at: Date.now(), ...more };
@@ -391,6 +433,7 @@ module.exports = function createHosts(d) {
     if (ev.type === 'session_open') return openTerminalSession(hostId, ev);
     const chat = ev.chatId ? chats.chats.get(ev.chatId) : sessionChat(hostId, String(ev.session || ''));
     if (!chat || chat.kind !== 'code' || chat.host !== hostId) return;
+    if (ev.type === 'aside') return asideAnswer(ev);
     if (ev.type === 'user_message') return terminalMessage(chat, ev);
     // The mode in effect on the host (it may also have been changed there, e.g. Shift+Tab in Note).
     if (ev.type === 'mode') return modeChanged(chat, String(ev.mode || ''));
@@ -511,6 +554,7 @@ module.exports = function createHosts(d) {
   }
 
   function hostGone(h) {
+    for (const a of asking.values()) if (a.chat.host === h.id) a.fail(`"${h.name}" disconnected before answering.`);
     for (const chat of chats.chats.values())
       if (chat.kind === 'code' && chat.host === h.id && chat.run) endTurn(chat, 'stopped', `"${h.name}" disconnected while ${agentName(chat)} was working.`);
   }
@@ -648,7 +692,7 @@ module.exports = function createHosts(d) {
     run();
   }
 
-  const api = { list, validateNew, adoptExisting, message, stop, permission, setMode, setModel, rewindPoint, end, handle, startLocalHost };
+  const api = { list, validateNew, adoptExisting, message, stop, permission, setMode, setModel, rewindPoint, aside, end, handle, startLocalHost };
   chats.setCode(api);
   return api;
 };

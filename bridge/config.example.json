@@ -31,13 +31,17 @@
   "basalt": {
     "enabled": false,
     "id": "qwen4-35b-a3b-unbound",
-    "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano-heretic"],
-    "freeRamGB": { "mistral-5-nano-heretic": 55 },
+    "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano-heretic", "mistral-5-nano-heretic-images"],
+    "freeRamGB": { "mistral-5-nano-heretic": 55, "mistral-5-nano-heretic-images": 58 },
     "lowMemory": {
       "mistral-5-nano-heretic": [
         { "id": "mistral-5-nano-heretic-36gb", "freeGB": 48 },
         { "id": "mistral-5-nano-heretic-28gb", "freeGB": 39 },
         { "id": "mistral-5-nano-heretic-20gb", "freeGB": 30 }
+      ],
+      "mistral-5-nano-heretic-images": [
+        { "id": "mistral-5-nano-heretic-images-28gb", "freeGB": 43 },
+        { "id": "mistral-5-nano-heretic-images-20gb", "freeGB": 34 }
       ]
     },
     "exe": "C:/basalt/basalt-v0.11.0-windows-x64/bin/basalt.exe",

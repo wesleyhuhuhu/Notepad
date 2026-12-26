@@ -1223,6 +1223,28 @@ async function chatCore(body, send, signal) {
   }
 }
 
+// A side question in a chat ("/btw", chats.js aside): one call next to the reply in progress, with the
+// same system prompt, tools and messages, so Basalt can start from a copy of what it has already
+// read. It can't use the tools. `body` is as for chatCore, plus the question.
+const ASIDE_NOTE = `<system-reminder>This is a side question from the user. Answer it directly, in one short reply.
+- You share the conversation so far, but you are a separate copy: the main reply is not interrupted and goes on by itself. Don't continue it, and don't mention being interrupted.
+- You can't use any tools for this. If the answer needs a file, a search or anything else you can't see here, say so.</system-reminder>`;
+
+async function asideCore(body, onText, signal) {
+  const { tools, systemFor } = await chatSetup(body);
+  const model = await resolveModel(body.model);
+  const ctxLen = await loadedContext(model);
+  const history = sanitizeHistory(body.messages);
+  // Some models only accept user and assistant messages in turn.
+  if (history.length && history[history.length - 1].role === 'user') history.push({ role: 'assistant', content: '(Still working on this.)' });
+  const messages = [{ role: 'system', content: systemFor(lastSummary(body.messages)) }, ...history, { role: 'user', content: `${ASIDE_NOTE}\n\n${body.question}` }];
+  const est = estimate(messages, tools).tokens;
+  if (ctxLen && est > ctxLen * 0.97) throw httpError(409, 'This chat is too long for a side question. Compact it first.');
+  const { content, toolCalls } = await streamCompletion({ model, messages, tools }, (ev) => { if (ev.type === 'token') onText(ev.text); }, signal, est);
+  if (!stripThink(content).trim() && toolCalls.length) throw httpError(409, 'That needs a file or a search, which side questions can\'t do. Ask it as a normal message.');
+  return stripThink(content);
+}
+
 // ------------------------------------------------------ Claude Code API ---
 // Basalt and llama-server already serve Anthropic's /v1/messages format. Claude Code also puts system
 // messages in the middle of the conversation, which Qwen's chat template rejects ("System
@@ -2060,7 +2082,11 @@ function checkAuth(req) {
 const publicUser = (u) => ({ id: u.id, name: u.name, admin: u.admin });
 
 const chats = require('./chats')({
-  cfg, log, friendlyError, httpError, readJson, json, openEventStream, getProjectDir, chatCore, compactCore,
+  cfg, log, friendlyError, httpError, readJson, json, openEventStream, getProjectDir, chatCore, compactCore, asideCore,
+  modelState: async (requested) => {
+    const id = await resolveModel(requested);
+    return { id, loaded: !!id && (await isLoaded(id)), parallel: basalt.parallel(id) };
+  },
   laneOf: (model) => (second.has(model) ? 'second' : 'main'),
 });
 // Computers that run Claude Code sessions for the website (bridge/hosts.js, host/claude-remote.mjs).

@@ -218,6 +218,45 @@ function allowWaiting(s, ok) {
   }
 }
 
+// A side question can also open a session, so one that is still opening is waited for.
+const opening = new Map(); // chat id -> promise
+function openSession(chatId, cmd) {
+  const p = startSession(chatId, cmd).finally(() => opening.delete(chatId));
+  opening.set(chatId, p);
+  return p;
+}
+
+// A side question ("/btw"): Claude Code answers it from the session's conversation in a call of its
+// own, without tools, while the turn in progress goes on. Nothing of it stays in the conversation.
+const asides = new Map(); // side question id -> AbortController
+async function answerAside(cmd) {
+  const id = cmd.chatId;
+  const reply = (o) => send(id, { type: 'aside', asideId: cmd.asideId, ...o });
+  reply({ got: true });
+  const ac = new AbortController();
+  asides.set(cmd.asideId, ac);
+  try {
+    await opening.get(id)?.catch(() => {});
+    let s = sessions.get(id);
+    // As for a message: the session was switched to another model, or rewound.
+    if (s && !s.busy && (s.retired || cmd.resumeAt || s.requested !== (cmd.model || ''))) {
+      await retire(s);
+      s = null;
+    }
+    if (!s) s = await openSession(id, cmd);
+    const r = await s.q.askSideQuestion(cmd.question, { signal: ac.signal });
+    if (!r) return reply({ error: 'There is nothing to ask about yet. Send a normal message first.' });
+    // Its own words when the model tried to use a tool instead of answering.
+    if (r.synthetic) return reply({ error: /tried to call/.test(r.response) ? 'That needs a file, a command or a search, which side questions can\'t do. Ask it as a normal message.' : r.response });
+    reply({ text: r.response });
+  } catch (e) {
+    if (!ac.signal.aborted) log(`Side question in ${id} failed: ${e.message}`);
+    reply({ error: e.message });
+  } finally {
+    asides.delete(cmd.asideId);
+  }
+}
+
 async function startSession(chatId, cmd) {
   const cwd = insideRoots(cmd.cwd);
   if (!cwd) throw new Error(`"${cmd.cwd}" is not inside the folders this computer allows (${ROOTS.join(', ')}).`);
@@ -256,6 +295,7 @@ async function startSession(chatId, cmd) {
   s.push = (content, uuid) => {
     s.turnAt = Date.now();
     s.commandFailed = false;
+    s.busy = true;
     s.inbox.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, ...(uuid ? { uuid } : {}) });
     if (s.wake) s.wake();
   };
@@ -448,6 +488,7 @@ async function pump(s) {
       }
       case 'result': {
         genEnd(s);
+        s.busy = false;
         const t = s.turn || { tokens: 0, thinking: 0, genSeconds: 0, ttft: null, calls: 0 };
         s.turn = null;
         const u = m.usage || {};
@@ -565,7 +606,14 @@ async function handleCommand(cmd) {
         }
         break;
       }
+      case 'aside':
+        await answerAside(cmd);
+        break;
+      case 'aside_stop':
+        asides.get(cmd.asideId)?.abort();
+        break;
       case 'message': {
+        await opening.get(id)?.catch(() => {});
         let s = sessions.get(id);
         // The model was changed while this computer was offline, a switch is in progress, or the
         // conversation was rewound (a running session still has all of it).
@@ -573,7 +621,7 @@ async function handleCommand(cmd) {
           await retire(s);
           s = null;
         }
-        if (!s) s = await startSession(id, cmd);
+        if (!s) s = await openSession(id, cmd);
         else if (cmd.permissionMode && siteMode(cmd.permissionMode) !== s.mode) {
           // Changed on the website while this computer was offline.
           s.mode = siteMode(cmd.permissionMode);

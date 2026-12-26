@@ -94,6 +94,13 @@ module.exports = function createChats(d) {
       try {
         const chat = await readChat(path.join(ROOT, e.name));
         chats.set(chat.id, chat);
+        let changed = false;
+        for (const m of chat.messages)
+          if (m.role === 'aside' && m.state === 'pending') {
+            Object.assign(m, { state: 'error', error: 'The bridge restarted before this was answered.' });
+            changed = true;
+          }
+        if (changed && !chat.run) await saveNow(chat);
         if (chat.run) {
           // The bridge stopped while this chat was replying or compacting.
           const a = chat.messages.find((m) => m.id === chat.run.messageId);
@@ -156,6 +163,8 @@ module.exports = function createChats(d) {
   const listChanged = (chat) => broadcastList({ type: 'chat', chat: summaryOf(chat) }, chat);
 
   function emit(chat, ev) {
+    // A copy: this event may be sent again to a device that reconnects, followed by the changes since.
+    if (ev.message && typeof ev.message === 'object') ev = { ...ev, message: structuredClone(ev.message) };
     chat.seq = (chat.seq || 0) + 1;
     ev.seq = chat.seq;
     let b = buffers.get(chat.id);
@@ -180,7 +189,7 @@ module.exports = function createChats(d) {
     }
     const live = messages
       .slice(s + 1)
-      .filter((m) => m.role !== 'summary' && !m.archived && (m.role === 'user' || m.content));
+      .filter((m) => m.role !== 'summary' && m.role !== 'aside' && !m.archived && (m.role === 'user' || m.content));
     return { summary: s >= 0 ? messages[s] : null, live };
   }
 
@@ -609,7 +618,74 @@ module.exports = function createChats(d) {
     return { ok: true, content: m.content, attachments: (m.attachments || []).length };
   }
 
+  // ---------------------------------------------------- side questions --
+  // "/btw": a quick question about the conversation, answered while a reply or task goes on. The
+  // question and its answer are one message with role 'aside', which the model never gets to see
+  // again (sendable leaves it out, and a session's agent doesn't store it).
+  const asides = new Map(); // message id -> AbortController
+
+  async function aside(chat, body) {
+    if (body.dismiss) {
+      const m = chat.messages.find((x) => x.id === String(body.dismiss) && x.role === 'aside');
+      if (!m) return { ok: true };
+      chat.messages.splice(chat.messages.indexOf(m), 1);
+      asides.get(m.id)?.abort();
+      emit(chat, { type: 'aside_gone', id: m.id });
+      return { ok: true };
+    }
+    const question = typeof body.question === 'string' ? body.question.trim().slice(0, 20000) : '';
+    if (!question) throw httpError(400, 'Type a question after /btw.');
+    if (chat.origin === 'terminal') throw httpError(400, 'Side questions don\'t work in sessions started in a terminal.');
+    if (!chat.messages.some((m) => m.role === 'user')) throw httpError(400, 'Side questions are about the conversation, so start it first.');
+    const one = () => {
+      if (chat.messages.some((m) => m.role === 'aside' && m.state === 'pending')) throw httpError(409, 'Your last side question is still being answered.');
+    };
+    one();
+    // The same settings as the reply in progress, so the model can reuse what it has already read.
+    const opts = (chat.run && chat.run.kind === 'reply' && chat.run.opts) || {
+      model: typeof body.model === 'string' && body.model ? body.model : undefined,
+      allowEdits: body.allowEdits !== false,
+      system: chat.lastSystem,
+    };
+    const model = await d.modelState(chat.kind === 'code' ? chat.model : opts.model);
+    if (!model.loaded) throw httpError(409, `${model.id || 'The model'} isn't loaded right now. Send a normal message to load it.`);
+    one();
+    // A model that runs one request at a time gets to it between two steps.
+    const m = { id: newId(), role: 'aside', question, content: '', state: 'pending', waits: (!!chat.run && !model.parallel) || undefined, at: Date.now() };
+    chat.messages.push(m);
+    emit(chat, { type: 'message', message: m });
+    const ac = new AbortController();
+    asides.set(m.id, ac);
+    const t0 = Date.now();
+    const text = (t) => {
+      m.content += t;
+      if (chat.messages.includes(m)) emit(chat, { type: 'aside_text', id: m.id, text: t });
+    };
+    (chat.kind === 'code' ? code.aside(chat, m, ac.signal) : chatAside(chat, m, opts, text, ac.signal))
+      .then((answer) => {
+        if (!answer || !answer.trim()) throw new Error('The model gave no answer. Try asking it differently.');
+        Object.assign(m, { state: 'done', content: answer, seconds: Math.round((Date.now() - t0) / 100) / 10 });
+      })
+      .catch((e) => {
+        Object.assign(m, { state: 'error', error: e.status ? e.message : friendlyError(e) });
+        if (!ac.signal.aborted) log(`Side question in "${chat.title || chat.id}" failed: ${e.message}`);
+      })
+      .finally(() => {
+        asides.delete(m.id);
+        delete m.waits;
+        if (chat.messages.includes(m)) emit(chat, { type: 'aside_done', id: m.id, state: m.state, content: m.content, error: m.error, seconds: m.seconds });
+      });
+    return { id: m.id };
+  }
+
+  async function chatAside(chat, m, opts, text, signal) {
+    // Everything before the question, with what the reply in progress has written so far.
+    const { summary, live } = sendable(chat.messages.slice(0, chat.messages.indexOf(m)));
+    return d.asideCore({ ...opts, messages: await payloadOf(chat, summary, live), project: chat.project || null, question: m.question }, text, signal);
+  }
+
   async function deleteChat(chat) {
+    for (const m of chat.messages) asides.get(m.id)?.abort();
     if (chat.kind === 'code') {
       if (code) code.end(chat);
     } else stop(chat);
@@ -677,7 +753,7 @@ module.exports = function createChats(d) {
         return true;
       }
     }
-    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|stop|compact|stream|permission|mode|model|rewind))?$/.exec(p);
+    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|stop|compact|stream|permission|mode|model|rewind|aside))?$/.exec(p);
     if (!m) return false;
     const chat = getChat(m[1], req.user);
     const action = `${req.method} ${m[2] || ''}`;
@@ -728,6 +804,10 @@ module.exports = function createChats(d) {
       case 'POST rewind':
         // Back to before a message ({ messageId }), or undo that ({ undo: true }).
         json(res, 200, await rewind(chat, await readJson(req)));
+        return true;
+      case 'POST aside':
+        // A side question ({ question }), or remove one ({ dismiss: id }), which also stops it.
+        json(res, 200, await aside(chat, await readJson(req)));
         return true;
       case 'GET stream':
         watch(req, res, chat, Number(url.searchParams.get('since')));
