@@ -16,8 +16,11 @@
 //               "port": 8090, "cudaPath": "C:/basalt/.../nvidia/cu13/bin/x86_64" }
 // "id" must match the model's "alias" in Basalt's own config file. More models in that file:
 // list all their aliases in "models": ["qwen4-35b-a3b", "mistral-5-nano"].
+// A model that needs a lot of free RAM to load whole: "freeRamGB": { "mistral-5-nano": 55 }. With
+// less than that free, the bridge first takes back RAM that other apps hold but don't use.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 
@@ -137,6 +140,22 @@ module.exports = function basalt(cfg, log, lms) {
     body: JSON.stringify({ model: id }),
     signal: AbortSignal.timeout(loadTimeout),
   });
+  // Basalt only takes the RAM that is free when it starts loading, so Windows never squeezes the
+  // other apps for it. For a model in "freeRamGB", squeeze-ram.ps1 does that first (up to about
+  // 25 s, only when RAM is short). The model loads anyway if there still isn't enough.
+  const freeGB = () => os.freemem() / 2 ** 30;
+  const squeeze = (need) => new Promise((resolve) => {
+    execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'squeeze-ram.ps1'), '-NeedGB', String(need)],
+      { windowsHide: true, timeout: 60000 }, (e, out) => resolve(e ? null : String(out).trim().split(' ').map(Number)));
+  });
+  async function makeRoom(id) {
+    const need = Number((c.freeRamGB || {})[id]) || 0;
+    const before = freeGB();
+    if (before >= need) return;
+    const done = await squeeze(need);
+    for (let i = 0; done && i < 10 && freeGB() < need; i++) await sleep(1000); // Windows is still writing the last of it out
+    log(`Basalt: ${done ? 'made room' : 'could not make room'} for ${id}: ${before.toFixed(1)} -> ${freeGB().toFixed(1)} GB of RAM free (wants ${need})${done ? `, ${done[0]} apps squeezed` : ''}`);
+  }
   async function clearAndLoad(id, h) {
     if (h.loaded && h.model && h.model !== id) {
       // Basalt won't unload a model that is answering (409): wait up to a minute for the reply to
@@ -149,6 +168,7 @@ module.exports = function basalt(cfg, log, lms) {
         await sleep(1000);
       }
     }
+    await makeRoom(id);
     return control('/v1/load', id);
   }
   function askLoad(id, h) {
