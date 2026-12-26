@@ -1735,7 +1735,7 @@ async function handleNoteChat(req, res) {
   } catch (e) {
     // Says "the lite model" / "the model" rather than the real name: Note never shows it.
     const msg = !second.has(model) ? 'The model could not be loaded on the PC.'
-      : e.status === 409 ? 'The lite model is unloaded. Load it on the website (Load, next to the Model menu, or in Settings), or run .\\second-model.ps1 on on the PC.' : 'The lite model could not be loaded.';
+      : e.status === 409 ? 'The lite model is unloaded. Load it on the website (Settings, Secondary model), or run .\\second-model.ps1 on on the PC.' : 'The lite model could not be loaded.';
     return json(res, e.status || 503, { error: { message: msg, type: 'api_error' } });
   }
   const shrunk = await shrinkImages(body.messages).catch(() => 0);

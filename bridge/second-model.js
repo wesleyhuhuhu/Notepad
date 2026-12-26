@@ -276,7 +276,7 @@ module.exports = function secondModel(cfg, log) {
       lastUsed = Date.now();
       if (up || (await probe())) return false;
       if (state.mode === 'off')
-        throw Object.assign(new Error(`${c.id} is unloaded. Load it on the website (Load, next to the Model menu, or in Settings), or run .\\second-model.ps1 on`), { status: 409 });
+        throw Object.assign(new Error(`${c.id} is unloaded. Load it on the website (Settings, Secondary model), or run .\\second-model.ps1 on`), { status: 409 });
       if (onLoading) onLoading(`Loading ${c.id}…`);
       await load();
       return true;

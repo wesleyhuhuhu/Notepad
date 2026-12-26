@@ -361,7 +361,7 @@ The RTX 5070 Ti runs the main models in Basalt; the RX 6800 XT (which drives the
 - **Where:** `amd\llama.cpp\` (the [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases) `llama-bXXXXX-bin-win-vulkan-x64.zip`, unzipped) and `amd\models\`. The `amd` folder isn't in git.
 - **How it starts:** the bridge starts it (hidden, port 1235, local only) and checks it every 30 s, starting it again if it stops. Restarting the bridge restarts it too (~20 s to load); one that's already running is reused. Its output goes to `bridge\logs\second-model.log`. The card is found by name (`"gpu": "6800 XT"`), so device numbering doesn't matter.
 - **Loading and unloading:** three ways:
-  - **Website:** **Settings** shows its state, with a **Load / Unload** button and **auto-unload** after 10 min, 30 min, 1 hour or 2 hours unused. Picking it in the model menu at the top loads it too.
+  - **Website:** **Settings** has a **Secondary model** dropdown: choosing the model loads it, **None** unloads it, and once it's on you can have it unload after 10 min, 30 min, 1 hour or 2 hours unused. Picking it in the model menu at the top loads it too.
   - **On the PC:**
     - `.\second-model.ps1` shows its state.
     - `.\second-model.ps1 off` unloads it, e.g. before a game.
@@ -391,7 +391,7 @@ The RTX 5070 Ti runs the main models in Basalt; the RX 6800 XT (which drives the
 - **Settings found by testing:**
   - Flash attention and a q8_0 KV cache both cut prompt reading on this card to 100–250 tokens/s at 20k+ tokens, so both are off.
   - A 256-token batch saves ~1 GB at 64k for ~7% slower prompt reading.
-  - Change them with `"flashAttention"`, `"cacheTypeK"`, `"cacheTypeV"`, `"batch"`, `"context"` or extra `"args"` under `"secondModel"` in `bridge\config.json`. `"enabled": false` turns it off. The bridge needs a restart to pick up changes, and the running `llama-server` has to be stopped as well (`Stop-Process -Name llama-server` also stops LM Studio's, so pick it by path).
+  - Change them with `"flashAttention"`, `"cacheTypeK"`, `"cacheTypeV"`, `"batch"`, `"context"` or extra `"args"` under `"secondModel"` in `bridge\config.json`. `"enabled": false` turns it off. The bridge needs a restart to pick up changes, and the running `llama-server` has to be stopped as well.
 
 ## One-time setup
 

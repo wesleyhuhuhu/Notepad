@@ -740,6 +740,9 @@ dialog h2 { margin: 0 0 16px; font-size: 19px; font-weight: 650; letter-spacing:
 .field input:focus, .field textarea:focus, .field .pick:focus-visible, .field .pick[aria-expanded="true"] {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: var(--ring);
 }
+.field .state { display: flex; gap: 9px; align-items: center; margin: 9px 3px 0; font-size: 13px; color: var(--muted); }
+.field .state span:last-child { min-width: 0; overflow-wrap: anywhere; }
+#sIdleBox { margin-top: 10px; }
 .field .hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
 .field .hint code, dialog code { font-family: var(--mono); font-size: .9em; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
 .field.check label { display: flex; gap: 9px; align-items: center; font-weight: 500; }
@@ -992,16 +995,19 @@ dialog .row { margin-top: 22px; }
       <div class="hint">Added after the project and global notes. Use those for anything you want kept on the PC.</div>
     </div>
     <div class="field" id="sSecondField" hidden>
-      <label for="sIdle" id="sSecondLabel">Small model</label>
-      <div class="row"><span class="grow" id="sSecondState"></span><button type="button" id="sSecondBtn">Unload</button></div>
-      <select id="sIdle">
-        <option value="0">Keep it loaded</option>
-        <option value="10">Unload after 10 min unused</option>
-        <option value="30">Unload after 30 min unused</option>
-        <option value="60">Unload after 1 hour unused</option>
-        <option value="120">Unload after 2 hours unused</option>
-      </select>
-      <div class="hint">Unloading frees ~9.5 GB on that card, e.g. for a game. After it unloads for being unused, your next message to it loads it again (10–20 s). After you unload it here, it stays off until you load it.</div>
+      <label for="sSecond">Secondary model</label>
+      <select id="sSecond"></select>
+      <div class="state" id="sSecondState" role="status"><span class="dot"></span><span></span></div>
+      <div id="sIdleBox" hidden>
+        <select id="sIdle" aria-label="When the secondary model is unused">
+          <option value="0">Keep it loaded</option>
+          <option value="10">Unload after 10 min unused</option>
+          <option value="30">Unload after 30 min unused</option>
+          <option value="60">Unload after 1 hour unused</option>
+          <option value="120">Unload after 2 hours unused</option>
+        </select>
+      </div>
+      <div class="hint" id="sSecondHint"></div>
     </div>
     <div class="field">
       <label for="sTheme">Theme</label>
@@ -1443,7 +1449,7 @@ dialog .row { margin-top: 22px; }
         Object.assign(document.createElement('small'), {
           textContent: [
             m.id === status.defaultModel ? 'Default' : '',
-            m.second && m.gpu ? `Small model on the ${m.gpu}` : '',
+            m.second && m.gpu ? `Secondary model on the ${m.gpu}` : '',
             ctx ? `${kTok(ctx)} context` : '',
             loading ? 'loading…' : m.loaded ? 'loaded' : m.loaded === false ? 'not loaded' : '',
             !loading && m.note ? m.note : '',
@@ -1561,35 +1567,53 @@ dialog .row { margin-top: 22px; }
     }
   }
 
-  // The second model (the small one on the other GPU, bridge/second-model.js): its state, and
-  // Load / Unload with the auto-unload time, in Settings. Picking it in the model menu loads it too.
-  let secondBusy = '';
+  // The secondary model (on the other GPU, bridge/second-model.js). In Settings, choosing it loads it
+  // and None unloads it, right away; picking it in the model menu loads it too.
+  let secondBusy = ''; // 'loading' or 'unloading' while the bridge works on it
+  let secondError = ''; // why the last try from this page didn't work
   function secondText(s) {
-    if (secondBusy) return secondBusy;
-    return { loaded: 'loaded', loading: 'loading…', unloading: 'unloading…', unloaded: 'unloaded', idle: 'unloaded (loads on use)', stopped: 'not running' }[s.state] || s.state;
+    const where = s.gpu ? ` on the ${s.gpu}` : '';
+    const state = secondBusy || s.state;
+    return { loaded: 'Loaded' + where, loading: `Loading${where}… (about 10 s)`, unloading: 'Unloading…', unloaded: 'Not loaded', idle: 'Unloaded while unused. Your next message to it loads it again.' }[state] || 'Not running';
   }
   function renderSecond() {
     const s = status && status.secondModel;
     $('sSecondField').hidden = !s;
     if (!s) return;
-    const loaded = s.state === 'loaded' || s.state === 'loading';
-    const where = s.gpu ? ` on the ${s.gpu}` : '';
-    $('sSecondLabel').textContent = `Small model${where} (${s.id})`;
-    $('sSecondState').textContent = secondText(s) + (s.error ? ` — ${s.error}` : '');
-    $('sSecondBtn').textContent = loaded ? 'Unload' : 'Load';
-    $('sSecondBtn').disabled = !!secondBusy;
+    const sel = $('sSecond');
+    const about = [s.gpu && `On the ${s.gpu}`, s.context && `${kTok(s.context)} context`].filter(Boolean).join(' · ');
+    if (sel.options.length !== 2 || sel.options[1].value !== s.id || sel.options[1].dataset.sub !== about) {
+      const none = new Option('None', '');
+      none.dataset.sub = `Keeps the ${s.gpu || 'other graphics card'} free`;
+      const model = new Option(s.id, s.id);
+      model.dataset.sub = about;
+      sel.replaceChildren(none, model);
+    }
+    const on = secondBusy ? secondBusy === 'loading' : s.mode !== 'off';
+    sel.value = on ? s.id : '';
+    sel.disabled = !!secondBusy;
+    const [dot, text] = $('sSecondState').children;
+    const state = secondBusy || s.state;
+    if (state === 'loaded') secondError = '';
+    const problem = secondBusy ? '' : secondError || (on && s.error) || '';
+    dot.className = 'dot ' + (/ing$/.test(state) ? 'warn busy' : state === 'loaded' ? 'ok' : problem ? 'bad' : '');
+    text.textContent = problem || secondText(s);
+    $('sIdleBox').hidden = !on;
     const idle = String(s.idleMinutes || 0);
     if (![...$('sIdle').options].some((o) => o.value === idle)) $('sIdle').append(new Option(`Unload after ${idle} min unused`, idle));
     $('sIdle').value = idle;
+    $('sSecondHint').textContent = `Runs next to the main model${s.gpu ? `, on the ${s.gpu}` : ''}. Changes here apply right away. None frees its graphics memory, e.g. for a game.`;
   }
   async function toggleSecond(action) {
-    secondBusy = action === 'load' ? 'loading… (10–20 s)' : 'unloading…';
+    secondBusy = action === 'load' ? 'loading' : 'unloading';
+    secondError = '';
     renderSecond();
     renderChip();
     try {
       status.secondModel = await apiJson('/api/second-model', { method: 'POST', body: JSON.stringify({ action }) });
       flashTray(action === 'load' ? `${status.secondModel.id} is loaded.` : `${status.secondModel.id} is unloaded; its GPU memory is free.`);
     } catch (e) {
+      secondError = e.message;
       flashTray(e.message);
     }
     secondBusy = '';
@@ -4138,14 +4162,11 @@ dialog .row { margin-top: 22px; }
   $('askCancel').addEventListener('click', () => $('askDlg').close(''));
   $('askInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('askDlg').close('ok'); } });
   wireMenu($('project'), $('projectMenu'), openProjectMenu, closeProjectMenu, placeProjectMenu);
-  $('sSecondBtn').addEventListener('click', () => {
-    const s = status && status.secondModel;
-    if (s) toggleSecond(s.state === 'loaded' || s.state === 'loading' ? 'unload' : 'load');
-  });
+  $('sSecond').addEventListener('change', () => toggleSecond($('sSecond').value ? 'load' : 'unload'));
   $('sIdle').addEventListener('change', async () => {
     try {
       status.secondModel = await apiJson('/api/second-model', { method: 'POST', body: JSON.stringify({ idleMinutes: Number($('sIdle').value) }) });
-      $('sResult').textContent = Number($('sIdle').value) ? `The small model now unloads after ${$('sIdle').value} min unused.` : 'The small model now stays loaded.';
+      $('sResult').textContent = Number($('sIdle').value) ? `The secondary model now unloads after ${$('sIdle').value} min unused.` : 'The secondary model now stays loaded.';
     } catch (e) {
       $('sResult').textContent = e.message;
     }
