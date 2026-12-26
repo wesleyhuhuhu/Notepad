@@ -97,7 +97,11 @@ struct Entry: View {
 struct SettingsSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var url = "", token = "", system = "", theme = "", result = ""
+    @State private var url = ""
+    @State private var token = ""
+    @State private var system = ""
+    @State private var theme = ""
+    @State private var result = ""
     var body: some View {
         SheetFrame(title: "Settings") {
             Labeled(label: "Bridge URL", hint: "Your PC's address is filled in already. Change it only if that address changes.") { Entry(hint: "https://your-pc.your-tailnet.ts.net", text: $url, url: true, id: "url") }
@@ -147,7 +151,8 @@ struct SettingsSheet: View {
 struct CompactSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var focus = "", save = true
+    @State private var focus = ""
+    @State private var save = true
     var body: some View {
         SheetFrame(title: "Compact this chat", note: "The model writes a summary of the conversation so far, and the summary replaces it, freeing up context. Earlier messages stay visible but are no longer sent. Project and global notes are always kept.") {
             Labeled(label: "Anything the summary should focus on? (optional)") { Entry(hint: "e.g. keep the details of the login bug and the database schema", text: $focus, lines: 2...6) }
@@ -167,7 +172,10 @@ struct ProjectSheet: View {
     @Environment(\.dismiss) private var dismiss
     let forCode: Bool
     var made: (String) -> Void = { _ in }
-    @State private var name = "", about = "", problem = "", busy = false
+    @State private var name = ""
+    @State private var about = ""
+    @State private var problem = ""
+    @State private var busy = false
     var body: some View {
         SheetFrame(title: "New project") {
             Labeled(label: "Name", hint: store.projectsRoot.isEmpty ? "Creates a folder with starter project notes on your PC." : "Creates a folder in \(store.projectsRoot) with starter project notes.") { Entry(hint: "e.g. Weather App", text: $name, id: "projectName").onChange(of: name) { _, n in if n.count > 80 { name = String(n.prefix(80)) } } }
@@ -192,7 +200,13 @@ struct ProjectSheet: View {
 struct CodepadSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var host = "", dir = "", mode = "default", problem = "", busy = false, newProject = false, extra: String?
+    @State private var host = ""
+    @State private var dir = ""
+    @State private var mode = "default"
+    @State private var problem = ""
+    @State private var busy = false
+    @State private var newProject = false
+    @State private var extra: String?
     private static let new = "__new_project__"
     var body: some View {
         let able = store.hosts.filter { !$0.terminal }
@@ -238,7 +252,13 @@ struct CodepadSheet: View {
 struct NotesSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var scope = "project", text = "", loaded = "", path = "", note = "", busy = false, glow = false
+    @State private var scope = "project"
+    @State private var text = ""
+    @State private var loaded = ""
+    @State private var path = ""
+    @State private var note = ""
+    @State private var busy = false
+    @State private var glow = false
     @FocusState private var typing: Bool
     var body: some View {
         let p = store.notesProject, at = scope == "project" ? p : ""

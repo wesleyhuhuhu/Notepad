@@ -31,7 +31,7 @@ enum Mode {
 
 struct Ask: Identifiable {
     let id = UUID()
-    var title: String, text = "", value: String?, ok = "OK", danger = false, only = false
+    var title: String, text = "", value: String? = nil, ok = "OK", danger = false, only = false
     var done: (String?) -> Void = { _ in }
 }
 

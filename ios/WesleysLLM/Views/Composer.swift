@@ -6,7 +6,10 @@ struct Composer: View {
     @Environment(Store.self) private var store
     @State private var focused = false
     @State private var photos: [PhotosPickerItem] = []
-    @State private var pickPhotos = false, pickFiles = false, camera = false, tip = false
+    @State private var pickPhotos = false
+    @State private var pickFiles = false
+    @State private var camera = false
+    @State private var tip = false
     @State private var nudge = false
 
     var body: some View {
