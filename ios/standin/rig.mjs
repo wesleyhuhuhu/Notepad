@@ -1,0 +1,119 @@
+// The real bridge from this repository, with a stand-in model and a stand-in computer for Codepad,
+// for testing the app:   node ios/standin/rig.mjs
+// Bridge on http://127.0.0.1:8899, login "test-login-only" (only this test copy knows it).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)), REPO = process.env.REPO || path.join(HERE, '..', '..');
+const D = path.join(os.tmpdir(), 'llm-standin'), BASE = 'http://127.0.0.1:8899', H = { Authorization: 'Bearer test-login-only', 'Content-Type': 'application/json' };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+fs.rmSync(D, { recursive: true, force: true });
+for (const d of ['bridge', 'm', 'projects/Weather App', 'projects/demo']) fs.mkdirSync(path.join(D, d), { recursive: true });
+for (const f of fs.readdirSync(path.join(REPO, 'bridge'))) if (/\.js$/.test(f)) fs.copyFileSync(path.join(REPO, 'bridge', f), path.join(D, 'bridge', f));
+const sizes = { 'qwen4-35b': 524288, nano: 720896, 'small-one': 9000 };
+fs.copyFileSync(path.join(HERE, 'serve.cjs'), path.join(D, 'm/serve'));
+fs.copyFileSync(path.join(HERE, 'showcase.md'), path.join(D, 'm/showcase.md'));
+fs.writeFileSync(path.join(D, 'm/c.json'), JSON.stringify({ sizes, models: Object.keys(sizes).map((alias) => ({ alias, 'max-running': 2 })) }));
+fs.writeFileSync(path.join(D, 'bridge/model-contexts.json'), JSON.stringify(sizes));
+fs.writeFileSync(path.join(D, 'projects/Weather App/CLAUDE.md'), '# Weather App\n\n## Overview\nShows the forecast for a saved place.\n\n## Commands\n- `npm test`\n');
+fs.writeFileSync(path.join(D, 'projects/demo/a.txt'), 'hi');
+fs.writeFileSync(path.join(D, 'CLAUDE.md'), '# Global notes\n\n- Keep answers short.\n');
+const cfg = {
+  port: 8899, accessToken: 'test-login-only', ownerName: 'Sam', users: [{ id: 'alex', name: 'Alex', token: 'test-login-for-alex' }], projectsRoot: path.join(D, 'projects'), claudeMdPath: path.join(D, 'CLAUDE.md'), model: 'qwen4-35b',
+  basalt: { id: 'qwen4-35b', models: Object.keys(sizes), exe: process.execPath, config: path.join(D, 'm/c.json'), port: 8898 },
+};
+if (process.platform !== 'win32') {
+  // llama-server is started as one program, so the stand-in gets a small wrapper.
+  const sh = path.join(D, 'm/llama-server');
+  fs.writeFileSync(sh, `#!/bin/sh\nexec "${process.execPath}" "${path.join(D, 'm/serve')}" "$@"\n`, { mode: 0o755 });
+  cfg.secondModel = { enabled: true, id: 'small-9b', gpu: '6800 XT', port: 8896, server: sh, model: path.join(D, 'm/c.json'), context: 65536 };
+}
+fs.writeFileSync(path.join(D, 'bridge/config.json'), JSON.stringify(cfg));
+const bridge = spawn(process.execPath, [path.join(D, 'bridge/server.js')], { stdio: 'inherit' });
+process.on('exit', () => bridge.kill());
+bridge.on('exit', (c) => { console.log('bridge exit', c); process.exit(1); });
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { bridge.kill(); process.exit(); });
+
+const api = async (p, body, method = body ? 'POST' : 'GET', headers = H) => {
+  const r = await fetch(BASE + p, { method, headers, body: body && JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${method} ${p}: ${r.status} ${j.error && (j.error.message || j.error)}`);
+  return j;
+};
+for (let i = 0; ; i++) { try { await api('/api/status'); break; } catch (e) { if (i > 60) throw e; await sleep(500); } }
+
+// ---- a computer for Codepad that acts out a small job
+const root = path.join(D, 'projects');
+await api('/api/hosts/testpc/register', { bootId: 'b1', name: 'TestPC', os: 'test', roots: [root], folders: ['demo', 'Weather App'].map((n) => path.join(root, n)), managed: true });
+const waiting = new Map(), stopped = new Set();
+const send = (chatId, ...events) => api('/api/hosts/testpc/events', { events: events.map((e) => ({ chatId, ...e })) });
+async function job(c) {
+  const id = c.chatId, seen = (n) => send(id, { type: 'ctx_usage', used: n, context: 524288 }), t0 = Date.now();
+  stopped.delete(id);
+  const say = async (text, kind = 'text', wait = 14) => { await send(id, { type: 'block_start', kind }); for (const t of text.match(/[\s\S]{1,14}/g)) { if (stopped.has(id)) return; await send(id, { type: 'delta', text: t }); await sleep(wait); } };
+  const tool = async (toolId, name, input, result, ok = true) => { await send(id, { type: 'tool_use', toolId, name, input }); await sleep(260); await send(id, { type: 'tool_result', toolId, ok, result }); };
+  const end = (text = '') => send(id, { type: 'result', subtype: 'success', turns: 6, durationMs: Date.now() - t0, isError: false, text, stats: { output: 512, tps: 104.2, genSeconds: 4.9 } });
+  await send(id, { type: 'session', sessionId: 's-' + id }, { type: 'gen', phase: 'read', waited: 1 });
+  if (c.content.startsWith('/compact')) { await sleep(700); await send(id, { type: 'compacted', before: 42000, after: 3000, context: 524288 }); return end(); }
+  await sleep(500);
+  if (c.content.includes('short')) { await say('Nothing to change here.'); await seen(21000); return end(); }
+  await send(id, { type: 'gen', phase: 'write', tokens: 60, thinking: true, tps: 101 });
+  await say('The limiter should sit in front of the routes. First find where requests come in, then check what the tests expect.', 'thinking', 8);
+  await say("I'll look at how requests come in first.");
+  await tool('t1', 'Glob', { pattern: '**/*.js' }, 'server.js\nlimits.js\ntest/limits.test.js');
+  await tool('t2', 'Read', { file_path: path.join(c.cwd, 'server.js') }, Array.from({ length: 400 }, (_, i) => `${i + 1}  const line${i} = ${i};`).join('\n'));
+  await tool('t3', 'Read', { file_path: 'missing.js' }, 'File does not exist.', false);
+  await seen(24500);
+  await say('The routes start in `server.js`. The checks come next.', 'thinking', 8);
+  const requestId = 'p' + Date.now(), input = { command: 'npm test -- --all', description: 'Run the tests' };
+  if (c.permissionMode !== 'allowAll') {
+    await send(id, { type: 'permission_request', requestId, toolName: 'Bash', input });
+    const a = await new Promise((r) => waiting.set(id, { requestId, r }));
+    waiting.delete(id);
+    if (!a) return;
+    await send(id, { type: 'permission_resolved', requestId, allow: a.allow, always: a.always });
+    if (!a.allow) { await say("All right, I won't run the tests."); await seen(25100); return end(); }
+  }
+  await tool('t4', 'Bash', input, 'ok 1 - lets a burst through\nok 2 - refuses the 21st request\n\n2 passing');
+  await say(fs.readFileSync(path.join(HERE, 'showcase.md'), 'utf8'), 'text', 9);
+  await seen(27300);
+  if (!stopped.has(id)) await end();
+}
+async function listen() {
+  const r = await fetch(BASE + '/api/hosts/testpc/commands', { headers: H });
+  let buf = '';
+  for await (const part of r.body.pipeThrough(new TextDecoderStream())) {
+    buf += part;
+    for (let i; (i = buf.indexOf('\n\n')) >= 0; buf = buf.slice(i + 2)) {
+      const line = buf.slice(0, i).split('\n').find((l) => l.startsWith('data:'));
+      if (!line) continue;
+      const c = JSON.parse(line.slice(5));
+      if (c.type === 'message') job(c).catch((e) => console.log('job', e.message));
+      else if (c.type === 'permission') waiting.get(c.chatId)?.r(c);
+      else if (c.type === 'interrupt') { stopped.add(c.chatId); waiting.get(c.chatId)?.r(null); send(c.chatId, { type: 'result', subtype: 'success', turns: 2, durationMs: 3000, isError: false }); }
+      else if (c.type === 'aside') sleep(900).then(() => send(c.chatId, { type: 'aside', asideId: c.asideId, text: 'It is in `server.js`, line 40.' }));
+      else if (c.type === 'rewind') send(c.chatId, { type: 'rewind_point', requestId: c.requestId, point: 'start' });
+    }
+  }
+}
+listen().then(() => console.log('host stream ended'), (e) => console.log('host', e.message));
+await sleep(500);
+
+// ---- a few chats to start with
+const idle = async (id) => { for (let i = 0; i < 240; i++) { const c = await api('/api/chats/' + id); if (!c.run) return c; await sleep(250); } throw new Error('still running: ' + id); };
+async function chat(title, body, headers, ...texts) {
+  const c = await api('/api/chats', body, 'POST', headers);
+  for (const t of texts) { await api(`/api/chats/${c.id}/messages`, { content: t }, 'POST', headers); await idle(c.id); }
+  await api('/api/chats/' + c.id, { title }, 'PATCH', headers);
+  return c.id;
+}
+await chat('Rate limiter', {}, H, 'Write a rate limiter for the bridge, fast please');
+await chat('Forecast page', { project: 'Weather App' }, H, 'Explain the forecast page');
+await chat("Alex's trip", {}, { ...H, Authorization: 'Bearer test-login-for-alex' }, 'Plan a weekend trip');
+const long = await chat('Long chat', {}, H, ...Array.from({ length: 12 }, (_, i) => `Fast showcase number ${i + 1}: write the limiter again`));
+await idle(long);
+fs.writeFileSync(path.join(D, 'ready'), 'yes');
+console.log('READY');

@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=1600, initial-scale=1, user-scalable=no">
+<link rel="stylesheet" href="katex.min.css">
+<script src="katex.min.js"></script>
+<style>
+html, body { margin: 0; background: transparent; }
+body { color: #000; }
+.f { position: absolute; left: 8px; white-space: nowrap; line-height: normal; }
+.f .katex { font-size: 1em; white-space: nowrap; }
+.f .katex-display { margin: 0; display: inline-block; }
+.f .b { display: inline-block; width: 0; height: 0; }
+</style></head><body><script>
+// Lays out formulas under each other and says where each one is (used by MathStore.swift).
+async function draw(items, size) {
+  document.body.textContent = '';
+  document.body.style.fontSize = size + 'px';
+  const made = items.map((x) => {
+    const e = document.createElement('div');
+    e.className = 'f';
+    let ok = true;
+    try { e.innerHTML = katex.renderToString(x.tex, { displayMode: !!x.display, strict: 'ignore', trust: false, maxSize: 50, maxExpand: 500, output: 'html' }); }
+    catch { ok = false; }
+    e.append(Object.assign(document.createElement('span'), { className: 'b' }));
+    document.body.append(e);
+    return { e, ok };
+  });
+  await document.fonts.ready;
+  let y = 8;
+  for (const m of made) { m.e.style.top = y + 'px'; y += Math.ceil(m.e.getBoundingClientRect().height) + 12; }
+  await document.fonts.ready;
+  await new Promise((r) => setTimeout(r, 0));
+  return made.map(({ e, ok }) => {
+    if (!ok) return { ok: false };
+    const k = e.querySelector('.katex-html') || e;
+    const base = e.querySelector('.b').getBoundingClientRect().bottom;
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const x of [k, ...k.querySelectorAll('*')]) {
+      const c = x.getBoundingClientRect();
+      if (!c.width || !c.height || x.classList.contains('strut') || x.classList.contains('pstrut') || x.closest('.svg-align, .hide-tail')) continue;
+      l = Math.min(l, c.left); t = Math.min(t, c.top); r = Math.max(r, c.right); b = Math.max(b, c.bottom);
+    }
+    const f = e.getBoundingClientRect();
+    l = Math.min(l, f.left); r = Math.max(r, f.right); t = Math.max(t, f.top - 4); b = Math.min(b, f.bottom + 4);
+    return { ok: true, x: l, y: t, w: r - l, h: b - t, depth: Math.max(0, b - base) };
+  });
+}
+</script></body></html>

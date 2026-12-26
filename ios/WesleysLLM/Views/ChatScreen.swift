@@ -1,0 +1,239 @@
+import SwiftUI
+
+struct ChatScreen: View {
+    @Environment(Store.self) private var store
+    let wide: Bool
+    @Binding var frames: [Menu: CGRect]
+    var body: some View {
+        VStack(spacing: 0) {
+            HeaderView(wide: wide, frames: $frames)
+            Conversation(frames: $frames)
+            Composer()
+        }
+    }
+}
+
+struct HeaderView: View {
+    @Environment(Store.self) private var store
+    let wide: Bool
+    @Binding var frames: [Menu: CGRect]
+    @State private var glow = false
+    var body: some View {
+        VStack(spacing: 8) {
+            if wide {
+                HStack(spacing: 10) {
+                    Text("Wesley's Local LLM").font(.g(16, 600)).foregroundStyle(C.text)
+                    project.frame(maxWidth: 240); model.frame(maxWidth: 300); Spacer(); buttons
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button { Haptic.tap(); UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil); withAnimation(Move.soft) { store.sideOpen = true } } label: {
+                        Image(systemName: "line.3.horizontal").font(.system(size: 18, weight: .medium)).foregroundStyle(C.muted).frame(width: 42, height: 40).contentShape(Rectangle())
+                            .overlay(alignment: .topTrailing) { if unseen { Dot(kind: "approval", size: 6).offset(x: -4, y: 6) } }
+                    }
+                    .buttonStyle(Press()).accessibilityLabel("Show chats").accessibilityIdentifier("chats")
+                    project
+                }
+                HStack(spacing: 8) { model; buttons }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background { ZStack { Rectangle().fill(.ultraThinMaterial); C.panel.opacity(0.55) }.ignoresSafeArea(edges: .top) }
+        .overlay(alignment: .bottom) { Rectangle().fill(C.border).frame(height: 1) }
+        .overlay(alignment: .bottom) { if !store.opening.isEmpty { Sweep() } }
+        .zIndex(2)
+        .onChange(of: store.notesFlash) { withAnimation(Move.pop) { glow = true }; Task { try? await Task.sleep(for: .seconds(1.6)); withAnimation(.easeOut(duration: 0.6)) { glow = false } } }
+    }
+    // Something in another chat waits for your approval.
+    private var unseen: Bool { store.list.contains { $0.waiting > 0 && $0.id != store.chat?.id } }
+
+    private var project: some View {
+        Button { Haptic.tap(); withAnimation(Move.pop) { store.menu = store.menu == .project ? nil : .project } } label: {
+            HStack(spacing: 8) {
+                Image(systemName: store.project.isEmpty ? "bubble.left" : "folder").font(.system(size: 14, weight: .medium)).foregroundStyle(C.accent).contentTransition(.symbolEffect(.replace))
+                Text(store.project.isEmpty ? Store.general : store.project).font(.g(15, 550)).foregroundStyle(C.text).lineLimit(1).contentTransition(.opacity).id(store.project).transition(.push(from: .bottom).combined(with: .opacity))
+                Spacer(minLength: 0)
+                chevron(.project)
+            }
+            .padding(.horizontal, 12).frame(minHeight: 40).clipped()
+            .background(C.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(store.menu == .project ? C.borderStrong.mixed(C.accent, 0.4) : C.borderStrong))
+        }
+        .buttonStyle(Press(scale: 0.98)).modifier(Anchor(menu: .project, frames: $frames)).accessibilityIdentifier("project")
+        .accessibilityLabel(store.project.isEmpty ? Store.general : "Project: \(store.project)")
+    }
+    private var model: some View {
+        let c = store.chip
+        return Button { Haptic.tap(); store.openModelMenu() } label: {
+            HStack(spacing: 9) {
+                Dot(kind: c.kind)
+                Text(c.text).font(.g(13, 500)).foregroundStyle(C.muted).lineLimit(1).contentTransition(.opacity).id(c.text).transition(.push(from: .bottom).combined(with: .opacity))
+                Spacer(minLength: 0)
+                chevron(.model)
+            }
+            .padding(.leading, 13).padding(.trailing, 12).frame(minHeight: 38).clipped()
+            .background(C.chip, in: Capsule()).overlay(Capsule().strokeBorder(store.menu == .model ? C.borderStrong.mixed(C.accent, 0.4) : C.border))
+        }
+        .animation(Move.snap, value: c.text)
+        .buttonStyle(Press(scale: 0.98)).modifier(Anchor(menu: .model, frames: $frames)).accessibilityIdentifier("model").accessibilityLabel("Model: \(c.text)")
+    }
+    private var buttons: some View {
+        HStack(spacing: 2) {
+            Button { Haptic.tap(); store.sheet = .notes } label: {
+                Image(systemName: "doc.text").font(.system(size: 17)).foregroundStyle(glow ? C.accent : C.muted).frame(width: 42, height: 38).contentShape(Rectangle())
+                    .background { Circle().fill(C.accent.opacity(glow ? 0.25 : 0)).scaleEffect(glow ? 1.1 : 0.4) }
+                    .symbolEffect(.bounce, value: store.notesFlash)
+            }
+            .buttonStyle(Press()).accessibilityLabel("Project notes").accessibilityIdentifier("notes")
+            Button { Haptic.tap(); store.sheet = .settings } label: { Image(systemName: "slider.horizontal.3").font(.system(size: 17)).foregroundStyle(C.muted).frame(width: 42, height: 38).contentShape(Rectangle()) }
+                .buttonStyle(Press()).accessibilityLabel("Settings").accessibilityIdentifier("settings")
+        }
+    }
+    private func chevron(_ m: Menu) -> some View {
+        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(C.muted).rotationEffect(.degrees(store.menu == m ? 180 : 0)).animation(Move.snap, value: store.menu)
+    }
+}
+
+// Tells the menus where their button is.
+struct Anchor: ViewModifier {
+    let menu: Menu
+    @Binding var frames: [Menu: CGRect]
+    func body(content: Content) -> some View { content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("root")) } action: { frames[menu] = $0 } }
+}
+
+// A line running along the top while another chat loads.
+struct Sweep: View {
+    @State private var on = false
+    var body: some View {
+        GeometryReader { g in
+            LinearGradient(colors: [.clear, C.accent, C.accent2, .clear], startPoint: .leading, endPoint: .trailing).frame(width: g.size.width * 0.34)
+                .offset(x: on ? g.size.width : -g.size.width * 0.34)
+        }
+        .frame(height: 2).clipped()
+        .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { on = true } }
+        .transition(.opacity)
+    }
+}
+
+// One line of the conversation. Codepad replies are split into their steps, so even a session with
+// hundreds of them only draws what's on screen.
+enum Row: Identifiable {
+    case bar, codeWelcome, welcome, message(Message), step(Message, Block, joined: Bool), end(Message), undo
+    var id: String {
+        switch self {
+        case .bar: "bar"
+        case .codeWelcome: "codeWelcome"
+        case .welcome: "welcome"
+        case .message(let m): m.id
+        case .step(_, let b, _): b.id.uuidString
+        case .end(let m): m.id + "-end"
+        case .undo: "undo"
+        }
+    }
+}
+
+struct Conversation: View {
+    @Environment(Store.self) private var store
+    @Binding var frames: [Menu: CGRect]
+    @State private var place = ScrollPosition(edge: .bottom)
+    @State private var stick = true // following the end
+    @State private var away = false // far from the end
+    @State private var touching = false
+    @State private var lastTop: CGFloat = 0
+
+    private struct Spot: Equatable { var top: CGFloat, below: CGFloat, height: CGFloat, view: CGFloat }
+
+    private var rows: [Row] {
+        var out: [Row] = []
+        if store.isCode { out.append(.bar); if store.messages.isEmpty { out.append(.codeWelcome) } } else if store.messages.isEmpty { out.append(.welcome) }
+        for m in store.messages {
+            guard let blocks = m.blocks else { out.append(.message(m)); continue }
+            let shown = blocks.filter { $0.kind != .thinking && !($0.kind == .text && $0.text.trimmed.isEmpty && !store.isStreaming(m)) }
+            for (i, b) in shown.enumerated() { out.append(.step(m, b, joined: b.kind == .tool && i + 1 < shown.count && shown[i + 1].kind == .tool)) }
+            out.append(.end(m))
+        }
+        if store.chat?.rewound != nil { out.append(.undo) }
+        return out
+    }
+
+    var body: some View {
+        let can = store.rewindable
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(rows) { r in
+                    row(r, can).frame(maxWidth: 800).frame(maxWidth: .infinity)
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
+                }
+            }
+            .padding(.horizontal, 14).padding(.top, 20).padding(.bottom, 14)
+            .id(store.chat?.id ?? "new")
+        }
+        .scrollPosition($place)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(store.messages.isEmpty ? .center : .top, for: .alignment)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: Spot.self) { g in
+            Spot(top: g.contentOffset.y, below: g.contentSize.height - g.contentOffset.y - g.containerSize.height + g.contentInsets.bottom, height: g.contentSize.height, view: g.containerSize.height)
+        } action: { old, new in
+            if touching {
+                if new.top < old.top - 1, new.below > 24 { stick = false } // moved up
+                if new.below <= 64, new.top >= old.top { stick = true }
+            }
+            if stick, !touching, new.height != old.height || new.view != old.view, new.below > 1 { toEnd(new.height > old.height && store.running) }
+            let far = new.below > 200
+            if far != away { withAnimation(Move.snap) { away = far } }
+        }
+        .onScrollPhaseChange { _, p in touching = p == .interacting || p == .decelerating || p == .tracking }
+        .onChange(of: store.scrollTick) { stick = true; toEnd(true) }
+        .onChange(of: store.chat?.id) { stick = true; place = ScrollPosition(edge: .bottom) }
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 16)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22)
+            }
+        }
+        .opacity(store.opening.isEmpty ? 1 : 0.5)
+        .overlay(alignment: .bottom) {
+            if away, !store.messages.isEmpty {
+                Button { Haptic.tap(); stick = true; toEnd(true, slow: true) } label: {
+                    HStack(spacing: 7) {
+                        if store.running { Dot(kind: "running", size: 7) }
+                        Text("Latest"); Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold))
+                    }
+                    .font(.g(13, 550)).foregroundStyle(C.text).padding(.horizontal, 16).frame(minHeight: 36)
+                    .background(.regularMaterial, in: Capsule()).overlay(Capsule().strokeBorder(C.borderStrong)).shadow(color: C.shadow, radius: 14, y: 6)
+                }
+                .buttonStyle(Press()).padding(.bottom, 12).accessibilityIdentifier("latest")
+                .transition(.scale(scale: 0.7, anchor: .bottom).combined(with: .opacity))
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func toEnd(_ glide: Bool, slow: Bool = false) {
+        if glide, !Move.calm { withAnimation(slow ? .spring(response: 0.5, dampingFraction: 0.9) : .smooth(duration: 0.28)) { place.scrollTo(edge: .bottom) } } else { place.scrollTo(edge: .bottom) }
+    }
+
+    @ViewBuilder private func row(_ r: Row, _ can: Set<String>) -> some View {
+        switch r {
+        case .bar: SessionBar(frames: $frames).padding(.bottom, 22)
+        case .codeWelcome: CodeWelcome()
+        case .welcome: Welcome()
+        case .undo: UndoRow().padding(.bottom, 20)
+        case .step(let m, let b, let joined): StepRow(m: m, b: b, joined: joined).opacity(m.archived ? 0.45 : 1)
+        case .end(let m): ReplyEnd(m: m).padding(.bottom, 28).opacity(m.archived ? 0.45 : 1)
+        case .message(let m):
+            Group {
+                switch m.role {
+                case "user": UserRow(m: m, canRewind: can.contains(m.id))
+                case "summary": SummaryRow(m: m)
+                case "aside": AsideRow(m: m)
+                case "assistant": ReplyRow(m: m)
+                default: InfoRow(m: m)
+                }
+            }
+            .padding(.bottom, 28).opacity(m.archived ? 0.45 : 1)
+        }
+    }
+}

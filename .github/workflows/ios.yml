@@ -1,0 +1,70 @@
+name: iOS app
+# Builds the app for iPhone and tests it in a simulator against the real bridge, with a stand-in
+# model and a stand-in computer (ios/standin). Nothing here is signed: Sideloadly or AltStore signs
+# the .ipa with your own Apple ID when it installs it.
+on:
+  push:
+    branches: [ios-app]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  METAL: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: eval "$METAL"
+      - name: Build for iPhone
+        run: |
+          set -o pipefail
+          cd ios
+          xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath /tmp/dd \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tee /tmp/build.log | grep -E "error:|warning: .*(deprecated|never)|BUILD" || { grep -E "error|FAILED" /tmp/build.log | head -60; exit 1; }
+      - name: Make the .ipa
+        run: |
+          mkdir -p /tmp/ipa/Payload && cp -R /tmp/dd/Build/Products/Release-iphoneos/WesleysLLM.app /tmp/ipa/Payload/
+          cd /tmp/ipa && zip -qry WesleysLLM.ipa Payload && ls -la WesleysLLM.ipa && ls Payload/WesleysLLM.app
+      - uses: actions/upload-artifact@v4
+        with: { name: ipa, path: /tmp/ipa/WesleysLLM.ipa, retention-days: 30 }
+  test:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: phone, device: 'iPhone 17 Pro', only: '' }
+          - { name: ipad, device: 'iPad Pro 13-inch (M5)', only: '-only-testing:UITests/PadTests' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: eval "$METAL"
+      - name: Start the stand-in bridge
+        run: nohup node ios/standin/rig.mjs > /tmp/rig.log 2>&1 &
+      - name: Build
+        run: |
+          cd ios && xcrun simctl list devices available | grep -E "iPhone|iPad" | head -20
+          set -o pipefail
+          xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO build-for-testing | tee /tmp/build.log | grep -E "error:|BUILD" || { grep -E "error|FAILED" /tmp/build.log | head -60; exit 1; }
+      - name: Test
+        run: |
+          for i in $(seq 90); do grep -q READY /tmp/rig.log && break; sleep 1; done; tail -3 /tmp/rig.log
+          cd ios && set -o pipefail
+          xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult ${{ matrix.only }} ${{ matrix.name == 'phone' && '-skip-testing:UITests/PadTests' || '' }} test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
+      - name: Collect screenshots
+        if: always()
+        run: |
+          mkdir -p /tmp/shots && xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/shots || true
+          cp /tmp/rig.log /tmp/shots/ || true; grep -vE "^\s*$" /tmp/test.log | tail -400 > /tmp/shots/test.log || true
+          cp ~/Library/Logs/DiagnosticReports/WesleysLLM* /tmp/shots/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'shots-${{ matrix.name }}', path: /tmp/shots, retention-days: 5 }

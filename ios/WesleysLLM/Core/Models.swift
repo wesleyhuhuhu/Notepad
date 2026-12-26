@@ -1,0 +1,389 @@
+import SwiftUI
+
+struct ModelInfo: Identifiable, Equatable {
+    let id: String
+    var loaded: Bool?
+    var vision: Bool?
+    var context: Double?
+    var maxContext: Double?
+    var second: String? // set for the model on the other graphics card; "off" when unloaded by hand
+    var gpu: String?
+    var note: String?
+    var size: Double? { context ?? maxContext }
+    init(_ j: J) {
+        id = j.str("id") ?? ""
+        loaded = j.flag("loaded")
+        vision = j.flag("vision")
+        context = j.dbl("context").flatMap { $0 > 0 ? $0 : nil }
+        maxContext = j.dbl("maxContext").flatMap { $0 > 0 ? $0 : nil }
+        second = j.str("second") ?? (j.flag("second") == true ? "on" : nil)
+        gpu = j.str("gpu"); note = j.str("note")
+    }
+}
+
+struct SecondModel: Equatable {
+    var id: String, gpu: String?, context: Double?, mode: String?, state: String?, error: String?, idleMinutes: Int
+    init(_ j: J) {
+        id = j.str("id") ?? ""; gpu = j.str("gpu"); context = j.dbl("context"); mode = j.str("mode"); state = j.str("state")
+        error = j.str("error"); idleMinutes = j.int("idleMinutes") ?? 0
+    }
+}
+
+struct Person: Identifiable, Equatable {
+    let id: String, name: String, admin: Bool
+    init(_ j: J) { id = j.str("id") ?? ""; name = j.str("name") ?? ""; admin = j.flag("admin") ?? false }
+}
+
+struct Status {
+    var reachable = false, models: [ModelInfo] = [], defaultModel = "", allowModelEdits = true, allowCodeReading = true, autoCompact = true, compactAt = 0.0
+    var projectsRoot = "", second: SecondModel?, loading = "", user: Person?, users: [Person] = []
+    init(_ j: J) {
+        let server = j.obj("modelServer") ?? j.obj("lmStudio") ?? [:]
+        reachable = server.flag("reachable") ?? false
+        models = server.list("models").map(ModelInfo.init)
+        defaultModel = j.str("defaultModel") ?? ""
+        allowModelEdits = j.flag("allowModelEdits") ?? false
+        allowCodeReading = j.flag("allowCodeReading") ?? false
+        autoCompact = j.flag("autoCompact") ?? false
+        compactAt = j.dbl("compactAt") ?? 0
+        projectsRoot = j.str("projectsRoot") ?? ""
+        second = j.obj("secondModel").map(SecondModel.init)
+        let basalt = j.obj("basalt")
+        loading = j.str("loading") ?? (basalt?.str("state") == "loading" ? basalt?.str("id") ?? "" : "")
+        user = j.obj("user").map(Person.init)
+        users = j.list("users").map(Person.init)
+    }
+}
+
+struct Project: Identifiable, Equatable {
+    var id: String { name }
+    let name: String
+    var hasNotes: Bool
+}
+
+struct Host: Identifiable, Equatable {
+    let id: String, name: String, online: Bool, managed: Bool, terminal: Bool, roots: [String], folders: [String]
+    init(_ j: J) {
+        id = j.str("id") ?? ""; name = j.str("name") ?? ""; online = j.flag("online") ?? false; managed = j.flag("managed") ?? false
+        terminal = j.flag("terminal") ?? false; roots = j.strs("roots"); folders = j.strs("folders")
+    }
+}
+
+struct Summary: Identifiable, Equatable {
+    let id: String
+    var owner: String?, kind: String?, title: String?, project: String?, updatedAt: Double, state: String
+    var lastState: String?, lastAt: Double, host: String?, cwd: String?, waiting: Int, origin: String?
+    var isCode: Bool { kind == "code" }
+    var isTerminal: Bool { origin == "terminal" }
+    init(_ j: J) {
+        id = j.str("id") ?? ""; owner = j.str("owner"); kind = j.str("kind"); title = j.str("title"); project = j.str("project")
+        updatedAt = j.dbl("updatedAt") ?? 0; state = j.str("state") ?? "idle"
+        let last = j.obj("lastRun")
+        lastState = last?.str("state"); lastAt = last?.dbl("at") ?? 0
+        host = j.str("host"); cwd = j.str("cwd"); waiting = j.int("waiting") ?? 0; origin = j.str("origin")
+    }
+}
+
+struct Stats: Equatable {
+    var tokens = 0.0, thinking = 0.0, tps: Double?, ttft: Double?, prompt = 0.0, rounds = 0
+    init?(_ j: J?) {
+        guard let j else { return nil }
+        tokens = j.dbl("tokens") ?? 0; thinking = j.dbl("thinking") ?? 0; tps = j.dbl("tps"); ttft = j.dbl("ttft"); prompt = j.dbl("prompt") ?? 0; rounds = j.int("rounds") ?? 0
+    }
+}
+
+struct Gen: Equatable {
+    var phase = "", prompt = 0.0, waited = 0.0, tps = 0.0, tokens = 0.0, thinking = 0.0, quiet = 0.0
+    init(_ j: J) {
+        phase = j.str("phase") ?? ""; prompt = j.dbl("prompt") ?? 0; waited = j.dbl("waited") ?? 0; tps = j.dbl("tps") ?? 0
+        tokens = j.dbl("tokens") ?? 0; thinking = j.dbl("thinking") ?? 0; quiet = j.dbl("quiet") ?? 0
+    }
+}
+
+struct Attached: Identifiable, Equatable {
+    let id = UUID()
+    let kind: String, name: String, thumb: UIImage?, frames: Int
+    init(_ j: J) {
+        kind = j.str("kind") ?? "image"; name = j.str("name") ?? ""; frames = j.int("frames") ?? 0
+        thumb = j.str("thumb").flatMap { UIImage.fromDataURL($0) }
+    }
+}
+
+extension UIImage {
+    static func fromDataURL(_ s: String) -> UIImage? {
+        guard s.hasPrefix("data:"), let comma = s.firstIndex(of: ","), let d = Data(base64Encoded: String(s[s.index(after: comma)...]), options: .ignoreUnknownCharacters) else { return nil }
+        return UIImage(data: d)
+    }
+}
+
+struct ToolCall: Identifiable, Equatable {
+    let id: String
+    var name: String, scope = "", path = "", query = "", url = "", site = "", start: Int?, end: Int?, ok: Bool?, result = ""
+    init(id: String, name: String, args: J?) {
+        self.id = id; self.name = name
+        let a = args ?? [:]
+        scope = a.str("scope") ?? ""; path = a.str("path") ?? ""; query = a.str("query") ?? ""; url = a.str("url") ?? ""; site = a.str("site") ?? ""
+        start = a.int("start_line"); end = a.int("end_line")
+    }
+    var label: String {
+        let notes = scope == "global" ? "global notes" : "project notes"
+        switch name {
+        case "read_claude_md": return "Read " + notes
+        case "append_to_claude_md": return "Added to " + notes
+        case "replace_in_claude_md": return "Edited " + notes
+        case "write_claude_md": return "Wrote " + notes
+        case "list_project_files": return "Listed " + (path.isEmpty ? "project files" : path)
+        case "search_project": return "Searched for \"\(query)\"" + (path.isEmpty ? "" : " in " + path)
+        case "web_search": return "Searched the web for \"\(query)\"" + (site.isEmpty ? "" : " on " + site)
+        case "web_fetch":
+            guard let u = URL(string: url), let h = u.host() else { return "Read a web page" }
+            return "Read " + h + (u.path().count > 1 ? String(u.path().prefix(40)) : "")
+        case "read_project_file":
+            let range = start != nil || end != nil ? " (lines \(start ?? 1)–\(end.map(String.init) ?? "end"))" : ""
+            return "Read " + (path.isEmpty ? "a file" : path) + range
+        default: return name
+        }
+    }
+}
+
+// A part of a Codepad reply: text, thinking, a step, or an approval.
+@MainActor @Observable final class Block: Identifiable {
+    enum Kind: String { case text, thinking, tool, permission }
+    let id = UUID()
+    let kind: Kind
+    var text = ""
+    // steps
+    var toolId = "", name = "", input: J?, rawInput = "", ok: Bool?, result: String?
+    var open = false
+    // approvals
+    var requestId = "", blockedPath: String?, state = "", always = false, answering = false
+    @ObservationIgnored let body = BodyModel()
+
+    init(_ kind: Kind, text: String = "") { self.kind = kind; self.text = text }
+
+    static func of(_ j: J) -> Block? {
+        guard let k = j.str("type").flatMap(Kind.init) else { return nil }
+        let b = Block(k, text: j.str("text") ?? "")
+        b.toolId = j.str("id") ?? ""
+        b.name = j.str("name") ?? j.str("toolName") ?? ""
+        b.take(input: j["input"])
+        b.ok = j.flag("ok")
+        b.result = j.has("result") ? Block.words(j["result"]) : nil
+        b.requestId = j.str("requestId") ?? ""
+        b.blockedPath = j.str("blockedPath")
+        b.state = j.str("state") ?? ""
+        b.always = j.flag("always") ?? false
+        return b
+    }
+    static func words(_ v: Any?) -> String {
+        if let s = v as? String { return s }
+        guard let v, !(v is NSNull), JSONSerialization.isValidJSONObject(v), let d = try? JSONSerialization.data(withJSONObject: v, options: [.prettyPrinted, .withoutEscapingSlashes]) else { return "" }
+        return String(decoding: d, as: UTF8.self)
+    }
+    func take(input v: Any?) {
+        if let o = v as? J { input = o } else if let s = v as? String {
+            rawInput = s
+            input = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? J
+        }
+    }
+
+    var line: String {
+        let a = input ?? [:]
+        switch name {
+        case "Bash": return "$ " + (a.str("command") ?? "")
+        case "Read", "Write", "Edit": return name + " " + (a.str("file_path") ?? "")
+        case "Glob", "Grep": return name + " " + (a.str("pattern") ?? "") + (a.str("path").map { " in " + $0 } ?? "")
+        case "WebFetch": return "WebFetch " + (a.str("url") ?? "")
+        case "WebSearch": return "WebSearch \"" + (a.str("query") ?? "") + "\""
+        default: return name
+        }
+    }
+    var icon: String {
+        switch name {
+        case "Bash": return "terminal"
+        case "Read": return "doc.text"
+        case "Write", "Edit", "NotebookEdit": return "pencil"
+        case "Glob", "Grep": return "magnifyingglass"
+        case "WebFetch", "WebSearch": return "globe"
+        default: return "ellipsis"
+        }
+    }
+    // What an approval card shows: the command, or the file and the change.
+    var detail: String {
+        guard let a = input else { return rawInput }
+        var s: String
+        switch name {
+        case "Bash": s = (a.str("command") ?? "") + (a.str("description").map { "\n\n# " + $0 } ?? "")
+        case "Write": s = (a.str("file_path") ?? "") + "\n\n" + String((a.str("content") ?? "").prefix(3000))
+        case "Edit": s = (a.str("file_path") ?? "") + "\n\n- " + String((a.str("old_string") ?? "").prefix(1500)) + "\n+ " + String((a.str("new_string") ?? "").prefix(1500))
+        default: s = Block.words(a)
+        }
+        if let blockedPath { s += "\n\n(outside the session folder: \(blockedPath))" }
+        return s
+    }
+    var question: String {
+        ["Bash": "Run this command?", "Write": "Create or overwrite this file?", "Edit": "Make this change?", "WebFetch": "Open this web page?", "WebSearch": "Search the web?"][name] ?? "Use \(name)?"
+    }
+}
+
+struct TurnResult: Equatable {
+    var turns = 0, durationMs = 0.0, isError = false, stopped = false, stats: Stats?
+    init(_ j: J) {
+        turns = j.int("turns") ?? 0; durationMs = j.dbl("durationMs") ?? 0; isError = j.flag("isError") ?? false; stopped = j.flag("stopped") ?? false; stats = Stats(j.obj("stats"))
+    }
+}
+
+@MainActor @Observable final class Message: Identifiable {
+    let id: String
+    let role: String
+    let at: Double?
+    var content = "", archived = false, notice = "", error = "", reasoning = ""
+    var tools: [ToolCall] = []
+    var blocks: [Block]?
+    var gen: Gen?, stats: Stats?, result: TurnResult?
+    var usageUsed: Double?, usageContext: Double?, usagePeak = 0.0
+    var ctxEstimate: Double?, ctxContext: Double?
+    var ctxUsed: Double?, ctxSize: Double?, ctxApprox = false // a Codepad reply's
+    let attachments: [Attached]
+    // summaries
+    let auto: Bool, count: Int, tokensBefore: Double, tokensAfter: Double, progressSaved: Bool, compacted: Bool
+    // side questions
+    let question: String
+    var state = "", seconds: Double?, waits = false
+    // only on this phone
+    var thoughtsOpen = false, summaryOpen = false, fresh = false, leaving = false
+    let local: Bool
+    @ObservationIgnored let body = BodyModel()
+
+    init(_ j: J, local: Bool = false) {
+        id = j.str("id") ?? UUID().uuidString
+        role = j.str("role") ?? "info"
+        at = j.dbl("at")
+        content = j.str("content") ?? ""
+        archived = j.flag("archived") ?? false
+        notice = j.str("notice") ?? ""
+        error = j.str("error") ?? ""
+        reasoning = j.str("reasoning") ?? ""
+        tools = j.list("tools").map { t in
+            var c = ToolCall(id: t.str("id") ?? UUID().uuidString, name: t.str("name") ?? "", args: t.obj("args"))
+            c.ok = t.flag("ok"); c.result = Block.words(t["result"])
+            return c
+        }
+        blocks = (j["blocks"] as? [Any])?.compactMap { ($0 as? J).flatMap(Block.of) }
+        stats = Stats(j.obj("stats"))
+        result = j.obj("result").map(TurnResult.init)
+        attachments = j.list("attachments").map(Attached.init)
+        auto = j.flag("auto") ?? false; count = j.int("count") ?? 0
+        tokensBefore = j.dbl("tokensBefore") ?? 0; tokensAfter = j.dbl("tokensAfter") ?? 0
+        progressSaved = j.flag("progressSaved") ?? false; compacted = j.flag("compacted") ?? false
+        question = j.str("question") ?? ""
+        state = j.str("state") ?? ""; seconds = j.dbl("seconds"); waits = j.flag("waits") ?? false
+        self.local = local
+        if role == "summary" { ctxContext = j.dbl("context") } else { ctxEstimate = j.dbl("ctxEstimate"); ctxContext = j.dbl("ctxContext") }
+        take(usage: j.obj("usage"))
+        take(ctx: j.obj("ctx"))
+    }
+    func take(usage u: J?) {
+        guard let u else { return }
+        usageUsed = u.dbl("used") ?? 0; usageContext = u.dbl("context"); usagePeak = u.dbl("peak") ?? 0
+    }
+    func take(ctx c: J?) {
+        ctxUsed = c?.dbl("used"); ctxSize = c?.dbl("context"); ctxApprox = c?.flag("approx") ?? false
+    }
+    static func info(_ text: String) -> Message {
+        let m = Message(["role": "info", "content": text, "at": Date().timeIntervalSince1970 * 1000], local: true)
+        m.fresh = true
+        return m
+    }
+
+    // A reply's text without <think> parts, and those parts.
+    var split: (reasoning: String, content: String) {
+        guard content.contains("<think>") else { return (reasoning.trimmed, content.trimmed) }
+        var out = "", think = "", rest = Substring(content)
+        while let a = rest.range(of: "<think>") {
+            out += rest[..<a.lowerBound]
+            rest = rest[a.upperBound...]
+            if let b = rest.range(of: "</think>") { think += rest[..<b.lowerBound]; rest = rest[b.upperBound...] } else { think += rest; rest = "" }
+        }
+        out += rest
+        return ([reasoning, think.trimmed].filter { !$0.isEmpty }.joined(separator: "\n").trimmed, out.trimmed)
+    }
+}
+
+// The open chat.
+@MainActor @Observable final class Chat {
+    let id: String, kind: String?, origin: String?, host: String?, cwd: String, hostName: String?, project: String?
+    var title: String?, model: String?, mode: String
+    var pendingModel: String? // "" is the default model
+    var runState: String?, runKind = "", runMessage: String?
+    var lastAt = 0.0
+    var rewoundAt = 0
+    var rewound: [Message]?
+    init(_ j: J) {
+        id = j.str("id") ?? ""; kind = j.str("kind"); origin = j.str("origin"); host = j.str("host"); cwd = j.str("cwd") ?? ""; hostName = j.str("hostName")
+        project = j.str("project"); title = j.str("title"); model = j.str("model"); mode = j.str("permissionMode") ?? "default"
+        pendingModel = j.obj("pendingModel")?.str("model")
+        if j.obj("pendingModel") != nil, pendingModel == nil { pendingModel = "" }
+        if let r = j.obj("run") { runState = r.str("state") ?? "running"; runKind = r.str("kind") ?? ""; runMessage = r.str("messageId") }
+        lastAt = j.obj("lastRun")?.dbl("at") ?? 0
+        if let r = j.obj("rewound") { rewoundAt = r.int("at") ?? 0; rewound = r.list("messages").map { Message($0) } }
+    }
+    var running: Bool { runState != nil }
+    var isCode: Bool { kind == "code" }
+    var isTerminal: Bool { isCode && origin == "terminal" }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    // The last part of a Windows or Unix path.
+    var baseName: String { split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? self }
+}
+
+// Numbers and times, worded as on the website.
+func kTok(_ n: Double) -> String {
+    guard n >= 1000 else { return String(Int(n.rounded())) }
+    let s = String(format: "%.1f", n / 1000)
+    return (s.hasSuffix(".0") ? String(s.dropLast(2)) : s) + "k"
+}
+func num(_ n: Double) -> String { Int(n.rounded()).formatted() }
+
+func genText(_ g: Gen?) -> String {
+    guard let g else { return "" }
+    let rate = g.tps > 0 ? String(format: " · %.1f tok/s", g.tps) : ""
+    switch g.phase {
+    case "reading": return "Reading the prompt" + (g.prompt > 0 ? " (~\(kTok(g.prompt)) tokens)" : "") + " · \(Int(g.waited.rounded())) s"
+    case "done": return ""
+    case "thinking": return "Thinking · \(num(g.tokens)) tokens" + rate
+    case "quiet": return "Working · \(num(g.tokens)) tokens\(rate) · nothing new for \(Int(g.quiet.rounded())) s"
+    default: return "Writing · \(num(g.tokens)) tokens" + (g.thinking > 0 ? " (\(num(g.thinking)) thinking)" : "") + rate
+    }
+}
+func statsText(_ s: Stats?, prompt: Bool = true) -> String {
+    guard let s, s.tokens > 0 else { return "" }
+    var p = ["\(num(s.tokens)) tokens" + (s.thinking > 0 ? " (\(num(s.thinking)) thinking)" : "")]
+    if let t = s.tps, t > 0 { p.append(String(format: "%.1f tok/s", t)) }
+    if let t = s.ttft { p.append(String(format: "%.1f s to first token", t)) }
+    if prompt, s.prompt > 0 { p.append("\(num(s.prompt)) prompt tokens") }
+    if s.rounds > 1 { p.append("\(s.rounds) steps") }
+    return p.joined(separator: " · ")
+}
+func ago(_ ms: Double, now: Date) -> String {
+    let s = now.timeIntervalSince1970 - ms / 1000
+    if s < 60 { return "now" }
+    if s < 3600 { return "\(Int(s / 60))m" }
+    if s < 86400 { return "\(Int(s / 3600))h" }
+    if s < 604800 { return "\(Int(s / 86400))d" }
+    return Date(timeIntervalSince1970: ms / 1000).formatted(date: .numeric, time: .omitted)
+}
+func timeAgo(_ ms: Double, now: Date) -> String {
+    let s = max(0, now.timeIntervalSince1970 - ms / 1000)
+    func plural(_ n: Int, _ unit: String) -> String { "\(n) \(unit)\(n == 1 ? "" : "s") ago" }
+    if s < 45 { return "Just now" }
+    if s < 3600 { return plural(max(1, Int((s / 60).rounded())), "minute") }
+    if s < 86400 { return plural(Int(s / 3600), "hour") }
+    if s < 604800 { return plural(Int(s / 86400), "day") }
+    let d = Date(timeIntervalSince1970: ms / 1000)
+    let sameYear = Calendar.current.isDate(d, equalTo: now, toGranularity: .year)
+    return sameYear ? d.formatted(.dateTime.month(.abbreviated).day()) : d.formatted(.dateTime.month(.abbreviated).day().year())
+}
+func exactTime(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(date: .abbreviated, time: .standard) }

@@ -1,0 +1,148 @@
+import XCTest
+
+// Drives the real app against the real bridge, with a stand-in model and computer (ios/standin).
+class Base: XCTestCase {
+    var app: XCUIApplication!
+    override func setUp() { continueAfterFailure = true }
+    func start(theme: String = "dark", _ more: [String: String] = [:]) {
+        app = XCUIApplication()
+        app.launchEnvironment = ["TEST_BRIDGE": "http://127.0.0.1:8899", "TEST_TOKEN": "test-login-only", "TEST_THEME": theme, "TEST_FRESH": "1"].merging(more) { $1 }
+        app.launch()
+        addUIInterruptionMonitor(withDescription: "Notifications") { a in
+            let b = a.buttons["Allow"]
+            if b.exists { b.tap(); return true }
+            return false
+        }
+    }
+    func el(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+    func label(_ part: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
+    func snap(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name; a.lifetime = .keepAlways
+        add(a)
+    }
+    @discardableResult func see(_ e: XCUIElement, _ what: String, _ time: TimeInterval = 12) -> Bool {
+        let ok = e.waitForExistence(timeout: time)
+        if !ok { snap("missing " + what) }
+        XCTAssertTrue(ok, "not shown: \(what)")
+        return ok
+    }
+    func tap(_ e: XCUIElement, _ what: String) { if see(e, what) { e.tap() } }
+    func pause(_ s: Double = 0.7) { Thread.sleep(forTimeInterval: s) }
+    func allowNotices() {
+        let b = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+        if b.waitForExistence(timeout: 2) { b.tap(); pause(0.5) }
+    }
+    func say(_ text: String) { tap(el("input"), "message box"); el("input").typeText(text); tap(el("send"), "send") }
+    func idle(_ time: TimeInterval = 40) {
+        let e = expectation(for: NSPredicate(format: "label == 'Send'"), evaluatedWith: el("send"))
+        if XCTWaiter().wait(for: [e], timeout: time) != .completed { snap("still running"); XCTFail("the reply didn't end") }
+    }
+}
+
+final class PhoneTests: Base {
+    func test1WelcomeAndMenus() {
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        see(label("Good"), "the greeting")
+        pause(1.2); snap("01 welcome")
+        tap(el("project"), "project button"); see(label("New project…"), "project menu"); pause(); snap("02 project menu")
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Weather App'")).firstMatch, "Weather App")
+        see(label("Explain the forecast page"), "the project's latest chat"); pause(); snap("03 project chat")
+        tap(el("model"), "model button"); see(label("small-one"), "model menu"); pause(); snap("04 model menu")
+        label("Close menu").tap(); pause()
+        tap(el("chats"), "chats button"); see(el("newChat"), "side list"); pause(); snap("05 side list")
+        tap(app.buttons["Everyone"], "Everyone"); see(label("General Chats"), "the list"); pause(1); snap("06 everyone")
+        tap(app.buttons["Mine"], "Mine"); pause()
+        app.swipeLeft(); pause(); snap("07 side closed by swipe")
+        app.swipeRight(); pause(); XCTAssertTrue(el("newChat").isHittable, "a swipe opens the list")
+    }
+    func test2Chat() {
+        start(theme: "light")
+        see(label("Model: qwen4-35b"), "the loaded model"); pause(1); snap("10 welcome light")
+        say("Please think, then write a rate limiter")
+        allowNotices()
+        pause(1.2); snap("11 thinking"); pause(2.6); snap("12 writing")
+        idle(); pause(1.2); snap("13 done")
+        app.swipeDown(); pause(); snap("14 scrolled up")
+        tap(el("latest"), "Latest"); pause(1)
+        tap(el("thinking"), "Thinking"); pause(); snap("15 thinking open")
+        el("thinking").tap()
+        say("Now write slowly")
+        see(el("live"), "the live line"); pause(1.5); snap("16 live")
+        tap(el("input"), "message box"); el("input").typeText("How fast does it refill?"); pause(0.6); snap("17 aside button")
+        tap(el("aside"), "aside button"); see(label("It refills at"), "side answer"); pause(1.5); snap("18 side answer")
+        tap(el("send"), "stop"); idle(); pause(); snap("19 stopped")
+        if let b = app.buttons.matching(identifier: "rewind").allElementsBoundByIndex.last(where: \.isHittable) { b.tap() } else { XCTFail("no rewind button") }
+        see(el("undo"), "Undo"); pause(); snap("20 rewound")
+        tap(el("undo"), "Undo"); pause(1); XCTAssertFalse(el("undo").exists); snap("21 restored")
+    }
+    func test3Codepad() {
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        tap(el("chats"), "chats"); tap(el("newCodepad"), "Codepad"); see(el("pick-Folder"), "session sheet"); pause(1); snap("30 new session")
+        tap(el("pick-Folder"), "Folder"); pause(); snap("31 folders open"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'demo'")).firstMatch, "demo"); pause()
+        tap(el("start"), "Start"); see(label("Codepad on"), "session"); pause(1); snap("32 session")
+        say("Add a rate limiter")
+        allowNotices()
+        pause(2.5); snap("33 working")
+        see(el("allow"), "approval card", 30); pause(); snap("34 approval")
+        tap(el("allow"), "Allow"); pause(2); snap("35 allowed")
+        idle(60); pause(1); snap("36 done")
+        app.swipeDown(); app.swipeDown(); pause()
+        let step = app.buttons.matching(identifier: "step").allElementsBoundByIndex.first(where: \.isHittable)
+        step?.tap(); pause(); snap("37 step open")
+        tap(el("latest"), "Latest"); pause(1)
+        for _ in 0..<6 where !el("mode").isHittable { app.swipeDown(velocity: .fast) }
+        tap(el("mode"), "mode"); pause(); snap("38 mode menu")
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Plan,'")).firstMatch, "Plan"); pause(1); snap("39 plan")
+    }
+    func test4Sheets() {
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        tap(el("settings"), "settings"); see(el("url"), "settings sheet"); pause(1); snap("40 settings")
+        app.swipeUp(); pause(); tap(el("test"), "Test connection"); see(label("Connected as Sam"), "test result"); snap("41 settings end")
+        if el("pick-Secondary model").exists { el("pick-Secondary model").tap(); pause(); snap("42 secondary model") } else { XCTFail("no secondary model") }
+        app.buttons["Cancel"].firstMatch.tap(); pause()
+        tap(el("notes"), "notes"); see(el("notesText"), "notes sheet"); pause(1); snap("43 notes")
+        el("notesText").tap(); el("notesText").typeText("- Written by the test\n"); tap(el("saveNotes"), "Save"); see(label("Saved."), "saved"); snap("44 notes saved")
+        tap(el("closeNotes"), "Close"); pause()
+        tap(el("input"), "message box"); el("input").typeText("/"); pause(); snap("45 commands")
+        el("input").typeText("help"); tap(el("send"), "send"); pause(); snap("46 help")
+        tap(el("project"), "project"); tap(label("New project…"), "New project"); see(el("projectName"), "project sheet"); pause(); snap("47 new project")
+        el("projectName").tap(); el("projectName").typeText("Test \(Int.random(in: 100...999))"); tap(el("create"), "Create"); pause(2); snap("48 project made")
+    }
+    func test5LongChatAndList() {
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        tap(el("chats"), "chats"); tap(el("chat-Long chat"), "Long chat"); see(label("number 12"), "the end of the chat", 20); pause(1); snap("50 long chat")
+        measure(metrics: [XCTOSSignpostMetric.scrollDecelerationMetric]) { for _ in 0..<3 { app.swipeDown(velocity: .fast) }; for _ in 0..<3 { app.swipeUp(velocity: .fast) } }
+        snap("51 after scrolling")
+        tap(el("compact"), "Compact"); see(el("runCompact"), "compact sheet"); pause(); snap("52 compact")
+        tap(el("runCompact"), "Compact now"); see(label("Context compacted"), "summary", 40); pause(1); snap("53 compacted")
+        tap(label("Context compacted"), "summary"); pause(); snap("54 summary open")
+        tap(el("chats"), "chats"); el("chat-Long chat").press(forDuration: 1.1); pause(); snap("55 chat menu")
+        tap(app.buttons["Rename"].firstMatch, "Rename"); see(el("askField"), "rename card"); pause(); snap("56 rename")
+        el("askField").typeText(" two"); tap(el("askOK"), "Rename"); see(el("chat-Long chat two"), "the new name"); snap("57 renamed")
+        el("chat-Long chat two").press(forDuration: 1.1); tap(app.buttons["Delete"].firstMatch, "Delete"); see(label("Delete this chat?"), "delete card"); pause(); snap("58 delete")
+        tap(el("askOK"), "Delete"); pause(1); XCTAssertFalse(el("chat-Long chat two").exists); snap("59 deleted")
+    }
+    func test6ModelSwitch() {
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        tap(el("chats"), "chats"); tap(el("chat-Rate limiter"), "Rate limiter"); see(label("write a rate limiter"), "the chat"); pause(1); snap("60 chat")
+        tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'nano'")).firstMatch, "nano"); see(label("Model switched to nano"), "switch line"); pause(1); snap("61 switched")
+        say("And a short answer"); allowNotices(); pause(1.5); snap("62 loading"); idle(60); pause(); snap("63 answered")
+    }
+}
+
+final class PadTests: Base {
+    func testPad() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model"); pause(1.5); snap("70 pad welcome")
+        tap(el("chat-Rate limiter"), "Rate limiter"); pause(1.5); snap("71 pad chat")
+        tap(el("project"), "project"); pause(); snap("72 pad menu"); label("Close menu").tap()
+        XCUIDevice.shared.orientation = .portrait; pause(1.5); snap("73 pad portrait")
+    }
+}

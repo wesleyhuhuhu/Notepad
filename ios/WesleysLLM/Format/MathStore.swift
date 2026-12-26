@@ -1,0 +1,77 @@
+import SwiftUI
+import WebKit
+
+struct Formula: Hashable { let tex: String, display: Bool }
+
+struct DrawnMath {
+    let image: UIImage? // nil: KaTeX couldn't read it, so it's shown as written
+    let depth: CGFloat // how far it reaches below the line
+    let colored: Bool // it sets its own colours
+}
+
+// Draws formulas with the website's KaTeX, in a small web page that's never seen, and keeps them
+// as pictures the native text can hold. They take the text's colour.
+@MainActor final class MathStore: NSObject, WKNavigationDelegate {
+    static let shared = MathStore()
+    private(set) var drawn: [Formula: DrawnMath] = [:]
+    private var web: WKWebView?
+    private var loaded = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var last: Task<Void, Never>?
+    private let pad: CGFloat = 2
+
+    private func start() async -> WKWebView? {
+        if web == nil {
+            guard let html = Bundle.main.url(forResource: "math", withExtension: "html"), let dir = Bundle.main.resourceURL else { return nil }
+            let w = WKWebView(frame: CGRect(x: 0, y: 0, width: 1600, height: 1200))
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.scrollView.backgroundColor = .clear
+            w.navigationDelegate = self
+            w.isUserInteractionEnabled = false
+            w.accessibilityElementsHidden = true
+            web = w
+            let win = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow ?? ($0 as? UIWindowScene)?.windows.first }.first
+            win?.insertSubview(w, at: 0) // behind the app
+            w.loadFileURL(html, allowingReadAccessTo: dir)
+        }
+        if !loaded { await withCheckedContinuation { waiters.append($0) } }
+        return loaded ? web : nil
+    }
+    private func done(_ ok: Bool) {
+        loaded = ok
+        if !ok { web?.removeFromSuperview(); web = nil }
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) { done(true) }
+    func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { done(false) }
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { done(false) }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { done(false) }
+
+    // One batch at a time. Returns true if something new was drawn.
+    func draw(_ list: [Formula]) async -> Bool {
+        let before = last
+        let job = Task { await before?.value; await self.run(list) }
+        last = job
+        await job.value
+        return true
+    }
+    private func run(_ list: [Formula]) async {
+        let todo = list.filter { drawn[$0] == nil }
+        guard !todo.isEmpty, let web = await start() else { return }
+        for from in stride(from: 0, to: todo.count, by: 10) {
+            let part = Array(todo[from..<min(from + 10, todo.count)])
+            let args: [String: Any] = ["items": part.map { ["tex": $0.tex, "display": $0.display] as [String: Any] }, "size": Geist.scaled(15) * 1.12]
+            guard let boxes = try? await web.callAsyncJavaScript("return await draw(items, size)", arguments: args, contentWorld: .page) as? [[String: Any]], boxes.count == part.count else { continue }
+            for (f, b) in zip(part, boxes) {
+                guard b.flag("ok") == true, let w = b.dbl("w"), let h = b.dbl("h"), w > 0, h > 0 else { drawn[f] = DrawnMath(image: nil, depth: 0, colored: false); continue }
+                let c = WKSnapshotConfiguration()
+                c.rect = CGRect(x: (b.dbl("x") ?? 0) - pad, y: (b.dbl("y") ?? 0) - pad, width: w + pad * 2, height: h + pad * 2)
+                let colored = f.tex.range(of: #"\\(text|f?c)?color|\\href"#, options: .regularExpression) != nil
+                let img = try? await web.takeSnapshot(configuration: c)
+                drawn[f] = DrawnMath(image: img.map { colored ? $0.withRenderingMode(.alwaysOriginal) : $0.withRenderingMode(.alwaysTemplate) }, depth: (b.dbl("depth") ?? 0) + pad, colored: colored)
+            }
+        }
+    }
+}
