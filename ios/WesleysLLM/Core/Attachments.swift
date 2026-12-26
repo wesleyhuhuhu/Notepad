@@ -8,7 +8,12 @@ import UniformTypeIdentifiers
 @MainActor @Observable final class Pending: Identifiable {
     let id = UUID()
     let kind: String, name: String
-    var loading = true, error: String?, thumb: UIImage?, images: [Data] = [], note: String?, data: Data?
+    var loading = true
+    var error: String?
+    var thumb: UIImage?
+    var images: [Data] = []
+    var note: String?
+    var data: Data?
     init(kind: String, name: String) { self.kind = kind; self.name = name }
     var badge: String { loading ? "Reading…" : error != nil ? "Error" : kind == "video" ? "▶ \(images.count) frames" : "" }
     func json(code: Bool) -> J {

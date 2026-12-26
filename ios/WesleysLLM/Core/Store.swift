@@ -47,12 +47,18 @@ enum Phase: String { case idle, read, think, write, wait }
     static let general = "General Chats"
 
     // settings
-    var bridgeUrl: String, token: String, system: String, theme: String
+    var bridgeUrl: String
+    var token: String
+    var system: String
+    var theme: String
     var allowEdits: Bool { didSet { Saved.set("allowEdits", allowEdits) } }
     var project: String
     var plainModel: String // the model ordinary chats use ("" = the default)
     // from the bridge
-    var projects: [Project] = [], projectsRoot = "", status: Status?, hosts: [Host] = []
+    var projects: [Project] = []
+    var projectsRoot = ""
+    var status: Status?
+    var hosts: [Host] = []
     var list: [Summary] = []
     var chat: Chat?
     var messages: [Message] = []
@@ -60,11 +66,27 @@ enum Phase: String { case idle, read, think, write, wait }
     var viewAs: String
     var seen: [String: Double]
     // on screen
-    var input = "", pending: [Pending] = [], placeholder: String?, sending = false, asking = false, opening = ""
-    var sideOpen = false, menu: Menu?, sheet: Sheet?, ask: Ask?, showAllCommands = false, focusInput = 0
-    var secondBusy = "", secondError = ""
-    var compactNote = "", compactWaiting = false
-    var scrollTick = 0, sentTick = 0, notesFlash = 0, notesTick = 0, btwNudge = 0
+    var input = ""
+    var pending: [Pending] = []
+    var placeholder: String?
+    var sending = false
+    var asking = false
+    var opening = ""
+    var sideOpen = false
+    var menu: Menu?
+    var sheet: Sheet?
+    var ask: Ask?
+    var showAllCommands = false
+    var focusInput = 0
+    var secondBusy = ""
+    var secondError = ""
+    var compactNote = ""
+    var compactWaiting = false
+    var scrollTick = 0
+    var sentTick = 0
+    var notesFlash = 0
+    var notesTick = 0
+    var btwNudge = 0
     var leaving: Set<String> = []
     @ObservationIgnored var lastSeq = 0
     @ObservationIgnored private var following: Task<Void, Never>?

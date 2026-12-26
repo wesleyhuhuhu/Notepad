@@ -153,10 +153,19 @@ struct ToolCall: Identifiable, Equatable {
     let kind: Kind
     var text = ""
     // steps
-    var toolId = "", name = "", input: J?, rawInput = "", ok: Bool?, result: String?
+    var toolId = ""
+    var name = ""
+    var input: J?
+    var rawInput = ""
+    var ok: Bool?
+    var result: String?
     var open = false
     // approvals
-    var requestId = "", blockedPath: String?, state = "", always = false, answering = false
+    var requestId = ""
+    var blockedPath: String?
+    var state = ""
+    var always = false
+    var answering = false
     @ObservationIgnored let body = BodyModel()
 
     init(_ kind: Kind, text: String = "") { self.kind = kind; self.text = text }
@@ -237,21 +246,37 @@ struct TurnResult: Equatable {
     let id: String
     let role: String
     let at: Double?
-    var content = "", archived = false, notice = "", error = "", reasoning = ""
+    var content = ""
+    var archived = false
+    var notice = ""
+    var error = ""
+    var reasoning = ""
     var tools: [ToolCall] = []
     var blocks: [Block]?
-    var gen: Gen?, stats: Stats?, result: TurnResult?
-    var usageUsed: Double?, usageContext: Double?, usagePeak = 0.0
-    var ctxEstimate: Double?, ctxContext: Double?
-    var ctxUsed: Double?, ctxSize: Double?, ctxApprox = false // a Codepad reply's
+    var gen: Gen?
+    var stats: Stats?
+    var result: TurnResult?
+    var usageUsed: Double?
+    var usageContext: Double?
+    var usagePeak = 0.0
+    var ctxEstimate: Double?
+    var ctxContext: Double?
+    var ctxUsed: Double? // a Codepad reply's
+    var ctxSize: Double?
+    var ctxApprox = false
     let attachments: [Attached]
     // summaries
     let auto: Bool, count: Int, tokensBefore: Double, tokensAfter: Double, progressSaved: Bool, compacted: Bool
     // side questions
     let question: String
-    var state = "", seconds: Double?, waits = false
+    var state = ""
+    var seconds: Double?
+    var waits = false
     // only on this phone
-    var thoughtsOpen = false, summaryOpen = false, fresh = false, leaving = false
+    var thoughtsOpen = false
+    var summaryOpen = false
+    var fresh = false
+    var leaving = false
     let local: Bool
     @ObservationIgnored let body = BodyModel()
 
@@ -313,9 +338,13 @@ struct TurnResult: Equatable {
 // The open chat.
 @MainActor @Observable final class Chat {
     let id: String, kind: String?, origin: String?, host: String?, cwd: String, hostName: String?, project: String?
-    var title: String?, model: String?, mode: String
+    var title: String?
+    var model: String?
+    var mode: String
     var pendingModel: String? // "" is the default model
-    var runState: String?, runKind = "", runMessage: String?
+    var runState: String?
+    var runKind = ""
+    var runMessage: String?
     var lastAt = 0.0
     var rewoundAt = 0
     var rewound: [Message]?
