@@ -1296,6 +1296,7 @@ dialog .row { margin-top: 22px; }
             m.second && m.gpu ? `Small model on the ${m.gpu}` : '',
             ctx ? `${kTok(ctx)} context` : '',
             loading ? 'loading…' : m.loaded ? 'loaded' : m.loaded === false ? 'not loaded' : '',
+            !loading && m.note ? m.note : '',
           ].filter(Boolean).join(' · '),
         })
       );
@@ -3221,7 +3222,7 @@ dialog .row { margin-top: 22px; }
     for (const m of models) {
       const o = new Option(m.id, m.id, m.id === cur, m.id === cur);
       const ctx = m.context || m.maxContext;
-      o.dataset.sub = [ctx ? `${kTok(ctx)} context` : '', m.loaded ? 'loaded' : 'not loaded'].filter(Boolean).join(' · ');
+      o.dataset.sub = [ctx ? `${kTok(ctx)} context` : '', m.loaded ? 'loaded' : 'not loaded', m.note].filter(Boolean).join(' · ');
       sel.appendChild(o);
     }
     if (cur && !models.some((m) => m.id === cur)) sel.appendChild(new Option(cur, cur, true, true));

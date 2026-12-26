@@ -89,11 +89,17 @@ function loadConfig() {
 
 const cfg = loadConfig();
 const second = require('./second-model')(cfg, log);
-const basalt = require('./basalt')(cfg, log);
+const gaming = require('./gaming')(cfg, log); // is a game running? (low-memory settings beside it)
+const basalt = require('./basalt')(cfg, log, gaming);
 const { shrinkImages } = require('./images');
 const { loopWatcher, LOOP_NOTE } = require('./loops');
 // Where requests for `model` go: the second model's llama-server or Basalt.
-const baseUrl = (model) => (second.has(model) ? second.url : basalt.url);
+// A request to a model (its "model" field says which). Basalt's go through its gate, so a model
+// isn't swapped while it answers; read or drop the reply's body.
+const modelFetch = (route, body, { headers, signal } = {}) =>
+  second.has(body.model)
+    ? fetch(second.url + route, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal })
+    : basalt.send(route, body, { headers, signal });
 
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -769,6 +775,14 @@ async function announceLoad(model, job) {
   if (loadingModel === model) setLoading('');
 }
 
+// A swap the bridge starts by itself (a game started or is over) shows up there too.
+basalt.onSwap = (model, done) => {
+  setLoading(model);
+  done.catch(() => {}).finally(() => {
+    if (loadingModel === model) setLoading('');
+  });
+};
+
 // ------------------------------------------------------------ compaction ---
 // Like Claude Code's compaction: the model writes a structured summary of the older part of
 // the chat, and the summary replaces it. CLAUDE.md files are re-read on every message, so
@@ -806,10 +820,7 @@ function transcriptOf(m) {
 }
 
 async function summaryCall(model, userPrompt, signal) {
-  const r = await fetch(baseUrl(model) + '/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const r = await modelFetch('/v1/chat/completions', {
       model,
       stream: false,
       // No thinking: it would use thousands of tokens of the little room that is left.
@@ -820,9 +831,7 @@ async function summaryCall(model, userPrompt, signal) {
         { role: 'system', content: SUMMARY_SYSTEM },
         { role: 'user', content: userPrompt },
       ],
-    }),
-    signal,
-  });
+    }, { signal });
   if (!r.ok) throw new Error(`The model server returned ${r.status} while summarizing: ${(await r.text().catch(() => '')).slice(0, 300)}`);
   const j = await r.json();
   const text = stripThink((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '');
@@ -890,10 +899,7 @@ async function summarizeInPlace({ system, tools, messages, previous, instruction
   ].join('\n');
   let j;
   try {
-    const r = await fetch(baseUrl(model) + '/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const r = await modelFetch('/v1/chat/completions', {
         model,
         stream: false,
         reasoning_effort: 'none',
@@ -901,9 +907,7 @@ async function summarizeInPlace({ system, tools, messages, previous, instruction
         max_tokens: SUMMARY_MAX_TOKENS,
         ...(tools ? { tools } : {}),
         messages: [...chat, { role: 'user', content: request }],
-      }),
-      signal,
-    });
+      }, { signal });
     if (!r.ok) throw new Error(`The model server returned ${r.status}: ${(await r.text().catch(() => '')).slice(0, 300)}`);
     j = await r.json();
   } catch (e) {
@@ -986,12 +990,7 @@ async function streamCompletion(payload, send, signal, promptEstimate) {
     else if (Date.now() - tLast >= 3000) gen('quiet', true);
   }, 1000);
   try {
-  const r = await fetch(baseUrl(payload.model) + '/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...payload, stream: true, stream_options: { include_usage: true } }),
-    signal,
-  });
+  const r = await modelFetch('/v1/chat/completions', { ...payload, stream: true, stream_options: { include_usage: true } }, { signal });
   if (!r.ok) {
     const t = await r.text().catch(() => '');
     throw new Error(`The model server returned ${r.status}: ${t.slice(0, 400)}`);
@@ -1605,14 +1604,9 @@ async function handleAnthropic(req, res, route) {
   });
   let upstream;
   try {
-    upstream = await fetch(baseUrl(model) + '/v1/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' },
-      body: JSON.stringify(body),
-      signal: ac.signal,
-    });
+    upstream = await modelFetch('/v1/messages', body, { headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal });
   } catch (e) {
-    return json(res, 502, { type: 'error', error: { type: 'api_error', message: friendlyError(e) } });
+    return json(res, e.status || 502, { type: 'error', error: { type: 'api_error', message: friendlyError(e) } });
   }
   if (!upstream.ok) {
     const text = await upstream.text().catch(() => '');
@@ -1754,12 +1748,7 @@ async function handleNoteChat(req, res) {
   });
   let upstream;
   try {
-    upstream = await fetch(baseUrl(model) + '/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: ac.signal,
-    });
+    upstream = await modelFetch('/v1/chat/completions', body, { signal: ac.signal });
   } catch (e) {
     return json(res, 502, { error: { message: friendlyError(e), type: 'api_error' } });
   }
@@ -2172,12 +2161,9 @@ const server = http.createServer(async (req, res) => {
         if (!ctx && model && url.searchParams.get('load') === '1') {
           // Not in memory: load it to learn its context.
           await prepareModel(model).catch(() => {});
-          await fetch(baseUrl(model) + '/v1/chat/completions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model, max_tokens: 1, reasoning_effort: 'none', messages: [{ role: 'user', content: 'hi' }] }),
-            signal: AbortSignal.timeout(180000),
-          }).catch(() => {});
+          await modelFetch('/v1/chat/completions', { model, max_tokens: 1, reasoning_effort: 'none', messages: [{ role: 'user', content: 'hi' }] }, { signal: AbortSignal.timeout(180000) })
+            .then((r) => r.text())
+            .catch(() => {});
           // It may still be loading (swapping models takes a minute):
           // wait for the real context rather than reporting 0, which made sessions fall back to 32k.
           const until = Date.now() + 240000;
@@ -2239,5 +2225,6 @@ if (require.main === module) chats.init().then(forgetRemovedModels).then(() => h
   if (second.enabled) log(`Second model:     ${second.id} at ${second.url}`);
   second.start();
   if (basalt.enabled) log(`Basalt:           ${basalt.ids.join(', ')} at ${basalt.url}`);
+  if (gaming.enabled) log(`Low memory:       while ${cfg.gaming.processes.join(', ')} runs, and ${cfg.gaming.backAfterMinutes ?? 10} minutes after`);
   basalt.start(basalt.has(cfg.model), cfg.model);
 }));

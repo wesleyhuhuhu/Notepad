@@ -11,7 +11,8 @@
 param(
   [double]$NeedGB = 0,
   [int]$MaxSeconds = 25,
-  [string]$Skip = 'basalt,llama-server,node,python,powershell,cs2,steam,steamservice,steamwebhelper'
+  [string]$Skip = 'basalt,llama-server,node,python,powershell,cs2,steam,steamservice,steamwebhelper',
+  [string]$AlsoSkip = '' # the games in config.json
 )
 $ErrorActionPreference = 'SilentlyContinue'
 Add-Type -TypeDefinition @"
@@ -72,7 +73,7 @@ public static class Squeeze {
 }
 "@
 $clock = [Diagnostics.Stopwatch]::StartNew()
-$apps = [Squeeze]::Trim(($Skip.ToLowerInvariant() -split ','))
+$apps = [Squeeze]::Trim(("$Skip,$AlsoSkip".ToLowerInvariant() -split ',' -ne ''))
 $game = Get-Process cs2 # the claim leaves almost no free RAM for some seconds: not during a match
 $claimed = if ($NeedGB -gt 0 -and -not $game) { [Squeeze]::Claim($NeedGB, $MaxSeconds) } else { 0 }
 [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0} {1:0.0} {2:0.0}', $apps, $claimed, $clock.Elapsed.TotalSeconds)

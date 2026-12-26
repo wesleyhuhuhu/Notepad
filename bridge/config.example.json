@@ -33,11 +33,19 @@
     "id": "qwen4-35b-a3b-unbound",
     "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano-heretic"],
     "freeRamGB": { "mistral-5-nano-heretic": 55 },
+    "lowMemory": {
+      "mistral-5-nano-heretic": [
+        { "id": "mistral-5-nano-heretic-36gb", "freeGB": 48 },
+        { "id": "mistral-5-nano-heretic-28gb", "freeGB": 39 },
+        { "id": "mistral-5-nano-heretic-20gb", "freeGB": 30 }
+      ]
+    },
     "exe": "C:/basalt/basalt-v0.11.0-windows-x64/bin/basalt.exe",
     "config": "C:/basalt/basalt_config.json",
     "cudaPath": "C:/basalt/basalt-v0.11.0-windows-x64/.venv/Lib/site-packages/nvidia/cu13/bin/x86_64",
     "port": 8090
   },
+  "gaming": { "processes": ["cs2.exe"], "backAfterMinutes": 10 },
   "ownerName": "",
   "users": [
     { "name": "Partner", "token": "", "admin": false }
