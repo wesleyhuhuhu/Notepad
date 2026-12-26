@@ -350,18 +350,26 @@ code, pre, kbd, textarea#mdtext, .blk-tool, .slashpop b { font-variant-ligatures
 .body .katex { font-size: 1.12em; }
 .body .katex-display { margin: .9em 0; padding: 4px 3px 4px 0; overflow-x: auto; overflow-y: hidden; }
 
-details.reasoning { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
-details.reasoning summary {
-  cursor: pointer; user-select: none; display: inline-flex; align-items: center; gap: 6px; list-style: none;
-  padding: 3px 10px 3px 8px; border-radius: 999px; background: var(--chip); border: 1px solid var(--border); font-weight: 500;
+/* The line under a reply: its stats, and a small link to what the model thought. */
+.thinklink {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px; margin-left: 4px; border: 0; border-radius: 6px;
+  background: none; box-shadow: none; color: var(--faint); font-size: 12px; font-weight: 500; line-height: 1.5; vertical-align: baseline;
+  transition: color .15s, background .15s;
 }
-details.reasoning summary::-webkit-details-marker { display: none; }
-details.reasoning summary::before { content: ""; width: 6px; height: 6px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform .15s; margin: 0 2px; }
-details.reasoning[open] summary::before { transform: rotate(45deg); }
-details.reasoning div {
-  white-space: pre-wrap; border-left: 2px solid color-mix(in srgb, var(--accent) 35%, var(--border)); padding: 2px 0 2px 14px;
-  margin-top: 10px; max-height: 300px; overflow-y: auto; line-height: 1.6;
+.thinklink:first-child, [hidden] + .thinklink { margin-left: -6px; }
+.thinklink[hidden] { display: none; }
+.thinklink:hover, .thinklink:focus-visible, .thinklink[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
+.thinklink::after { content: ""; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
+.thinklink[aria-expanded="true"]::after { transform: translateY(-1px) rotate(45deg); }
+.thoughts {
+  margin-top: 8px; padding: 2px 0 2px 14px; max-height: 320px; overflow-y: auto; overscroll-behavior: contain;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  color: var(--muted); font-size: 13px; line-height: 1.6;
 }
+.thoughts[hidden] { display: none; }
+.thoughts .part { white-space: pre-wrap; overflow-wrap: anywhere; }
+.thoughts .then { margin: 6px 0 14px; color: var(--faint); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thoughts .then:empty { margin: 0 0 12px; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .tool {
   display: inline-flex; align-items: center; gap: 6px; background: var(--chip); border: 1px solid var(--border);
@@ -412,7 +420,7 @@ dialog .hint-top { font-size: 13.5px; color: var(--muted); margin: -4px 0 18px; 
 .livebar.wait { color: var(--warn); font-weight: 500; }
 .livebar.wait::before { background: var(--warn); }
 .gen::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-2)); animation: pulse 1.2s ease-in-out infinite; flex: none; }
-.stats { color: var(--faint); font-size: 12px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.stats, .turnfoot { color: var(--faint); font-size: 12px; margin-top: 10px; font-variant-numeric: tabular-nums; }
 .cursor::after { content: "▍"; animation: blink 1s steps(1) infinite; color: var(--accent); }
 @keyframes blink { 50% { opacity: 0; } }
 
@@ -673,7 +681,6 @@ aside#mdpanel.open { display: flex; opacity: 1; transform: none; transition: opa
 .msg { min-width: 0; }
 .perm, .cblocks .body { overflow-wrap: anywhere; }
 .perm.done .q::before { display: none; }
-.turnfoot { font-size: 12px; color: var(--faint); margin-top: 8px; font-variant-numeric: tabular-nums; }
 /* Codepad sessions: only the context meter stays in the row under the message box. */
 body.code-mode .composer .meta > :not(#ctxMeter) { display: none; }
 
@@ -2297,40 +2304,84 @@ dialog .row { margin-top: 22px; }
 
   // Builds the message's elements once, then only updates what changed. Rebuilding
   // everything on every streamed token made scrolling jump and undid any
-  // expand/collapse or scrolling inside the reasoning box.
+  // expand/collapse or scrolling inside the open thinking.
+  // ----------------------------------------------------------- thinking --
+  // What the model thought isn't in the conversation: a reply in a long session can think a hundred
+  // times. The line under the reply has one small link to all of it, in order, each part followed by
+  // what it led to. The text is only put in the page while that is open.
+  function footLine(cls) {
+    const f = { el: div(cls), text: document.createElement('span'), link: document.createElement('button'), box: div('thoughts'), parts: [] };
+    f.link.type = 'button';
+    f.link.className = 'thinklink';
+    f.link.setAttribute('aria-expanded', 'false');
+    f.box.hidden = true;
+    f.el.append(f.text, f.link);
+    return f;
+  }
+  function drawFoot(f, m, text, n, partsOf, streaming) {
+    f.text.textContent = text;
+    f.text.hidden = !text;
+    f.link.hidden = !n;
+    f.el.hidden = !text && !n;
+    f.link.textContent = n > 1 ? `Thinking (${num(n)})` : 'Thinking';
+    f.link.title = m.thoughtsOpen ? 'Hide what the model thought' : 'Show what the model thought';
+    f.link.onclick = () => {
+      m.thoughtsOpen = !m.thoughtsOpen;
+      repaint(m);
+      if (!m.thoughtsOpen) return;
+      f.box.scrollTop = 0;
+      if (isStreaming(m)) followBox(f.box);
+      anim(f.box, FADE);
+      f.box.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
+    };
+    const open = !!m.thoughtsOpen && n > 0;
+    f.link.setAttribute('aria-expanded', String(open));
+    f.box.hidden = !open;
+    if (!open) {
+      if (f.parts.length) { f.box.textContent = ''; f.parts = []; }
+      return;
+    }
+    partsOf().forEach((p, i) => {
+      let e = f.parts[i];
+      if (!e) {
+        e = f.parts[i] = { text: div('part'), then: div('then') };
+        f.box.append(e.text, e.then);
+      }
+      if (e.key !== p.text) { e.key = p.text; e.text.textContent = p.text.trim(); }
+      if (e.led !== p.then) { e.led = p.then; e.then.textContent = p.then ? '→ ' + p.then : ''; }
+    });
+    if (streaming) followBox(f.box);
+  }
+  // A Codepad reply's thinking, each part with the step that came after it.
+  const thought = (b) => b.type === 'thinking' && /\S/.test(b.text);
+  function thoughtsOf(blocks) {
+    const out = [];
+    blocks.forEach((b, i) => {
+      if (!thought(b)) return;
+      const next = blocks.slice(i + 1).find((x) => x.type !== 'permission');
+      out.push({
+        text: b.text,
+        then: !next || next.type === 'thinking' ? '' : next.type === 'tool' ? toolLine(next.name, next.input).slice(0, 200) : 'wrote: ' + next.text.trim().slice(0, 300).replace(/\s+/g, ' ').slice(0, 120),
+      });
+    });
+    return out;
+  }
+
   function renderAssistant(el, m, streaming) {
     let v = el._view;
     if (!v) {
       el.textContent = '';
       v = el._view = {
-        notice: div('notice'), details: document.createElement('details'), summary: document.createElement('summary'),
-        rbox: div(), tools: div('tools'), body: div('body'), err: div('err'), gen: div('gen'), stats: div('stats'),
-        reason: null, content: null, toolsKey: null,
+        notice: div('notice'), tools: div('tools'), body: div('body'), err: div('err'), gen: div('gen'), foot: footLine('stats'),
+        content: null, toolsKey: null,
       };
-      v.details.className = 'reasoning';
-      v.details.append(v.summary, v.rbox);
-      // Remember the user's choice so streaming doesn't keep re-opening or closing it.
-      v.summary.addEventListener('click', () => { m.reasoningOpen = !v.details.open; });
-      el.append(v.notice, v.gen, v.details, v.tools, v.body, v.err, v.stats);
+      el.append(v.notice, v.gen, v.tools, v.body, v.err, v.foot.el, v.foot.box);
     }
     const { reasoning: inlineR, content } = splitThink(m.content || '');
     const reasoning = [m.reasoning || '', inlineR].filter(Boolean).join('\n').trim();
 
     // Status while it works (waiting, reading, thinking, writing) is shown above the message box.
     v.notice.hidden = true;
-
-    v.details.hidden = !reasoning;
-    if (reasoning) {
-      const thinking = streaming && !content;
-      v.summary.textContent = thinking ? 'Thinking…' : 'Reasoning';
-      const open = m.reasoningOpen !== undefined ? m.reasoningOpen : thinking;
-      if (v.details.open !== open) v.details.open = open;
-      if (reasoning !== v.reason) {
-        v.rbox.textContent = reasoning;
-        v.reason = reasoning;
-        followBox(v.rbox);
-      }
-    }
 
     const tools = m.tools || [];
     const toolsKey = JSON.stringify(tools.map((t) => [t.name, t.ok, t.args && t.args.path, t.args && t.args.scope]));
@@ -2357,9 +2408,7 @@ dialog .row { margin-top: 22px; }
     if (m.error) v.err.textContent = m.error;
 
     v.gen.hidden = true; // shown above the message box instead (updateLiveBar)
-    const st = streaming ? '' : statsText(m.stats);
-    v.stats.hidden = !st;
-    if (st) v.stats.textContent = st;
+    drawFoot(v.foot, m, (streaming ? '' : statsText(m.stats)) || '', reasoning ? 1 : 0, () => [{ text: reasoning, then: '' }], streaming && !content);
   }
 
   function render() {
@@ -3513,25 +3562,20 @@ dialog .row { margin-top: 22px; }
     let v = el._code;
     if (!v) {
       el.textContent = '';
-      v = el._code = { notice: div('notice'), blocks: div('cblocks'), err: div('err'), foot: div('turnfoot'), items: [] };
-      el.append(v.notice, v.blocks, v.err, v.foot);
+      v = el._code = { notice: div('notice'), blocks: div('cblocks'), err: div('err'), foot: footLine('turnfoot'), items: [] };
+      el.append(v.notice, v.blocks, v.err, v.foot.el, v.foot.box);
     }
     const blocks = m.blocks || [];
     const asking = blocks.some((b) => b.type === 'permission' && b.state === 'pending'); // waiting for you, not running
     v.notice.hidden = true; // the status while it works is shown above the message box (updateLiveBar)
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
+      if (b.type === 'thinking') continue; // behind the link under the reply (drawFoot)
       let it = v.items[i];
       if (!it || it.type !== b.type) {
         it = v.items[i] = { type: b.type, key: null };
         if (b.type === 'text') it.el = div('body');
-        else if (b.type === 'thinking') {
-          it.el = document.createElement('details');
-          it.el.className = 'reasoning';
-          it.sum = document.createElement('summary');
-          it.box = div();
-          it.el.append(it.sum, it.box);
-        } else if (b.type === 'tool') {
+        else if (b.type === 'tool') {
           it.el = document.createElement('details');
           it.sum = document.createElement('summary');
           it.pre = document.createElement('pre');
@@ -3544,9 +3588,6 @@ dialog .row { margin-top: 22px; }
       if (b.type === 'text') {
         if (it.key !== b.text) { it.key = b.text; it.el.innerHTML = md(b.text); }
         it.el.classList.toggle('cursor', last);
-      } else if (b.type === 'thinking') {
-        it.sum.textContent = last ? 'Thinking…' : 'Thinking';
-        if (it.key !== b.text) { it.key = b.text; it.box.textContent = b.text; followBox(it.box); }
       } else if (b.type === 'tool') {
         it.el.className = 'blk-tool ' + (b.ok === undefined ? 'pending' + (streaming && !asking ? ' live' : '') : b.ok ? 'ok' : 'bad');
         if (it.waiting && b.ok !== undefined) anim(it.sum, [{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { pseudoElement: '::before', duration: 280 });
@@ -3586,8 +3627,8 @@ dialog .row { margin-top: 22px; }
     v.err.hidden = !m.error;
     if (m.error) v.err.textContent = m.error;
     const r = m.result;
-    v.foot.hidden = !r;
-    if (r) v.foot.textContent = [`${r.stopped ? 'Stopped' : r.isError ? 'Ended with an error' : 'Done'} · ${r.turns} step${r.turns === 1 ? '' : 's'} · ${Math.round((r.durationMs || 0) / 1000)} s`, statsText(r.stats && { ...r.stats, prompt: 0 })].filter(Boolean).join(' · ');
+    const done = !r ? '' : [`${r.stopped ? 'Stopped' : r.isError ? 'Ended with an error' : 'Done'} · ${r.turns} step${r.turns === 1 ? '' : 's'} · ${Math.round((r.durationMs || 0) / 1000)} s`, statsText(r.stats && { ...r.stats, prompt: 0 })].filter(Boolean).join(' · ');
+    drawFoot(v.foot, m, done, blocks.filter(thought).length, () => thoughtsOf(blocks), streaming);
   }
 
   // ---- new session dialog
