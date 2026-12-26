@@ -735,7 +735,7 @@ function calibrate(est, promptTokens) {
 
 async function loadedContext(model) {
   if (second.has(model)) return second.context();
-  if (basalt.has(model)) return rememberContext(model, await basalt.context());
+  if (basalt.has(model)) return rememberContext(model, await basalt.context(model));
   try {
     const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(5000) });
     const m = ((await r.json()).data || []).find((x) => x.id === model);
@@ -763,7 +763,7 @@ const knownContext = async (model) => (await loadedContext(model)) || contexts[m
 
 async function isLoaded(model) {
   if (second.has(model)) return second.ready();
-  if (basalt.has(model)) return !!(await basalt.context());
+  if (basalt.has(model)) return !!(await basalt.context(model));
   try {
     const r = await fetch(cfg.lmStudioUrl + '/api/v0/models', { signal: AbortSignal.timeout(5000) });
     return ((await r.json()).data || []).some((x) => x.id === model && x.state === 'loaded');
@@ -1992,7 +1992,7 @@ async function prepareModel(model, onStatus = () => {}) {
   announceLoad(model, job).catch(() => {});
   if (second.has(model) || basalt.has(model)) {
     try {
-      return await (second.has(model) ? second : basalt).ensureReady(onStatus);
+      return await (second.has(model) ? second.ensureReady(onStatus) : basalt.ensureReady(model, onStatus));
     } catch (e) {
       job.failed = true;
       if (loadingModel === model) setLoading('');
@@ -2089,7 +2089,7 @@ async function watchLmStudio() {
   }
 }
 
-// Basalt's model (if it's set up), LM Studio's models, then the second model (if there is one).
+// Basalt's models (if it's set up), LM Studio's models, then the second model (if there is one).
 // LM Studio being down doesn't hide Basalt's model.
 async function listModels() {
   const b = await basalt.models();
@@ -2394,8 +2394,8 @@ if (require.main === module) chats.init().then(() => hosts.adoptExisting()).then
     hosts.startLocalHost({ port: cfg.port, token: cfg.accessToken, root: cfg.projectsRootAbs, name: cfg.codeHostName || os.hostname() });
   if (second.enabled) log(`Second model:     ${second.id} at ${second.url}`);
   second.start();
-  if (basalt.enabled) log(`Basalt:           ${basalt.id} at ${basalt.url}`);
-  basalt.start(basalt.has(cfg.model));
+  if (basalt.enabled) log(`Basalt:           ${basalt.ids.join(', ')} at ${basalt.url}`);
+  basalt.start(basalt.has(cfg.model), cfg.model);
   // Restart LM Studio if it stops (turn off with "watchLmStudio": false).
   if (cfg.watchLmStudio !== false) {
     watchLmStudio();

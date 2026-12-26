@@ -286,14 +286,15 @@ The limit moves with whatever else is using the GPU. If replies suddenly crawl, 
 
 While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then treats 16,384 as a cap: on the next message, if the model is loaded with a bigger context (or not loaded), it reloads it at 16,384. You can also set a permanent cap with `"contextLength"` in `config.json`. The chat shows "Loading the model…" while that happens, which takes about 20 seconds. Set `"contextLength": 0` to leave loading to LM Studio.
 
-## The main model in Basalt (Qwen4-35B-A3B)
+## The main models in Basalt (Qwen4-35B-A3B and Mistral 5 Nano)
 
 [Basalt](https://github.com/jesdga95/basalt) is an inference engine for NVIDIA Blackwell cards (RTX 50 series). It keeps the experts of a mixture-of-experts model that don't fit in VRAM in system RAM, and serves the OpenAI and Anthropic APIs itself. Since 2026-12-08 the default model is **Qwen4-35B-A3B** in Basalt (`"model": "qwen4-35b-a3b"` and the `"basalt"` block in `config.json`; see `config.example.json`). The bridge code is `bridge/basalt.js`.
 
 **Files (outside this repo):**
-- `C:\basalt\basalt-v0.7.2-windows-x64\`: the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`). LM Studio's CUDA 12 runtime is separate and untouched.
+- `C:\basalt\basalt-v0.11.0-windows-x64\` (since 2026-12-25; 0.7.2 is kept beside it for going back): the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`). LM Studio's CUDA 12 runtime is separate and untouched.
 - `C:\basalt\models\Qwen4-35B-A3B-NVFP4.basalt` (34.4 GB, from `jesdga/Qwen4-35B-A3B-Basalt`).
-- `C:\basalt\basalt_config.json`: the model's alias (must match `"id"` in the bridge config), `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`. The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
+- `C:\basalt\models\Mistral-5-Nano-Preview-MXFP4.basalt` (59.2 GB, from `jesdga/Mistral-5-Nano-Basalt`).
+- `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`. Nano: `"kv": "fp8"`, 262,144 context, `"vision": "off"`. The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
 - `C:\basalt\start-basalt.ps1` runs it by hand (unload LM Studio first). The bridge doesn't use it.
 
 **How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for `qwen4-35b-a3b` to it on port 8090. The 5070 Ti holds one big model, so Basalt and LM Studio take turns:
@@ -305,7 +306,20 @@ While gaming, start with `.\start.ps1 -ContextLength 16384`. The bridge then tre
 - a conversation too long for the new model (its context minus the room kept for compacting) is compacted on the current model before the switch, in Claude Code sessions and ordinary chats alike. The menu says so beforehand, and if compacting fails or is stopped the model stays as it was. It works even when the new model isn't loaded: the bridge remembers each model's context from the last time it was loaded (`bridge/model-contexts.json`);
 - while Qwen4 is the one in use, the bridge starts Basalt again if it stops. Basalt left running by an earlier bridge is reused.
 
-**Measured on this PC (2026-12-08):**
+**Mistral 5 Nano** (95B, 7B active; since 2026-12-25) is a second Basalt model: `/model mistral`, or pick it in the menu. Basalt holds one model at a time, so the bridge unloads the old one, waits 8 s for Windows to hand its RAM back, then loads the new one (about 45-60 s to Nano, 35 s back). A reply that is still running finishes first.
+- **Speed through the bridge:** 92-120 tok/s; a 94k-token prompt is read in 16 s.
+- **It needs nearly all the RAM:** about 48 GB, so about 53 GB free before it loads. With less, part of it stays on the SSD (`experts on SSD` in `basalt.log`) and it drops to about 45 tok/s. That is why images are off: the image encoder takes about 3 GB of RAM.
+- **Commit charge:** with an 18 GB page file only 0.3-1.4 GB of commit was left while it ran. A larger page file fixes that.
+
+**Basalt 0.11.0 against 0.7.2 (2026-12-25, `basalt-bench --community`, mean of two runs each):**
+
+| | Conversation | Prose | Structured | Prompt 16k / 64k |
+|---|---|---|---|---|
+| Qwen4, 0.7.2 | 297 | 234 | 717 | 8,530 / 12,528 |
+| Qwen4, 0.11.0 | 339 | 280 | 785 | 8,467 / 12,226 |
+| Mistral 5 Nano, 0.11.0 (one run) | 102 | 133 | 304 | 2,195 / 4,446 |
+
+**Measured on this PC (2026-12-08, 0.7.2; decoding was slower that day than in the 0.7.2 rerun above):**
 - **`basalt-bench --community`:** prompt read 7,518 tok/s (16k) and 11,860 tok/s (64k); decode 163 tok/s on conversation, 199 on prose, 652 on structured output (drafting with DFlash 2, 62–93% accepted).
 - **Through the server:** 228–302 tok/s on short replies.
 - **Fit:** 13.5 GB of the model on the card plus 6.1 GB of experts in RAM, peaking at 15.2 GB at 128k context.
