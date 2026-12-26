@@ -12,7 +12,7 @@
 //
 // The launchers cli/claude-remote.ps1 / .sh install the dependency and start this.
 
-import { query } from '@anthropic-ai/claude-agent-sdk';
+import { query, getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -253,10 +253,10 @@ async function startSession(chatId, cmd) {
       s.wake = null;
     }
   }
-  s.push = (content) => {
+  s.push = (content, uuid) => {
     s.turnAt = Date.now();
     s.commandFailed = false;
-    s.inbox.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+    s.inbox.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, ...(uuid ? { uuid } : {}) });
     if (s.wake) s.wake();
   };
 
@@ -276,6 +276,8 @@ async function startSession(chatId, cmd) {
       allowedTools: ['WebSearch', 'WebFetch'],
       includePartialMessages: true,
       ...(cmd.resume ? { resume: cmd.resume } : {}),
+      // After a rewind: only the conversation up to this entry (findRewindPoint).
+      ...(cmd.resume && cmd.resumeAt ? { resumeSessionAt: cmd.resumeAt } : {}),
       canUseTool: (toolName, toolInput, o) =>
         new Promise((resolve) => {
           const blockedPath = o.blockedPath || outsidePath(cwd, toolInput);
@@ -502,6 +504,31 @@ function messageContent(s, cmd) {
   return [...images, { type: 'text', text: text || (images.length > 1 ? 'Here are some images.' : 'Here is an image.') }];
 }
 
+// Rewinding to before a message: finds it in Claude Code's own copy of the conversation and
+// returns the id of the entry before it (where to resume from), or 'start' if it is the first.
+// Null if it isn't there, e.g. because it was compacted.
+async function findRewindPoint(cmd) {
+  const dir = insideRoots(cmd.cwd);
+  if (!dir) throw new Error('This computer doesn\'t allow that folder.');
+  const all = await getSessionMessages(cmd.session, { dir });
+  let i = cmd.uuid ? all.findIndex((m) => m.uuid === cmd.uuid) : -1;
+  if (i < 0 && !cmd.uuid && cmd.content) {
+    // Sent before messages had ids: the same text, sent closest to the same time.
+    const textOf = (m) => {
+      const c = m.message && m.message.content;
+      return typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b.type === 'text').map((b) => b.text).join('\n') : '';
+    };
+    const off = (m) => Math.abs((Date.parse(m.timestamp) || 0) - cmd.at);
+    all.forEach((m, j) => {
+      if (m.type !== 'user' || m.isCompactSummary) return;
+      const t = textOf(m).trim();
+      const same = t === cmd.content || (cmd.attached && t.startsWith(cmd.content + '\n\n'));
+      if (same && (i < 0 || off(m) < off(all[i]))) i = j;
+    });
+  }
+  return i < 0 ? null : i === 0 ? 'start' : all[i - 1].uuid;
+}
+
 // The website's mode names (bridge/hosts.js) and the SDK's.
 function siteMode(m) {
   return ['default', 'acceptEdits', 'allowAll', 'plan'].includes(m) ? m : 'default';
@@ -540,8 +567,9 @@ async function handleCommand(cmd) {
       }
       case 'message': {
         let s = sessions.get(id);
-        // The model was changed while this computer was offline, or a switch is in progress.
-        if (s && (s.retired || s.requested !== (cmd.model || ''))) {
+        // The model was changed while this computer was offline, a switch is in progress, or the
+        // conversation was rewound (a running session still has all of it).
+        if (s && (s.retired || cmd.resumeAt || s.requested !== (cmd.model || ''))) {
           await retire(s);
           s = null;
         }
@@ -552,7 +580,17 @@ async function handleCommand(cmd) {
           await s.q.setPermissionMode(sdkMode(s.mode)).catch(() => {});
         }
         s.allow = allowSet(cmd.alwaysAllow);
-        s.push(messageContent(s, cmd));
+        s.push(messageContent(s, cmd), cmd.uuid);
+        break;
+      }
+      case 'rewind': {
+        const answer = { type: 'rewind_point', requestId: cmd.requestId };
+        try {
+          send(id, { ...answer, point: await findRewindPoint(cmd) });
+        } catch (e) {
+          log(`Rewinding ${id} failed: ${e.message}`);
+          send(id, { ...answer, error: e.message });
+        }
         break;
       }
       case 'permission': {

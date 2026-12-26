@@ -264,7 +264,7 @@ body.opening .msgwrap::before { animation: sweep 1.1s ease-in-out .15s infinite;
 .msg.enter { animation: rise .3s var(--ease); }
 .msg.user.enter { animation: none; }
 .msg.user.enter .bubble { transform-origin: 100% 100%; animation: sent .32s var(--ease); }
-.msg.user.enter .when { animation: rise .3s .12s var(--ease) both; }
+.msg.user.enter .foot { animation: rise .3s .12s var(--ease) both; }
 @keyframes sent { from { opacity: 0; transform: translateY(18px) scale(.94); } }
 .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
 .msg.user .bubble {
@@ -272,7 +272,27 @@ body.opening .msgwrap::before { animation: sweep 1.1s ease-in-out .15s infinite;
   border: 1px solid color-mix(in srgb, var(--accent) 10%, transparent);
   max-width: 82%; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.msg.user .when { color: var(--muted); font-size: 12px; margin: 5px 6px 0 0; font-variant-numeric: tabular-nums; }
+.msg.user .foot { display: flex; align-items: center; gap: 4px; margin: 3px 4px 0 0; min-height: 24px; }
+.msg.user .when { color: var(--muted); font-size: 12px; margin-right: 2px; font-variant-numeric: tabular-nums; }
+/* Rewind: beside the time; with a mouse it shows when you point at the message. */
+.rewind {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 0; border-radius: 8px;
+  background: none; box-shadow: none; color: var(--muted); font-size: 12px; line-height: 1.4;
+  transition: opacity .15s, color .15s, background .15s;
+}
+.rewind[hidden] { display: none; }
+.rewind svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .3s var(--ease); }
+.rewind:hover, .rewind:focus-visible { color: var(--accent); background: var(--accent-soft); }
+.rewind:hover svg { transform: rotate(-40deg); }
+.rewind:disabled { opacity: .5; }
+@media (hover: hover) {
+  .msg.user .rewind:not(:focus-visible):not(:disabled) { opacity: 0; }
+  .msg.user:hover .rewind:not(:disabled) { opacity: 1; }
+}
+.msg.leaving { opacity: 0; transition: opacity .16s; pointer-events: none; }
+.msg.info.undo-rewind span { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 10px; text-align: left; }
+.empty + .undo-rewind { margin-top: 24px; }
+.undo-rewind button { padding: 3px 12px; border-radius: 8px; font-size: 13px; }
 .msg.assistant .body { overflow-wrap: anywhere; }
 .body { line-height: 1.7; }
 .body > :first-child { margin-top: 0; } .body > :last-child { margin-bottom: 0; }
@@ -1945,6 +1965,9 @@ dialog .row { margin-top: 22px; }
         if (!messages.length) for (const e of $('list').querySelectorAll('.empty')) e.remove();
         messages.push(ev.message);
         $('list').appendChild(entering(msgEl(ev.message, isStreaming(ev.message))));
+        if (ev.message.role === 'user') chat.rewound = undefined;
+        renderUndo();
+        markRewind();
         scrollDown(ev.message.role === 'user');
         updateMeter();
         return;
@@ -1965,6 +1988,8 @@ dialog .row { margin-top: 22px; }
           chat.lastRun = { state: ev.state, kind: ev.kind, at: Date.now() };
           scrollDown();
         }
+        if (active && chat.rewound) { chat.rewound = undefined; renderUndo(); }
+        markRewind();
         if (ev.kind === 'compact') compactEnded(ev);
         updateLiveBar();
         updateSend();
@@ -1985,6 +2010,37 @@ dialog .row { margin-top: 22px; }
         const ae = after && elOf.get(after);
         if (ae && ae.isConnected) ae.after(el);
         else $('list').appendChild(el);
+        markRewind();
+        updateMeter();
+        return;
+      }
+      case 'rewound': {
+        // As in bridge/chats.js: the messages from here on leave the chat, kept for Undo.
+        const at = messages.indexOf(byId(ev.from));
+        if (at < 0) return;
+        const removed = messages.splice(at);
+        chat.rewound = { at, messages: [...removed, ...((chat.rewound && chat.rewound.messages) || [])] };
+        const els = removed.map((m) => elOf.get(m)).filter((e) => e && e.isConnected);
+        if (!messages.length || calm.matches || document.hidden) render();
+        else {
+          for (const e of els) e.classList.add('leaving');
+          setTimeout(() => {
+            for (const e of els) e.remove();
+            renderUndo();
+            scrollDown(true);
+          }, 160);
+        }
+        markRewind();
+        updateMeter();
+        return;
+      }
+      case 'restored': {
+        const r = chat.rewound;
+        if (!r) return;
+        chat.rewound = undefined;
+        messages.splice(r.at, 0, ...r.messages);
+        render();
+        for (const m of r.messages) anim(elOf.get(m), RISE);
         updateMeter();
         return;
       }
@@ -2307,6 +2363,12 @@ dialog .row { margin-top: 22px; }
   }
 
   function render() {
+    drawMessages();
+    renderUndo();
+    markRewind();
+    if (chat && chat.rewound) scrollDown(true);
+  }
+  function drawMessages() {
     const list = $('list');
     const p0 = projects.find((x) => x.name === project);
     const welcome = !messages.length && !isCode() ? JSON.stringify([project, !!(p0 && !p0.hasClaudeMd)]) : '';
@@ -2433,16 +2495,94 @@ dialog .row { margin-top: 22px; }
       }
       if (m.content) b.appendChild(document.createTextNode(m.content));
       el.appendChild(b);
+      const foot = div('foot');
       if (m.at) {
         const w = div('when');
         w.dataset.at = m.at;
         w.title = new Date(m.at).toLocaleString();
         w.textContent = timeAgo(m.at);
-        el.appendChild(w);
+        foot.appendChild(w);
       }
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'rewind';
+      back.title = 'Go back to before this message, and edit it';
+      back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6"/><path d="M3.5 10a9 9 0 1 1-1 5"/></svg>Rewind';
+      back.onclick = () => rewindTo(m, back);
+      foot.prepend(back);
+      el.appendChild(foot);
     } else if (m.blocks) renderCodeTurn(el, m, streaming);
     else renderAssistant(el, m, streaming);
     return el;
+  }
+
+  // ------------------------------------------------------------- rewind --
+  // Which messages can be rewound to (the bridge has the same rule, rewindable in bridge/chats.js):
+  // not compacted ones, and not while something runs.
+  function markRewind() {
+    let ok = !!chat && !inTerminal() && !running();
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (isCode() && m.role === 'info' && (m.compacted || /^Conversation compacted/.test(m.content))) ok = false;
+      if (m.role !== 'user') continue;
+      const b = elOf.get(m)?.querySelector('.rewind');
+      if (b) b.hidden = !ok || !!m.archived || (isCode() && /^\//.test(m.content || ''));
+    }
+  }
+
+  let refilled = null; // what a rewind put in the message box, and the draft it replaced
+  async function rewindTo(m, btn) {
+    if (!chat || running() || sending) return;
+    const id = chat.id;
+    btn.disabled = true;
+    try {
+      const r = await apiJson(`/api/chats/${id}/rewind`, { method: 'POST', body: JSON.stringify({ messageId: m.id }) });
+      if (!chat || chat.id !== id) return;
+      refilled = { id, text: r.content || '', draft: $('input').value };
+      $('input').value = refilled.text;
+      autosize();
+      $('input').focus();
+      if (r.attachments) flashTray(`Attach ${r.attachments === 1 ? 'its file' : 'its files'} again if you still want to send ${r.attachments === 1 ? 'it' : 'them'}.`);
+    } catch (e) {
+      flashTray(e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function undoRewind(btn) {
+    const id = chat && chat.id;
+    btn.disabled = true;
+    try {
+      await apiJson(`/api/chats/${id}/rewind`, { method: 'POST', body: JSON.stringify({ undo: true }) });
+      if (refilled && refilled.id === id && chat && chat.id === id && $('input').value === refilled.text) {
+        $('input').value = refilled.draft;
+        autosize();
+      }
+      refilled = null;
+    } catch (e) {
+      btn.disabled = false;
+      flashTray(e.message);
+    }
+  }
+
+  // The line under a rewound chat, until something new is sent.
+  function renderUndo() {
+    $('list').querySelector('.undo-rewind')?.remove();
+    const r = chat && chat.rewound;
+    if (!r) return;
+    const n = r.messages.filter((m) => m.role === 'user').length;
+    const el = div('msg info undo-rewind');
+    const s = document.createElement('span');
+    s.append(`Rewound ${n} message${n === 1 ? '' : 's'}.` + (isCode() ? ' Files Codepad changed stay as they are.' : ''));
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = 'Undo';
+    b.title = 'Bring the messages back (until you send a new one)';
+    b.onclick = () => undoRewind(b);
+    s.append(b);
+    el.append(s);
+    $('list').append(entering(el));
   }
 
   // A message that arrives while you watch, rather than with the rest of a chat being opened.

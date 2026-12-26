@@ -114,6 +114,11 @@ Chats are stored by the bridge in `bridge/chats/`, not in the browser. The websi
 - **Stop:** works from any device. If the bridge restarts mid-reply, that reply is marked as stopped.
 - **Generation status:** while a reply or Claude Code session works, a line under it shows what the model is doing: *Reading the prompt (~12k tokens) · 4 s*, then *Thinking · 512 tokens · 54 tok/s*, then *Writing*. A finished reply shows its stats: tokens (and how many were thinking), tokens per second, time to first token and prompt size. A low tokens/s (below ~40) usually means the model has spilled out of GPU memory (see Model loading).
 
+**Rewind** (beside the time under each message you sent; with a mouse, point at the message) goes back to before that message. It and everything after it leave the chat, and its text returns to the message box so you can change it and send it again. **Undo** brings everything back, until something new is sent or compacted (`POST /api/chats/<id>/rewind` with `{ messageId }` or `{ undo: true }`).
+- **Only the conversation goes back.** Files that Codepad changed and project notes stay as they are, and attachments have to be added again.
+- **Not possible** for compacted messages (the model only has their summary), commands such as `/compact`, sessions started in a Note terminal, and while a reply is running. Sessions compacted before 2026-12-25 can still show the button on such a message; it then says why it can't.
+- **Codepad sessions:** Claude Code keeps its own copy of the conversation, so the host finds the message there (by the id the bridge gave it, or by text and time for older ones), and the next message resumes from the entry before it (`resumeSessionAt`). A host on another computer needs this version too.
+
 ## Claude Code with your local model
 
 `cli/` has launchers that start [Claude Code](https://claude.com/claude-code) using the model on your PC instead of Anthropic's servers. They work on the PC itself or on any other computer, through the public bridge address. Your normal `claude` command is unchanged; the launcher sets everything only for the session it starts.

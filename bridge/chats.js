@@ -241,6 +241,7 @@ module.exports = function createChats(d) {
   // -------------------------------------------------------------- runs --
   function setRun(chat, run) {
     chat.run = run;
+    delete chat.rewound; // the conversation went on: the rewind can't be undone any more
     emit(chat, { type: 'run', state: run.state, kind: run.kind, messageId: run.messageId || null });
     listChanged(chat);
   }
@@ -555,6 +556,59 @@ module.exports = function createChats(d) {
     enqueue(chat);
   }
 
+  // ----------------------------------------------------------- rewind --
+  // Goes back to before one of the user's messages: it and everything after it leave the chat.
+  // They are kept in chat.rewound, so it can be undone until something new runs (setRun). Compacted
+  // messages can't be rewound to: the model only has their summary.
+  function rewindable(chat, i) {
+    const m = chat.messages[i];
+    if (!m || m.role !== 'user' || m.archived) return false;
+    if (chat.kind !== 'code') return true;
+    // A command such as /compact isn't part of the conversation the agent keeps.
+    if (chat.origin === 'terminal' || /^\//.test(m.content || '')) return false;
+    // Sessions compacted before the `compacted` mark existed only have the text.
+    return !chat.messages.slice(i + 1).some((x) => x.role === 'info' && (x.compacted || /^Conversation compacted/.test(x.content)));
+  }
+
+  async function rewind(chat, body) {
+    if (chat.origin === 'terminal') throw httpError(400, 'Sessions started in a terminal can\'t be rewound here.');
+    const busy = () => {
+      if (chat.run) throw httpError(409, 'Something is still running in this chat. Stop it first.');
+    };
+    busy();
+    if (body.undo) {
+      const r = chat.rewound;
+      if (!r) throw httpError(409, 'There is no rewind left to undo.');
+      chat.messages.splice(r.at, 0, ...r.messages);
+      chat.lastPrompt = r.lastPrompt || undefined;
+      chat.resumeAt = r.resumeAt || undefined;
+      delete chat.rewound;
+      emit(chat, { type: 'restored' });
+      listChanged(chat);
+      await saveNow(chat);
+      return { ok: true };
+    }
+    const m = chat.messages.find((x) => x.id === String(body.messageId || ''));
+    if (!m || m.role !== 'user') throw httpError(404, 'That message is no longer in this chat.');
+    if (!rewindable(chat, chat.messages.indexOf(m))) throw httpError(400, 'That message was compacted or is a command, so the chat can\'t go back to it.');
+    // A session's own copy of the conversation has to be cut at the same place.
+    const point = chat.kind === 'code' ? await code.rewindPoint(chat, m) : undefined;
+    busy();
+    const at = chat.messages.indexOf(m);
+    if (at < 0) throw httpError(409, 'The chat changed in the meantime. Try again.');
+    const removed = chat.messages.splice(at);
+    const first = chat.rewound || { lastPrompt: chat.lastPrompt, resumeAt: chat.resumeAt, messages: [] };
+    chat.rewound = { ...first, at, messages: [...removed, ...first.messages] };
+    if (point) chat.resumeAt = point;
+    // The size of the last call no longer applies; what the system prompt and tools take still does.
+    if (chat.lastPrompt) chat.lastPrompt = { ...chat.lastPrompt, tokens: 0 };
+    emit(chat, { type: 'rewound', from: m.id });
+    listChanged(chat);
+    await saveNow(chat);
+    log(`Chat "${chat.title || chat.id}": rewound, ${removed.length} messages removed`);
+    return { ok: true, content: m.content, attachments: (m.attachments || []).length };
+  }
+
   async function deleteChat(chat) {
     if (chat.kind === 'code') {
       if (code) code.end(chat);
@@ -623,7 +677,7 @@ module.exports = function createChats(d) {
         return true;
       }
     }
-    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|stop|compact|stream|permission|mode|model))?$/.exec(p);
+    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|stop|compact|stream|permission|mode|model|rewind))?$/.exec(p);
     if (!m) return false;
     const chat = getChat(m[1], req.user);
     const action = `${req.method} ${m[2] || ''}`;
@@ -670,6 +724,10 @@ module.exports = function createChats(d) {
       case 'POST compact':
         startCompact(chat, await readJson(req));
         json(res, 202, { ok: true });
+        return true;
+      case 'POST rewind':
+        // Back to before a message ({ messageId }), or undo that ({ undo: true }).
+        json(res, 200, await rewind(chat, await readJson(req)));
         return true;
       case 'GET stream':
         watch(req, res, chat, Number(url.searchParams.get('since')));

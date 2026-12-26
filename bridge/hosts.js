@@ -18,6 +18,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 
 module.exports = function createHosts(d) {
   const { log, httpError, readJson, json, openEventStream, chats } = d;
@@ -124,6 +125,8 @@ module.exports = function createHosts(d) {
     const text = typeof body.content === 'string' ? body.content.trim().slice(0, 100000) : '';
     const att = attachments(body.attachments);
     if (!text && !att.shown.length) throw httpError(400, 'The message is empty.');
+    // The message's id in Claude Code's own copy of the conversation, to find it again for a rewind.
+    const uuid = crypto.randomUUID();
     command(chat.host, {
       type: 'message',
       chatId: chat.id,
@@ -135,9 +138,11 @@ module.exports = function createHosts(d) {
       permissionMode: chat.permissionMode,
       alwaysAllow: chat.alwaysAllow || undefined,
       model: chat.model || undefined,
-      resume: chat.sdkSessionId || undefined,
+      resume: chat.resumeAt === 'start' ? undefined : chat.sdkSessionId || undefined,
+      resumeAt: chat.resumeAt || undefined, // after a rewind
+      uuid,
     });
-    const user = { id: chats.newId(), role: 'user', content: text, at: Date.now() };
+    const user = { id: chats.newId(), role: 'user', content: text, at: Date.now(), uuid };
     if (att.shown.length) user.attachments = att.shown;
     const turn = { id: chats.newId(), role: 'assistant', blocks: [], at: Date.now() };
     chat.messages.push(user, turn);
@@ -168,9 +173,32 @@ module.exports = function createHosts(d) {
     if (turn.notice === text) say('');
   }
 
+  // Where Claude Code has to resume from to go back to before `m`: the id of the last entry before
+  // it in its own copy of the conversation, or 'start'. That copy is on the host, so it looks it up.
+  const lookups = new Map(); // request id -> resolve
+  async function rewindPoint(chat, m) {
+    if (!chat.sdkSessionId) return 'start'; // nothing reached Claude Code yet
+    const requestId = crypto.randomUUID();
+    const answer = new Promise((resolve) => lookups.set(requestId, resolve));
+    const timer = setTimeout(() => lookups.get(requestId)?.({ late: true }), 15000);
+    try {
+      command(chat.host, { type: 'rewind', chatId: chat.id, requestId, cwd: chat.cwd, session: chat.sdkSessionId, uuid: m.uuid, content: m.content, attached: !!m.attachments, at: m.at });
+      const r = await answer;
+      if (r.late) throw httpError(504, `"${chat.hostName}" didn't answer. If it's another computer, update its Codepad host.`);
+      // The newest message never reached Claude Code (it failed first): there is nothing to cut.
+      const later = chat.messages.slice(chat.messages.indexOf(m) + 1);
+      if (!r.point && !r.error && !later.some((x) => x.role === 'user' || (x.blocks && x.blocks.length))) return undefined;
+      if (!r.point) throw httpError(409, r.error || 'That message isn\'t in the part of the conversation Codepad still has, so it can\'t go back to it.');
+      return r.point;
+    } finally {
+      clearTimeout(timer);
+      lookups.delete(requestId);
+    }
+  }
+
   // A line in the conversation that isn't from the user or the agent, e.g. a model switch.
-  function info(chat, text) {
-    const m = { id: chats.newId(), role: 'info', content: text, at: Date.now() };
+  function info(chat, text, more) {
+    const m = { id: chats.newId(), role: 'info', content: text, at: Date.now(), ...more };
     chat.messages.push(m);
     chats.emit(chat, { type: 'message', message: m });
   }
@@ -374,6 +402,10 @@ module.exports = function createHosts(d) {
       chats.saveSoon(chat);
       return;
     }
+    if (ev.type === 'rewind_point') return lookups.get(ev.requestId)?.(ev);
+    // The model is answering from the rewound conversation, so Claude Code has saved that branch:
+    // from here a plain resume continues it. (Until then, a message that failed is sent from there again.)
+    if (chat.resumeAt && ['block_start', 'delta', 'tool_use', 'compacted'].includes(ev.type)) chat.resumeAt = undefined;
     if (ev.type === 'compacted') {
       // Claude Code compacted the conversation: the last call's size no longer applies. Its own
       // number for the new size leaves out the system prompt and tools, so those are added (measured
@@ -385,10 +417,12 @@ module.exports = function createHosts(d) {
         turn.ctx = after && ev.context > 0 ? { used: after, context: ev.context, approx: true } : undefined;
         if (turn.ctx) chats.emit(chat, { type: 'ctx_usage', id: turn.id, ctx: turn.ctx });
       }
+      let text = 'Conversation compacted.';
       if (ev.before > 0 && after) {
         const k = (n) => (n < 1000 ? String(Math.round(n)) : `${Math.round(n / 1000)}k`);
-        info(chat, `Conversation compacted: about ${k(ev.before)} → ${k(after)} tokens. The model now works from a summary of the older messages.`);
+        text = `Conversation compacted: about ${k(ev.before)} → ${k(after)} tokens. The model now works from a summary of the older messages.`;
       }
+      info(chat, text, { compacted: true }); // messages before it can't be rewound to
       chats.saveSoon(chat);
       return;
     }
@@ -614,7 +648,7 @@ module.exports = function createHosts(d) {
     run();
   }
 
-  const api = { list, validateNew, adoptExisting, message, stop, permission, setMode, setModel, end, handle, startLocalHost };
+  const api = { list, validateNew, adoptExisting, message, stop, permission, setMode, setModel, rewindPoint, end, handle, startLocalHost };
   chats.setCode(api);
   return api;
 };
