@@ -267,16 +267,17 @@ body.opening #messages { opacity: .5; transition-delay: .12s; }
 }
 body.opening .msgwrap::before { animation: sweep 1.1s ease-in-out .15s infinite; }
 @keyframes sweep { from { opacity: 1; left: -34%; } to { opacity: 1; left: 100%; } }
-#jump {
-  position: absolute; left: 50%; bottom: 14px; z-index: 1; transform: translateX(-50%);
+#jump, #jumpUp {
+  position: absolute; left: 50%; bottom: 14px; z-index: 1; --from: 10px; transform: translateX(-50%);
   border-radius: 999px; padding: 6px 16px; font-size: 13px; box-shadow: var(--shadow);
   transition: background-color .15s, opacity .18s, transform .22s var(--ease), display .18s allow-discrete;
 }
+#jumpUp { bottom: auto; top: 14px; --from: -10px; }
 /* Scrolled up while a reply is still being written below. */
 #jump.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
-#jump:active { transform: translateX(-50%) translateY(1px); }
-#jump[hidden] { opacity: 0; transform: translateX(-50%) translateY(10px); pointer-events: none; }
-@starting-style { #jump:not([hidden]) { opacity: 0; transform: translateX(-50%) translateY(10px); } }
+#jump:active, #jumpUp:active { transform: translateX(-50%) translateY(1px); }
+#jump[hidden], #jumpUp[hidden] { opacity: 0; transform: translateX(-50%) translateY(var(--from)); pointer-events: none; }
+@starting-style { :is(#jump, #jumpUp):not([hidden]) { opacity: 0; transform: translateX(-50%) translateY(var(--from)); } }
 .inner { max-width: 800px; margin: 0 auto; }
 
 /* ------------------------------------------------------------ messages -- */
@@ -955,6 +956,7 @@ dialog .row { margin-top: 22px; }
     <div class="msgwrap">
       <div id="messages" tabindex="-1"><div class="inner" id="list"></div></div>
       <button id="jump" hidden>↓ Latest</button>
+      <button id="jumpUp" hidden>↑ Start of reply</button>
     </div>
     <div class="composer">
       <div class="slashpop" id="slashPop" role="listbox" aria-label="Commands" hidden></div>
@@ -3263,9 +3265,9 @@ void main(){
   const distanceOf = (el) => el.scrollHeight - el.scrollTop - el.clientHeight;
   // Our own scrolling only ever moves down, so any upward move is the user's.
   function follower(el, onChange) {
-    const f = { on: true, lastTop: el.scrollTop };
+    const f = { on: true, going: 0, lastTop: el.scrollTop };
     const check = () => {
-      if (distanceOf(el) <= STICK_PX) f.on = true;
+      if (!f.going && distanceOf(el) <= STICK_PX) f.on = true;
       else if (el.scrollTop < f.lastTop - 1) f.on = false; // moved up
       f.lastTop = el.scrollTop;
       if (onChange) onChange();
@@ -3275,6 +3277,18 @@ void main(){
       if (e.deltaY < 0) f.on = false;
       else if (distanceOf(el) <= STICK_PX * 3) f.on = true;
     }, { passive: true });
+    // Glides to another place and stays there. Its first steps are still near the bottom, which doesn't count.
+    const there = () => { clearTimeout(f.going); f.going = 0; };
+    el.addEventListener('scrollend', there);
+    f.goTo = (top) => {
+      there();
+      f.on = false;
+      f.going = setTimeout(there, 1500); // for browsers without "scrollend"
+      // From far away: the last stretch is enough to see where it's going.
+      const far = el.clientHeight * 2.5;
+      if (el.scrollTop - top > far + 200) el.scrollTop = top + far;
+      el.scrollTo({ top, behavior: calm.matches ? 'auto' : 'smooth' });
+    };
     f.toBottom = () => {
       if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) return;
       el.scrollTop = el.scrollHeight;
@@ -3283,7 +3297,24 @@ void main(){
     return f;
   }
   const box = $('messages');
+  // The reply in the middle of the screen, if it started well above the top. An older one doesn't count
+  // while your newest message is on screen: the answer to that is what you're waiting for.
+  function longReply() {
+    const all = $('list').children;
+    const { top, height, bottom } = box.getBoundingClientRect();
+    let lo = 0;
+    for (let hi = all.length; lo < hi;) {
+      const i = (lo + hi) >> 1;
+      if (all[i].getBoundingClientRect().top <= top + height / 2) lo = i + 1;
+      else hi = i;
+    }
+    const el = all[lo - 1];
+    if (!el || !el.classList.contains('assistant') || el.getBoundingClientRect().top >= top - 120) return null;
+    for (let i = all.length - 1; i >= lo; i--) if (all[i].classList.contains('user')) return all[i].getBoundingClientRect().top < bottom ? null : el;
+    return el;
+  }
   const updateJump = () => {
+    $('jumpUp').hidden = !longReply();
     $('jump').hidden = distanceOf(box) < 200;
     $('jump').classList.toggle('live', running());
   };
@@ -3302,6 +3333,15 @@ void main(){
   $('jump').addEventListener('click', () => {
     page.on = true;
     box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+  });
+  // To where the reply starts, with the end of your message above it. It can go on being written meanwhile.
+  $('jumpUp').addEventListener('click', () => {
+    const el = longReply();
+    if (!el) return updateJump();
+    const start = el.getBoundingClientRect().top;
+    const before = el.previousElementSibling ? start - el.previousElementSibling.getBoundingClientRect().top : 0;
+    const room = before < 170 ? before + 22 : 150; // all of a short message
+    page.goTo(Math.max(0, box.scrollTop + start - box.getBoundingClientRect().top - room));
   });
   // A Thinking box (it scrolls on its own): keeps following its newest text the same way.
   function followBox(el) {
