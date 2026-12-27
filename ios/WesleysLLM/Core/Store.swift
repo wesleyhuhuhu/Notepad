@@ -316,7 +316,17 @@ enum Phase: String { case idle, read, think, write, wait }
     }
     // "typed" is the access token or sign-in link of someone whose name is in use already.
     func signIn(name: String, invite given: String, token typed: String?) async -> SignIn {
-        if let to = Self.part("bridge", of: typed ?? given) { bridgeUrl = to }
+        if let link = Self.part("bridge", of: typed ?? given) {
+            let to = link.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            // A link to someone else's bridge looks the same, but everything typed goes to them.
+            if to != api.base, to != Self.defaultBridge, !Self.oldBridges.contains(to) {
+                let sure = await withCheckedContinuation { c in
+                    ask = Ask(title: "Connect to a different PC?", text: "This link leads to \(to) instead of the PC this app is set up for. Everything you type would go there. Only go on if you know whose it is.", ok: "Connect", danger: true) { c.resume(returning: $0 != nil) }
+                }
+                guard sure else { return .failed("") }
+            }
+            bridgeUrl = Self.oldBridges.contains(to) ? Self.defaultBridge : to
+        }
         do {
             var to = "", new = false
             if let typed {

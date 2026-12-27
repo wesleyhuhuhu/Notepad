@@ -404,6 +404,8 @@ final class PhoneTests: Base {
         start(["TEST_TOKEN": "", "TEST_THEME": "light"])
         fill("name", mia); goOn(); see(words("Paste your invite link"), "it takes an invite")
         fill("invite", "zzzz"); goOn(); see(words("That invite link doesn't work"), "a wrong one"); pause(); snap("a4 wrong invite")
+        fill("invite", "https://wesleyhuhuhu.github.io/Notepad/#bridge=http%3A%2F%2F127.0.0.1%3A8890&invite=test"); goOn(); see(label("Connect to a different PC?"), "the question about another PC"); pause(); snap("a4b another PC"); app.buttons.matching(NSPredicate(format: "label == 'Cancel'")).firstMatch.tap(); pause()
+        XCTAssertTrue(el("signIn").exists, "not signed in there")
         fill("invite", link); film("sign-in"); goOn()
         see(label("You're signed in as \(mia)"), "the welcome"); pause(1); snap("a5 signed in with a name")
         signedIn(as: mia); see(el("signOut"), "Sign out"); XCTAssertFalse(el("viewAs").exists, "no one else's chats"); snap("a6 a guest's list")
