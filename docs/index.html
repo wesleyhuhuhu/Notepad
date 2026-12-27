@@ -931,6 +931,7 @@ dialog h2 { margin: 0 0 16px; font-size: 19px; font-weight: 650; letter-spacing:
 #sIdleBox { margin-top: 10px; }
 #sPeople { display: grid; gap: 8px; }
 #sNamesBox { margin: 12px 0 0; }
+#sNamesBox label + label { margin-top: 8px; }
 .person { display: flex; align-items: center; gap: 10px; }
 .person .who { flex: 1; min-width: 0; font-size: 14px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person .pickbox { flex: 0 0 min(200px, 55%); }
@@ -1234,7 +1235,8 @@ dialog .row { margin-top: 22px; }
       <label id="sPeopleLabel">Codepad access</label>
       <div id="sPeople" role="group" aria-labelledby="sPeopleLabel"></div>
       <div class="hint" id="sPeopleHint" role="status"></div>
-      <div class="field check" id="sNamesBox"><label><input type="checkbox" id="sNames"> New people can sign in with just a name</label></div>
+      <div class="field check" id="sNamesBox"><label><input type="checkbox" id="sNames"> New people can sign in with just a name</label>
+        <label><input type="checkbox" id="sOpen"> They can use Codepad right away</label></div>
     </div>
     <div class="field">
       <label for="sTheme">Theme</label>
@@ -2026,6 +2028,8 @@ void main(){
     $('sPeopleField').hidden = !isAdmin() || !(others.length || status.newNames !== undefined);
     $('sNamesBox').hidden = !status || status.newNames === undefined;
     $('sNames').checked = !!(status && status.newNames);
+    $('sOpen').checked = !!(status && status.newCodepad);
+    $('sOpen').parentNode.hidden = !status || status.newCodepad === undefined;
     $('sPeopleHint').textContent = note || PEOPLE_HINT;
     $('sPeople').replaceChildren(...others.map((u) => {
       const row = Object.assign(document.createElement('div'), { className: 'person' });
@@ -2063,9 +2067,21 @@ void main(){
     const on = $('sNames').checked;
     try {
       status.newNames = (await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ newNames: on }) })).newNames;
-      $('sPeopleHint').textContent = on ? 'New people can sign in with a name. They start with ordinary chats only.' : 'Only people who have signed in before can sign in now.';
+      $('sPeopleHint').textContent = on ? 'New people can sign in with a name.' : 'Only people who have signed in before can sign in now.';
     } catch (e) {
       $('sNames').checked = !on;
+      $('sPeopleHint').textContent = `That didn't work: ${e.message}`;
+    }
+  });
+  $('sOpen').addEventListener('change', async () => {
+    const on = $('sOpen').checked;
+    try {
+      const j = await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ newCodepad: on }) });
+      status.users = j.users;
+      status.newCodepad = j.newCodepad;
+      renderPeople(on ? 'Anyone who signs in can use Codepad, in projects they make.' : 'People with just a name have ordinary chats only, unless you picked something else for them.');
+    } catch (e) {
+      $('sOpen').checked = !on;
       $('sPeopleHint').textContent = `That didn't work: ${e.message}`;
     }
   });

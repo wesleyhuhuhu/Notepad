@@ -11,8 +11,9 @@
 // something else (website: Settings, Codepad access).
 //
 // People can also sign in with just a name (signIn). A name is no secret: whoever types it is that
-// person. So they start with "off", can't have "full", and can't take the name of someone with an
-// access token. "blocked" keeps a name from signing in.
+// person. So they can't have "full", and can't take the name of someone with an access token. They
+// have "own" until the owner picks something else, or "off" when new people don't get Codepad.
+// "blocked" keeps a name from signing in.
 //
 // Kept in bridge/people.json: access, the projects each person made, and the people with just a name.
 const fs = require('fs');
@@ -65,6 +66,14 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     save();
     log(`New people can${on ? '' : "'t"} sign in with a name now`);
   }
+  // Codepad for everyone with just a name whose access the owner hasn't picked. Returns who that is.
+  const newCodepad = () => saved.newCodepad !== false;
+  function setNewCodepad(on) {
+    saved.newCodepad = !!on;
+    save();
+    log(`People with just a name ${on ? 'can' : "can't"} use Codepad now, unless set otherwise`);
+    return users.filter((u) => u.guest && !saved[u.id].codepad).map((u) => u.id);
+  }
   const recent = new Map(); // address -> { tries: [times], made: [times] }
   function signIn(given, addr) {
     const now = Date.now();
@@ -99,7 +108,7 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     if (!u) return 'off';
     if (u.id === 'owner' || u.admin) return 'full';
     const l = saved[u.id] && saved[u.id].codepad;
-    if (u.guest) return GUEST_LEVELS.includes(l) ? l : 'off';
+    if (u.guest) return GUEST_LEVELS.includes(l) ? l : newCodepad() ? 'own' : 'off';
     return LEVELS.includes(l) ? l : 'own';
   }
   const limited = (who) => level(who) !== 'full';
@@ -135,5 +144,5 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     const m = /^session-([a-z0-9]+)-([\w-]{43})$/.exec(token);
     return m && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(sign('session ' + m[1]))) ? m[1] : null;
   }
-  return { signIn, newNames, setNewNames, level, limited, mayUse, need, made, set, place, sessionToken, sessionOf };
+  return { signIn, newNames, setNewNames, newCodepad, setNewCodepad, level, limited, mayUse, need, made, set, place, sessionToken, sessionOf };
 };

@@ -1944,6 +1944,7 @@ async function handleStatus(res, user) {
     user: user ? publicUser(user) : null,
     users: user && user.admin ? USERS.map(publicUser) : undefined,
     newNames: user && user.admin ? people.newNames() : undefined,
+    newCodepad: user && user.admin ? people.newCodepad() : undefined,
   });
 }
 
@@ -2300,11 +2301,12 @@ const server = http.createServer(async (req, res) => {
         if (!req.user.admin) return json(res, 403, { error: 'Only the owner can change this.' });
         const body = await readJson(req);
         if (typeof body.newNames === 'boolean') people.setNewNames(body.newNames);
+        if (typeof body.newCodepad === 'boolean') for (const id of people.setNewCodepad(body.newCodepad)) hosts.accessChanged(id);
         if (body.id) {
           people.set(String(body.id), String(body.codepad || ''));
           hosts.accessChanged(String(body.id));
         }
-        return json(res, 200, { users: USERS.map(publicUser), newNames: people.newNames() });
+        return json(res, 200, { users: USERS.map(publicUser), newNames: people.newNames(), newCodepad: people.newCodepad() });
       }
       case 'GET /api/claude-md': {
         const t = await mdTarget(project, who);

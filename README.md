@@ -101,7 +101,7 @@ Each person sees only their own chats and Claude Code sessions. You and the peop
 - **Other people:** `"users": [{ "name": "Partner", "token": "…", "admin": false }]`. Tokens need at least 16 characters. `"admin": true` would let that person view the others' chats too. Restart the bridge after changing the list.
 - **Signing in with just a name:** the site asks a new visitor for their name, and that name is their login: typing it again, on any device, opens the same chats. There's no password, so **anyone who types a name gets into its chats**; the page says so.
   - Names of people with an access token can't be used this way: the page then asks for the token.
-  - New names start with ordinary chats only. You can turn Codepad on for them under **Settings → Codepad access**, but not full access. **Can't sign in** there blocks a name and keeps its chats, and **New people can sign in with just a name** turns new names off.
+  - They can use Codepad right away, in projects they make (**Own projects only**, below); full access isn't possible. Turn **They can use Codepad right away** off under **Settings → Codepad access** and they have ordinary chats only, except where you picked something for a person. **Can't sign in** there blocks a name and keeps its chats, and **New people can sign in with just a name** turns new names off.
   - They get a **Sign out** button next to their name. It clears everything of theirs from that browser.
   - Limits: 5 new names a day and 30 tries per 15 minutes from one address, 50 names in all. The people are in `bridge/people.json`; what the browser gets is signed with `bridge/signing-key` (delete it and restart to sign everyone with a name out).
 - **Signing in with a token:** the person types their name and then their token, or opens the one-click link `https://<site>/#bridge=<bridge address>&token=<their token>`. For the partner account, that link is in `bridge/partner-link.txt` (ignored by git; keep it private). The sidebar shows **Signed in as <name>**, and **Test connection** says whose token it is.
@@ -218,8 +218,8 @@ The reply cap covers thinking too. At 8,192 a long think, for example while weig
 | Access | What it allows |
 |---|---|
 | **Full access** | Every project and connected computer, like the owner. Files outside a session's folder ask for approval first. |
-| **Own projects only** (new people with a token) | Codepad on this PC, in projects they made. Everything else on the PC is refused, also in Auto mode. |
-| **No Codepad** (new people with just a name) | Ordinary chats only. |
+| **Own projects only** (everyone new) | Codepad on this PC, in projects they made. Everything else on the PC is refused, also in Auto mode. |
+| **No Codepad** | Ordinary chats only. |
 
 For the last two, projects they didn't make don't exist: not in the menu, not in chats, not by asking for them by name. They also have general notes (CLAUDE.md) of their own instead of the global one, can't see or connect other computers, and get a 403 for this setting. To give someone a project that exists already, add its name to their `"projects"` in `bridge/people.json` and restart the bridge.
 
@@ -537,7 +537,7 @@ To stop public access entirely: `tailscale funnel --https=443 off`.
 - Anyone with the bridge URL **and** the token can use your model, read your chats, read the code in your project folders (through the model), create project folders, and edit CLAUDE.md files.
 - With Claude Code sessions they could also **ask for commands to run** on your connected computers. Those still need an approval click on the website, but the token is what protects the website. Use a long random token and keep it private. To change it, delete `accessToken` from `bridge/config.json` and restart; a new one is generated. Then enter it again on each device and run `claude-local --setup` on other computers.
 - What someone else can reach is up to **Settings → Codepad access**.
-- Anyone who finds the site can sign in with a new name and chat with the model, unless **New people can sign in with just a name** is off. They can't reach files, projects or Codepad until you allow it. A name isn't a secret, so whoever knows the name of someone with Codepad can use Codepad as them.
+- **Anyone who finds the site can sign in with a new name, and with Codepad they can run programs on this PC**, under your Windows account. The folder check stops plain attempts to leave their folder, not someone who means to. To close that: turn off **They can use Codepad right away** or **New people can sign in with just a name**.
 - Sessions only work inside the folders each computer allows (`--root`), and `claude-remote` checks the folder again before starting.
 - The bridge only listens on `127.0.0.1`; the internet reaches it only through Funnel.
 - After 10 different wrong tokens from one address, that address is locked out for 15 minutes. A device that keeps trying an old token counts once.
