@@ -184,6 +184,10 @@ final class PhoneTests: Base {
         open("Rate limiter"); see(label("Want me to add it"), "the chat"); snap("60 chat")
         tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'nano'")).firstMatch, "nano"); see(label("Model switched to nano"), "switch line"); pause(1); snap("61 switched")
         say("And a short answer"); pause(1.5); snap("62 loading"); idle(60); pause(); snap("63 answered")
+        // It's the model of every conversation now, until another one is picked.
+        open("Long chat"); see(label("Model: nano"), "the same model in another chat"); snap("64 other chat")
+        tap(el("model"), "model"); XCTAssertFalse(label("Default").exists, "no default model in the menu"); snap("65 menu")
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'qwen4-35b'")).firstMatch, "qwen4-35b"); see(label("Model switched to qwen4-35b, for all conversations"), "switched back"); see(label("Model: qwen4-35b"), "it loads by itself", 60); snap("66 switched back")
     }
     // The PC is asleep when the app opens, and drops out during a reply.
     func test7Unreachable() {

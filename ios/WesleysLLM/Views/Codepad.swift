@@ -13,8 +13,7 @@ struct SessionBar: View {
                 Flow(spacing: 8) {
                     pick(.mode, Mode.label[chat.mode] ?? chat.mode, "Permission mode")
                     if !note {
-                        let def = store.status?.defaultModel ?? ""
-                        pick(.sessionModel, chat.pendingModel != nil ? "Switching…" : chat.model ?? (def.isEmpty ? "Default model" : "Default (\(def))"), "Model").disabled(chat.pendingModel != nil)
+                        pick(.sessionModel, chat.pendingModel != nil ? "Switching…" : store.currentModel.isEmpty ? "Model" : store.currentModel, "Model").disabled(chat.pendingModel != nil)
                     }
                 }
                 if h?.online != true {

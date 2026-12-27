@@ -7,7 +7,7 @@ struct Command: Identifiable, Equatable {
         Command(name: "compact", args: "[focus]", help: "Summarize the conversation so far to free up context", place: "both"),
         Command(name: "btw", args: "[question]", help: "Ask something on the side, without interrupting", place: "aside"),
         Command(name: "mode", args: "[ask|edits|auto|plan]", help: "Set the session's permission mode", place: "code"),
-        Command(name: "model", args: "[name|default]", help: "Switch this Codepad session's model (compacts first if needed)", place: "codepad"),
+        Command(name: "model", args: "[name]", help: "Switch the model, for all conversations (compacts first if needed)", place: "codepad"),
         Command(name: "new", args: "", help: "Start a new chat (in a session: a new session)", place: "both"),
         Command(name: "stop", args: "", help: "Stop the reply or turn in progress", place: "both"),
         Command(name: "help", args: "", help: "Show these commands", place: "both"),
@@ -53,7 +53,9 @@ enum Phase: String { case idle, read, think, write, wait }
     var theme: String
     var allowEdits: Bool { didSet { Saved.set("allowEdits", allowEdits) } }
     var project: String
-    var plainModel: String // the model ordinary chats use ("" = the default)
+    // Everything uses the model in use (status.defaultModel). Only the secondary model, which has its own
+    // GPU, can be set for this device's ordinary chats.
+    var plainModel: String
     // from the bridge
     var projects: [Project] = []
     var projectsRoot = ""
@@ -149,7 +151,7 @@ enum Phase: String { case idle, read, think, write, wait }
         if let problem { return problem }
         guard status != nil else { return ("", "Connecting…") }
         if !loadingNow.isEmpty { return ("busy", "Loading \(loadingNow)…") }
-        if isCode, let p = chat?.pendingModel { return ("busy", "Switching to \(p.isEmpty ? status?.defaultModel ?? "the default model" : p)…") }
+        if isCode, let p = chat?.pendingModel { return ("busy", "Switching to \(p.isEmpty ? status?.defaultModel ?? "another model" : p)…") }
         if inTerminal {
             let on = models.filter { $0.loaded == true }.map(\.id)
             return ("ok", on.isEmpty ? "Connected (no model loaded)" : on.joined(separator: ", "))
@@ -249,8 +251,9 @@ enum Phase: String { case idle, read, think, write, wait }
                 loadingAgain?.cancel()
                 if !loadingNow.isEmpty { loadingAgain = Task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { await refreshStatus() } } }
             } else { problem = ("warn", "PC online, no model available") }
+            // Only the secondary model stays picked here; while a chat is compacted for a switch, the new one.
             let saved = Saved.str("model")
-            plainModel = s.models.contains { $0.id == saved } ? saved : ""
+            plainModel = plainSwitch?.to ?? (s.models.contains { $0.id == saved && $0.second != nil } ? saved : "")
             if !viewOptions.contains(where: { $0.id == viewAs }) { viewAs = "" }
             if s.second?.state == "loaded" { secondError = "" }
             if !s.allowModelEdits { allowEdits = false }
@@ -680,13 +683,13 @@ enum Phase: String { case idle, read, think, write, wait }
         withAnimation(Move.pop) { menu = menu == .model ? nil : .model }
         Task { await refreshStatus() } // what's loaded may have changed
     }
-    // One too long for the new model is compacted first, on the current one.
+    // Switches to a model, for all conversations (the secondary one: only for this device's chats, or this
+    // session). A chat too long for the new model is compacted first, on the current one.
     func pick(model id: String) async {
         guard id != currentModel else { return }
         let m = model(id)
         if m?.second == "off" { await toggleSecond(load: true) } // unloaded by hand: picking it loads it again
-        let value = id == status?.defaultModel ? "" : id
-        if isCode { return await setSessionModel(value) }
+        if isCode { return await setSessionModel(id) }
         let from = plainModel, used = usage.used
         if let chat, needsCompact(id), !sendable.live.isEmpty {
             plainSwitch = (chat.id, from, id)
@@ -697,20 +700,36 @@ enum Phase: String { case idle, read, think, write, wait }
                 plainSwitch = nil
                 return info("The model wasn't switched: \(error.localizedDescription)")
             }
-            return setPlain(value)
+            return setPlain(id) // compactEnded does the rest
         }
-        setPlain(value)
-        if chat != nil, !messages.isEmpty { info("Model switched to \(id). It takes over with your next message\(m?.loaded == false ? "; it has to load first, which adds about 30 seconds" : "").") }
+        await use(model: id)
     }
-    private func setPlain(_ v: String) { withAnimation(Move.soft) { plainModel = v }; Saved.set("model", v) }
+    // Makes it the model in use.
+    private func use(model id: String) async {
+        var text = "Model switched to \(id), for your chats on this device."
+        if model(id)?.second != nil { setPlain(id) } else {
+            do {
+                let r = try await api.json("/api/model", method: "POST", body: ["model": id])
+                withAnimation(Move.soft) { status?.defaultModel = id }
+                setPlain("")
+                text = "Model switched to \(id), for all conversations." + (r.flag("loading") == true ? " It's loading now, which takes about 30 seconds." : "")
+                Task { await refreshStatus() }
+            } catch { return info("The model wasn't switched: \(error.localizedDescription)") }
+        }
+        if chat != nil, !messages.isEmpty { info(text) }
+    }
+    private func setPlain(_ v: String) { withAnimation(Move.soft) { plainModel = v }; Saved.set("model", model(v)?.second != nil ? v : "") }
 
     func setSessionModel(_ value: String) async {
         guard let chat, chat.isCode, !chat.isTerminal else { return }
-        if (chat.model ?? "") == value { return info("This session is already set to \(value.isEmpty ? "the default model" : value).") }
+        if currentModel == value { return info("\(value) is already in use.") }
         if running { return info("Wait for Codepad to finish (or stop it), then switch models.") }
         do {
             let r = try await api.json("/api/chats/\(chat.id)/model", method: "POST", body: ["model": value])
-            if r.flag("compacting") != true { withAnimation(Move.snap) { chat.model = value.isEmpty ? nil : value } }
+            if r.flag("compacting") != true {
+                withAnimation(Move.snap) { chat.model = r.str("model").flatMap { $0.isEmpty ? nil : $0 } }
+                await refreshStatus()
+            }
         } catch { info("The model wasn't switched: \(error.localizedDescription)") }
     }
     func setSessionMode(_ mode: String) async {
@@ -764,7 +783,7 @@ enum Phase: String { case idle, read, think, write, wait }
         if let p = plainSwitch, p.chat == chat?.id {
             // It was for a model switch: go back to the old model if it didn't finish.
             plainSwitch = nil
-            if state == "done" { info("Model switched to \(p.to). It takes over with your next message.") } else {
+            if state == "done" { Task { await use(model: p.to) } } else {
                 setPlain(p.from)
                 info("Compacting didn't finish, so the model wasn't switched to \(p.to).")
             }
@@ -903,7 +922,6 @@ enum Phase: String { case idle, read, think, write, wait }
         case "model":
             if arg.isEmpty { openModelMenu(); break }
             let want = arg.lowercased(), ids = models.map(\.id)
-            if want == "default" { await setSessionModel(""); break }
             var hits = ids.filter { $0.lowercased() == want } + ids.filter { $0.lowercased() != want && $0.lowercased().contains(want) }
             if hits.isEmpty { info("No model matches \"\(arg)\". Models: \(ids.joined(separator: ", "))"); break }
             if hits.count > 1, hits[0].lowercased() != want {

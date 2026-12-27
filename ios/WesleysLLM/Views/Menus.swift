@@ -148,7 +148,7 @@ struct ModelMenu: View {
         .scrollBounceBehavior(.basedOnSize)
     }
     private func sub(_ m: ModelInfo, _ loading: Bool) -> String {
-        [m.id == store.status?.defaultModel ? "Default" : "", m.second != nil && m.gpu != nil ? "Secondary model on the \(m.gpu!)" : "", m.size.map { kTok($0) + " context" } ?? "",
+        [m.second != nil && m.gpu != nil ? "Secondary model on the \(m.gpu!)" : "", m.size.map { kTok($0) + " context" } ?? "",
          loading ? "loading…" : m.loaded == true ? "loaded" : m.loaded == false ? "not loaded" : "", loading ? "" : m.note ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
@@ -182,14 +182,13 @@ struct SessionModelMenu: View {
     @State private var picked: String?
     @Namespace private var ns
     var body: some View {
-        let cur = store.chat?.model ?? "", on = picked ?? cur, def = store.status?.defaultModel ?? ""
+        let cur = store.currentModel, on = picked ?? cur
         ScrollView {
             VStack(spacing: 0) {
-                row("", def.isEmpty ? "Default model" : "Default (\(def))", "Follows the default if it changes", 0, on, cur)
                 ForEach(Array(store.models.enumerated()), id: \.element.id) { i, m in
-                    row(m.id, m.id, [m.size.map { kTok($0) + " context" } ?? "", m.loaded == true ? "loaded" : "not loaded", m.note ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), i + 1, on, cur)
+                    row(m.id, m.id, [m.size.map { kTok($0) + " context" } ?? "", m.loaded == true ? "loaded" : "not loaded", m.note ?? ""].filter { !$0.isEmpty }.joined(separator: " · "), i, on, cur)
                 }
-                if !cur.isEmpty, store.model(cur) == nil { row(cur, cur, "", store.models.count + 1, on, cur) }
+                if !cur.isEmpty, store.model(cur) == nil { row(cur, cur, "", store.models.count, on, cur) }
             }
             .padding(6)
         }
