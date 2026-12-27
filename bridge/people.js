@@ -74,21 +74,27 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     log(`People with just a name ${on ? 'can' : "can't"} use Codepad now, unless set otherwise`);
     return users.filter((u) => u.guest && !saved[u.id].codepad).map((u) => u.id);
   }
-  // The invite link's code. Without it nobody new gets in, and nobody can try names.
-  const newInvite = () => crypto.randomBytes(12).toString('base64url');
-  if (typeof saved.invite !== 'string' || saved.invite.length < 12) {
+  // The invite link's code. Without it nobody new gets in, and nobody can try names. Short, without
+  // letters that look alike: 31^8 is plenty with TRIES per address.
+  const LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const newInvite = () => Array.from({ length: 8 }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join('');
+  if (typeof saved.invite !== 'string' || !/^[a-z2-9]{8}$/.test(saved.invite)) {
+    // A long one from the first day works until the link is replaced: it may have been sent already.
+    if (typeof saved.invite === 'string' && saved.invite.length >= 12) saved.oldInvite = saved.invite;
     saved.invite = newInvite();
     save();
   }
   const invite = () => saved.invite;
   function replaceInvite() {
     saved.invite = newInvite();
+    delete saved.oldInvite;
     save();
     log('The invite link was replaced');
   }
   const invited = (code) => {
     const hash = (s) => crypto.createHash('sha256').update(String(s)).digest();
-    return crypto.timingSafeEqual(hash(code), hash(saved.invite));
+    const is = (s) => typeof s === 'string' && crypto.timingSafeEqual(hash(code), hash(s));
+    return is(saved.invite) || is(saved.oldInvite);
   };
   const recent = new Map(); // address -> { tries: [times], made: [times] }
   function signIn(given, code, addr) {
