@@ -18,6 +18,8 @@ class Base: XCTestCase {
         app.launch()
     }
     func el(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+    // Text on screen. (`label` finds the message box too: what the tests typed is in its label.)
+    func words(_ part: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
     func label(_ part: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
     func snap(_ name: String) {
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -64,7 +66,7 @@ class Base: XCTestCase {
     }
     // Your message is right below the bar at the top, so the start of the reply to it is on screen.
     func atTop(_ text: String) {
-        let e = label(text)
+        let e = words(text)
         guard see(e, "the message " + text) else { return }
         let y = still(e)?.minY ?? 0
         if y < 140 || y > 270 { snap("not at the top " + text); XCTFail("\(text) isn't at the top but at \(y)") }
@@ -94,6 +96,10 @@ class Base: XCTestCase {
         c.receive(minimumIncompleteLength: 1, maximumLength: 9) { _, _, _, _ in done.fulfill() }
         wait(for: [done], timeout: 20); c.cancel()
     }
+    func gone(_ e: XCUIElement, _ what: String, _ time: TimeInterval) {
+        let x = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: e)
+        if XCTWaiter().wait(for: [x], timeout: time) != .completed { snap("still there " + what); XCTFail("still there: \(what)") }
+    }
     func idle(_ time: TimeInterval = 90) {
         let e = expectation(for: NSPredicate(format: "label == 'Send'"), evaluatedWith: el("send"))
         if XCTWaiter().wait(for: [e], timeout: time) != .completed { snap("still running"); XCTFail("the reply didn't end") }
@@ -121,7 +127,7 @@ final class PhoneTests: Base {
         start(theme: "light")
         see(label("Model: qwen4-35b"), "the loaded model"); pause(1); snap("10 welcome light")
         say("Please think, then write a rate limiter")
-        see(label("Please think, then write a rate limiter"), "the message as typed")
+        see(words("Please think, then write a rate limiter"), "the message as typed")
         pause(1.2); snap("11 thinking"); pause(2.6); snap("12 writing")
         idle(); pause(1.2); snap("13 done")
         // The buttons in a reply that was just written, which iOS once took to be as big as the reply.
@@ -254,16 +260,46 @@ final class PhoneTests: Base {
         XCTAssertFalse(el("replyStart").exists, "hidden while the new message is on screen")
         see(el("replyStart"), "the button once the reply is longer than the screen", 90)
         film("reply-start"); tap(el("replyStart"), "Start of reply"); pause(1.5); atTop("Now write slowly"); snap("71 while writing")
-        let y = still(label("Now write slowly"))?.minY ?? 0; pause(3)
-        XCTAssertEqual(still(label("Now write slowly"))?.minY ?? -1, y, accuracy: 1, "it stays there while more is written")
+        let y = still(words("Now write slowly"))?.minY ?? 0; pause(3)
+        XCTAssertEqual(still(words("Now write slowly"))?.minY ?? -1, y, accuracy: 1, "it stays there while more is written")
         XCTAssertTrue(el("live").exists, "still writing")
         tap(el("latest"), "Latest"); pause(1.5); snap("72 back at the end")
         open("Long chat"); pause(1)
         tap(el("replyStart"), "Start of reply"); pause(1.5); atTop("Fast showcase number 12"); snap("73 long chat")
-        tap(el("project"), "project button"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'demo' AND NOT (identifier BEGINSWITH 'chat-')")).firstMatch, "demo")
+        open("Many steps")
         see(label("All 240 parts are done"), "the end of the session"); pause(1)
         film("many-steps"); tap(el("replyStart"), "Start of reply"); pause(2.5); atTop("Take many steps"); snap("74 past many steps")
         tap(el("latest"), "Latest"); pause(2); see(label("All 240 parts are done"), "the end again"); snap("75 end of many steps")
+    }
+    // Messages written during a reply wait for it, one can be sent right away, and "Try again" keeps both answers.
+    func testBQueue() {
+        start()
+        if label("Model: nano").waitForExistence(timeout: 6) { pickModel("qwen4-35b") } // the first try was cut off
+        see(label("Model: qwen4-35b"), "the loaded model", 60)
+        say("Now write slowly"); see(el("live"), "the live line"); pause(1)
+        type("First in line"); pause(); snap("76 writing during a reply"); film("queue"); tap(el("queue"), "the button beside Stop")
+        see(words("Sent when this reply is done"), "the queue"); snap("77 one waits")
+        type("Second in line"); tap(el("queue"), "the button beside Stop"); see(words("2 messages"), "both wait")
+        tap(app.buttons.matching(identifier: "editQueued").element(boundBy: 1), "Edit"); pause()
+        XCTAssertEqual(el("input").value as? String, "Second in line", "its text is back in the box")
+        tap(el("queue"), "the button beside Stop"); see(words("2 messages"), "both wait again"); snap("78 two wait")
+        film("send-now"); tap(app.buttons.matching(identifier: "sendNow").element(boundBy: 1), "Send now")
+        gone(el("queueHead"), "the queue", 60); idle(60); pause(1); snap("79 all sent")
+        let a = words("Second in line"), b = words("First in line")
+        if see(a, "the one sent now"), see(b, "the other one") { XCTAssertLessThan(a.frame.minY, b.frame.minY, "the one sent now went first") }
+        tap(el("again"), "Try again"); see(words("2 / 2"), "a second answer", 60); idle(); snap("79b tried again")
+        tap(el("earlier"), "Earlier answer"); see(words("1 / 2"), "the first answer again")
+        tap(el("againWith"), "another model"); pause(); snap("79c other models")
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Try again with nano'")).firstMatch, "nano")
+        see(words("3 / 3"), "a third answer", 90); idle(); see(label("Model: nano"), "it's the model in use"); pause(1); snap("79d by nano")
+        // Stop holds the queue until you decide.
+        say("Now write slowly"); see(el("live"), "the live line"); type("Not yet"); tap(el("queue"), "the button beside Stop"); see(words("Sent when this reply is done"), "the queue")
+        tap(el("send"), "Stop"); see(words("Not sent"), "it waits for you"); snap("79e on hold")
+        tap(el("removeQueued"), "Remove"); gone(el("queueHead"), "the queue", 20)
+        pickModel("qwen4-35b"); see(label("Model: qwen4-35b"), "the first model again", 60)
+    }
+    private func pickModel(_ id: String) {
+        tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", id)).firstMatch, id)
     }
     // A chat opens even when the page that draws its formulas doesn't start (here for 100 s).
     func test9SlowFormulas() {
@@ -281,5 +317,18 @@ final class PadTests: Base {
         tap(el("chat-Rate limiter"), "Rate limiter"); see(label("Want me to add it"), "the chat"); pause(1); snap("71 pad chat")
         tap(el("project"), "project"); pause(); snap("72 pad menu"); label("Close menu").tap()
         XCUIDevice.shared.orientation = .portrait; pause(1.5); snap("73 pad portrait")
+    }
+    // "Send now" and "Try again" in a Codepad session.
+    func testPadQueue() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        tap(el("chat-Many steps"), "Many steps"); see(label("All 240 parts are done"), "the session"); pause(1)
+        say("Change the limiter"); see(el("live"), "the live line"); pause(1)
+        type("Then a short one"); pause(); snap("74 pad writing during a turn"); tap(el("queue"), "the button beside Stop"); see(words("Sent when this reply is done"), "the queue"); pause(); snap("75 pad queue")
+        tap(el("sendNow"), "Send now"); see(words("Stopped"), "the first turn was stopped"); see(words("Nothing to change here"), "the answer", 60); idle(); pause(1); snap("76 pad sent now")
+        tap(el("again"), "Try again"); pause(1.5); idle(); pause(1); snap("77 pad tried again")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Then a short one'")).count, 1, "the message is there once")
+        XCUIDevice.shared.orientation = .portrait
     }
 }

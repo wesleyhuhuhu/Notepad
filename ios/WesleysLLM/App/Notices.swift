@@ -65,7 +65,7 @@ import BackgroundTasks
         var still: [String] = []
         for c in j.list("chats").map(Summary.init) where busy.contains(c.id) {
             if c.waiting > 0 { waiting(id: c.id, title: c.title ?? "Codepad", agent: c.isTerminal ? "Note" : "Codepad") }
-            if c.state == "idle" { finished(id: c.id, title: c.title ?? "Wesley's Local LLM", failed: c.lastState == "error") } else { still.append(c.id) }
+            if c.state == "idle", !c.goesOn { finished(id: c.id, title: c.title ?? "Wesley's Local LLM", failed: c.lastState == "error") } else { still.append(c.id) }
         }
         UserDefaults.standard.set(still, forKey: "llm.busy")
         if !still.isEmpty { plan() }

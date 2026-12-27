@@ -72,7 +72,7 @@ struct Host: Identifiable, Equatable {
 struct Summary: Identifiable, Equatable {
     let id: String
     var owner: String?, kind: String?, title: String?, project: String?, updatedAt: Double, state: String
-    var lastState: String?, lastAt: Double, host: String?, cwd: String?, waiting: Int, origin: String?
+    var lastState: String?, lastAt: Double, host: String?, cwd: String?, waiting: Int, origin: String?, queued: Int
     var isCode: Bool { kind == "code" }
     var isTerminal: Bool { origin == "terminal" }
     init(_ j: J) {
@@ -80,8 +80,19 @@ struct Summary: Identifiable, Equatable {
         updatedAt = j.dbl("updatedAt") ?? 0; state = j.str("state") ?? "idle"
         let last = j.obj("lastRun")
         lastState = last?.str("state"); lastAt = last?.dbl("at") ?? 0
-        host = j.str("host"); cwd = j.str("cwd"); waiting = j.int("waiting") ?? 0; origin = j.str("origin")
+        host = j.str("host"); cwd = j.str("cwd"); waiting = j.int("waiting") ?? 0; origin = j.str("origin"); queued = j.int("queued") ?? 0
     }
+    // The next message goes out by itself.
+    var goesOn: Bool { queued > 0 && lastState == "done" }
+}
+
+// A message that waits until the reply in progress is done. The PC keeps it, and sends it.
+struct Queued: Identifiable, Equatable {
+    let id: String, content: String, attachments: [Attached], error: String, now: Bool
+    init(_ j: J) {
+        id = j.str("id") ?? ""; content = j.str("content") ?? ""; attachments = j.list("attachments").map(Attached.init); error = j.str("error") ?? ""; now = j.flag("now") ?? false
+    }
+    static func == (a: Queued, b: Queued) -> Bool { a.id == b.id && a.error == b.error && a.now == b.now }
 }
 
 struct Stats: Equatable {
@@ -264,6 +275,10 @@ struct TurnResult: Equatable {
     var ctxUsed: Double? // a Codepad reply's
     var ctxSize: Double?
     var ctxApprox = false
+    // after "Try again": how many answers there are, which one this is, and the model that wrote it
+    var versions = 0
+    var version = 0
+    var model = ""
     let attachments: [Attached]
     // summaries
     let auto: Bool, count: Int, tokensBefore: Double, tokensAfter: Double, progressSaved: Bool, compacted: Bool
@@ -289,11 +304,8 @@ struct TurnResult: Equatable {
         notice = j.str("notice") ?? ""
         error = j.str("error") ?? ""
         reasoning = j.str("reasoning") ?? ""
-        tools = j.list("tools").map { t in
-            var c = ToolCall(id: t.str("id") ?? UUID().uuidString, name: t.str("name") ?? "", args: t.obj("args"))
-            c.ok = t.flag("ok"); c.result = Block.words(t["result"])
-            return c
-        }
+        tools = Message.calls(j)
+        versions = (j["versions"] as? [Any])?.count ?? 0; version = j.int("version") ?? 0; model = j.str("model") ?? ""
         blocks = (j["blocks"] as? [Any])?.compactMap { ($0 as? J).flatMap(Block.of) }
         stats = Stats(j.obj("stats"))
         result = j.obj("result").map(TurnResult.init)
@@ -308,6 +320,27 @@ struct TurnResult: Equatable {
         take(usage: j.obj("usage"))
         take(ctx: j.obj("ctx"))
     }
+    private static func calls(_ j: J) -> [ToolCall] {
+        j.list("tools").map { t in
+            var c = ToolCall(id: t.str("id") ?? UUID().uuidString, name: t.str("name") ?? "", args: t.obj("args"))
+            c.ok = t.flag("ok"); c.result = Block.words(t["result"])
+            return c
+        }
+    }
+    // This reply starts over (Try again), or shows another of its versions.
+    func take(again j: J) {
+        content = j.str("content") ?? ""; reasoning = j.str("reasoning") ?? ""; error = j.str("error") ?? ""; notice = ""; gen = nil
+        tools = Self.calls(j); stats = Stats(j.obj("stats"))
+        usageUsed = nil; usageContext = nil; usagePeak = 0; take(usage: j.obj("usage"))
+        ctxEstimate = j.dbl("ctxEstimate"); ctxContext = j.dbl("ctxContext")
+        versions = (j["versions"] as? [Any])?.count ?? 0; version = j.int("version") ?? 0; model = j.str("model") ?? ""
+    }
+    // What "Copy" under a reply copies.
+    var answer: String {
+        guard let blocks else { return split.content }
+        return blocks.filter { $0.kind == .text }.map(\.text.trimmed).filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+    var hasAnswer: Bool { blocks?.contains { $0.kind == .text && $0.text.contains { !$0.isWhitespace } } ?? !content.isEmpty }
     func take(usage u: J?) {
         guard let u else { return }
         usageUsed = u.dbl("used") ?? 0; usageContext = u.dbl("context"); usagePeak = u.dbl("peak") ?? 0
@@ -348,7 +381,9 @@ struct TurnResult: Equatable {
     var lastAt = 0.0
     var rewoundAt = 0
     var rewound: [Message]?
+    var queue: [Queued]
     init(_ j: J) {
+        queue = j.list("queued").map(Queued.init)
         id = j.str("id") ?? ""; kind = j.str("kind"); origin = j.str("origin"); host = j.str("host"); cwd = j.str("cwd") ?? ""; hostName = j.str("hostName")
         project = j.str("project"); title = j.str("title"); model = j.str("model"); mode = j.str("permissionMode") ?? "default"
         pendingModel = j.obj("pendingModel")?.str("model")

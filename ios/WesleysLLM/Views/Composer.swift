@@ -10,7 +10,8 @@ struct Composer: View {
     @State private var pickFiles = false
     @State private var camera = false
     @State private var tip = false
-    @State private var nudge = false
+    @Namespace private var spot
+    @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
         @Bindable var store = store
@@ -44,10 +45,21 @@ struct Composer: View {
                 }
                 .scrollIndicators(.hidden).scrollClipDisabled().padding(.bottom, 10).transition(.opacity)
             }
-            // The box shows a notice in place of its hint; with text in it, it goes above.
+            if let why = store.saying {
+                HStack(spacing: 8) {
+                    Text(why).font(.g(13.5)).foregroundStyle(C.text).lineSpacing(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    Button { Haptic.tap(); store.tell(nil) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(C.muted).frame(width: 36, height: 36).contentShape(Rectangle()) }
+                        .buttonStyle(Press()).accessibilityLabel("Close")
+                }
+                .padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 4)
+                .background(C.panel.mixed(C.bad, 0.1), in: RoundedRectangle(cornerRadius: 15, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(C.border.mixed(C.bad, 0.35)))
+                .padding(.bottom, 8).transition(.move(edge: .bottom).combined(with: .opacity)).accessibilityElement(children: .contain).accessibilityIdentifier("notice")
+            }
+            if store.chat?.queue.isEmpty == false { QueueList().padding(.bottom, 8).transition(.move(edge: .bottom).combined(with: .opacity)) }
+            // The box shows a remark in place of its hint; with text in it, it goes above.
             if let notice = store.placeholder, !store.input.isEmpty {
                 Text(notice).font(.g(12.5)).foregroundStyle(C.muted).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.bottom, 7)
-                    .transition(.move(edge: .bottom).combined(with: .opacity)).accessibilityIdentifier("notice")
+                    .transition(.move(edge: .bottom).combined(with: .opacity)).accessibilityIdentifier("remark")
             }
             box(phase)
             meta.padding(.top, 8).padding(.horizontal, 2)
@@ -59,7 +71,6 @@ struct Composer: View {
         .fileImporter(isPresented: $pickFiles, allowedContentTypes: store.isCode ? [.item] : [.image, .movie], allowsMultipleSelection: true) { r in if case .success(let urls) = r { urls.forEach(store.add(file:)) } }
         .fullScreenCover(isPresented: $camera) { Camera { d in if let d { store.add(image: d, name: "photo.jpg") } }.ignoresSafeArea() }
         .onChange(of: store.focusInput) { focused = true }
-        .onChange(of: store.btwNudge) { withAnimation(Move.pop) { nudge = true }; Task { try? await Task.sleep(for: .milliseconds(180)); withAnimation(Move.pop) { nudge = false } } }
         .onChange(of: focused) { _, f in if !f { withAnimation(Move.fade) { store.showAllCommands = false } } }
         .dropDestination(for: Data.self) { d, _ in guard store.canAttach else { return false }; d.forEach { store.add(image: $0, name: "image") }; return true }
     }
@@ -69,29 +80,19 @@ struct Composer: View {
     }
 
     private func box(_ phase: Phase) -> some View {
-        @Bindable var store = store
-        return HStack(alignment: .bottom, spacing: 2) {
-            SwiftUI.Menu {
-                Button("Photo library", systemImage: "photo.on.rectangle") { pickPhotos = true }
-                if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take a photo", systemImage: "camera") { camera = true } }
-                Button("Choose files", systemImage: "folder") { pickFiles = true }
-            } label: { Image(systemName: "paperclip").font(.system(size: 18, weight: .medium)).foregroundStyle(C.muted).frame(width: 40, height: 40).contentShape(Rectangle()) }
-                .disabled(!store.canAttach).opacity(store.canAttach ? 1 : 0.4)
-                .accessibilityLabel(store.canAttach ? (store.isCode ? "Attach files or images" : "Attach images or a video") : "The selected model can't see images").accessibilityIdentifier("attach")
-            ZStack(alignment: .topLeading) {
-                if store.input.isEmpty { Text(hint).font(.g(16)).foregroundStyle(C.faint).lineLimit(store.placeholder == nil ? 1 : 4).minimumScaleFactor(0.85).padding(.horizontal, 4).padding(.vertical, 9).allowsHitTesting(false).id(hint).transition(.opacity).accessibilityHidden(true) }
-                InputText(store: store, text: store.input, focused: $focused, canPaste: store.canAttach) { store.send(byKey: true) } paste: { store.add(image: $0, name: "pasted image") }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if store.showAside {
-                Button { Haptic.firm(); Task { await store.askTyped() } } label: {
-                    Group { if store.asking { Spinner(size: 15) } else { Image(systemName: "arrow.turn.down.right").font(.system(size: 15, weight: .bold)) } }
-                        .foregroundStyle(C.accent).frame(width: 40, height: 40).background(C.accentSoft, in: Circle())
+        // Writing during a reply, on a phone: the text gets the whole width, the buttons a row of their own.
+        let two = store.canQueue && size != .regular
+        return VStack(spacing: 2) {
+            HStack(alignment: .bottom, spacing: 2) {
+                if !two { attach }
+                ZStack(alignment: .topLeading) {
+                    if store.input.isEmpty { Text(hint).font(.g(16)).foregroundStyle(C.faint).lineLimit(store.placeholder == nil ? 1 : 4).minimumScaleFactor(0.85).padding(.horizontal, 4).padding(.vertical, 9).allowsHitTesting(false).id(hint).transition(.opacity).accessibilityHidden(true) }
+                    InputText(store: store, text: store.input, focused: $focused, canPaste: store.canAttach) { store.send() } paste: { store.add(image: $0, name: "pasted image") }
                 }
-                .buttonStyle(Press()).scaleEffect(nudge ? 1.15 : 1).accessibilityLabel("Ask as a side question").accessibilityIdentifier("aside")
-                .transition(.scale(scale: 0.3).combined(with: .opacity)).padding(.trailing, 4)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, two ? 8 : 0)
+                if !two { buttons(words: false) }
             }
-            send
+            if two { HStack(spacing: 2) { attach; Spacer(minLength: 0); buttons(words: true) }.transition(.opacity) }
         }
         .padding(6)
         .background(C.panel, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -100,13 +101,49 @@ struct Composer: View {
         .background(WorkRing(phase: phase, radius: 26, glow: true))
         .background(RoundedRectangle(cornerRadius: 29, style: .continuous).fill(C.accent.opacity(focused && phase == .idle ? 0.16 : 0)).padding(-3))
         .shadow(color: C.shadow.opacity(0.6), radius: 16, y: 8)
-        .animation(Move.snap, value: store.showAside).animation(Move.fade, value: focused)
+        .animation(Move.snap, value: store.showAside).animation(Move.snap, value: store.canQueue).animation(Move.fade, value: focused)
+    }
+    private var attach: some View {
+            SwiftUI.Menu {
+                Button("Photo library", systemImage: "photo.on.rectangle") { pickPhotos = true }
+                if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take a photo", systemImage: "camera") { camera = true } }
+                Button("Choose files", systemImage: "folder") { pickFiles = true }
+            } label: { Image(systemName: "paperclip").font(.system(size: 18, weight: .medium)).foregroundStyle(C.muted).frame(width: 40, height: 40).contentShape(Rectangle()) }
+                .disabled(!store.canAttach).opacity(store.canAttach ? 1 : 0.4)
+                .accessibilityLabel(store.canAttach ? (store.isCode ? "Attach files or images" : "Attach images or a video") : "The selected model can't see images").accessibilityIdentifier("attach")
+                .matchedGeometryEffect(id: "attach", in: spot)
+    }
+    // Ask aside, and Send while a reply runs (it waits its turn then); the last one is Send, or Stop.
+    @ViewBuilder private func buttons(words: Bool) -> some View {
+        if store.showAside {
+            Button { Haptic.firm(); Task { await store.askTyped() } } label: {
+                HStack(spacing: 7) {
+                    if store.asking { Spinner(size: 15) } else { Image(systemName: "arrow.turn.down.right").font(.system(size: 14, weight: .bold)) }
+                    if words { Text("Ask aside").font(.g(14, 550)) }
+                }
+                .foregroundStyle(C.accent).padding(.horizontal, words ? 14 : 0).frame(minWidth: 40, minHeight: 40).background(C.accentSoft, in: Capsule())
+            }
+            .buttonStyle(Press()).accessibilityLabel("Ask as a side question").accessibilityIdentifier("aside")
+            .transition(.scale(scale: 0.3).combined(with: .opacity)).padding(.trailing, 6)
+        }
+        if store.canQueue {
+            Button { store.send() } label: {
+                ZStack {
+                    Circle().fill(C.fill)
+                    if store.sending { Spinner(size: 18, width: 2.4, color: AnyShapeStyle(.white)) } else { Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.white) }
+                }
+                .frame(width: 40, height: 40).shadow(color: C.accent.opacity(0.45), radius: 9, y: 4)
+            }
+            .buttonStyle(Press(scale: 0.88)).disabled(store.sending).accessibilityLabel("Send when this reply is done").accessibilityIdentifier("queue")
+            .transition(.scale(scale: 0.3).combined(with: .opacity)).padding(.trailing, 6)
+        }
+        send.matchedGeometryEffect(id: "send", in: spot)
     }
 
     private var send: some View {
         let stop = store.running, busy = store.sending && !stop
         let on = stop || busy || !store.input.trimmed.isEmpty || !store.pending.isEmpty
-        return Button { store.send() } label: {
+        return Button { stop ? store.stop() : store.send() } label: {
             ZStack {
                 Circle().fill(stop ? AnyShapeStyle(C.panel) : AnyShapeStyle(C.fill))
                 if stop { Circle().strokeBorder(C.borderStrong) }
@@ -159,6 +196,52 @@ struct Composer: View {
             } else if let d = try? await i.loadTransferable(type: Data.self) { store.add(image: d, name: "photo") } else { store.flash("Could not read this photo.") }
         }
     }
+}
+
+// The messages that wait, above the message box.
+struct QueueList: View {
+    @Environment(Store.self) private var store
+    @State private var busy = false
+    var body: some View {
+        let list = store.chat?.queue ?? [], held = !store.running && list.first?.now != true
+        VStack(alignment: .leading, spacing: 0) {
+            Text(held ? "Not sent, because the reply before didn't finish" : list.count > 1 ? "\(list.count) messages, sent one after the other" : store.chat?.runKind == "compact" ? "Sent when compacting is done" : "Sent when this reply is done")
+                .font(.g(12)).foregroundStyle(held ? C.warn : C.muted).padding(.horizontal, 11).padding(.top, 6).padding(.bottom, 1).accessibilityIdentifier("queueHead")
+            if list.count > 4 { ScrollView { rows(list) }.frame(height: 196) } else { rows(list) }
+        }
+        .padding(4).frame(maxWidth: .infinity, alignment: .leading)
+        .background(C.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(C.borderStrong)).shadow(color: C.shadow.opacity(0.5), radius: 14, y: 6)
+    }
+    private func rows(_ list: [Queued]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(list) { q in
+                row(q).overlay(alignment: .top) { if q.id != list.first?.id { Rectangle().fill(C.border).frame(height: 1).padding(.horizontal, 10) } }
+                    .transition(.opacity.combined(with: .offset(y: 8)))
+            }
+        }
+    }
+    private func row(_ q: Queued) -> some View {
+        let pictures = q.attachments.compactMap(\.thumb).prefix(3), names = q.attachments.filter { $0.thumb == nil }.map(\.name)
+        return HStack(spacing: 0) {
+            ForEach(Array(pictures.enumerated()), id: \.offset) { _, p in Image(uiImage: p).resizable().scaledToFill().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)).padding(.trailing, 6) }
+            VStack(alignment: .leading, spacing: 1) {
+                if !q.content.isEmpty { Text(verbatim: q.content).font(.g(14)).foregroundStyle(C.text).lineLimit(2) }
+                if !names.isEmpty { Text(names.joined(separator: ", ")).font(.g(12)).foregroundStyle(C.muted).lineLimit(1) }
+                if !q.error.isEmpty { Text(q.error).font(.g(12)).foregroundStyle(C.bad).fixedSize(horizontal: false, vertical: true) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { act { await store.sendNow(q) } } label: { Text(q.now ? "Sending…" : "Send now").font(.g(13.5, 600)).foregroundStyle(C.accent).lineLimit(1).fixedSize().padding(.horizontal, 8).frame(minHeight: 42).contentShape(Rectangle()) }
+                .buttonStyle(Press()).accessibilityHint("Stops the reply in progress and sends this right away").accessibilityIdentifier("sendNow")
+            icon("pencil", "Edit", "editQueued") { await store.edit(q) }
+            icon("xmark", "Remove", "removeQueued") { await store.remove(q) }
+        }
+        .padding(.leading, 11).padding(.vertical, 1).disabled(busy || q.now).opacity(q.now ? 0.6 : 1)
+    }
+    private func icon(_ name: String, _ label: String, _ id: String, _ go: @escaping () async -> Void) -> some View {
+        Button { act(go) } label: { Image(systemName: name).font(.system(size: 13, weight: .semibold)).foregroundStyle(C.muted).frame(width: 36, height: 42).contentShape(Rectangle()) }
+            .buttonStyle(Press()).accessibilityLabel(label).accessibilityIdentifier(id)
+    }
+    private func act(_ go: @escaping () async -> Void) { Haptic.firm(); busy = true; Task { await go(); busy = false } }
 }
 
 struct Clip: Transferable {

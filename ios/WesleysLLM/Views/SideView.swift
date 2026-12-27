@@ -74,7 +74,7 @@ struct SideRow: View {
             if active {
                 Menu2(items: actions) { Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(C.muted).frame(width: 34, height: 30).contentShape(Rectangle()) }
                     .accessibilityLabel("Rename or delete")
-            } else { Text(ago(c.updatedAt, now: now)).font(.g(11.5)).monospacedDigit().foregroundStyle(C.faint).opacity(opening ? 0 : 1) }
+            } else { Text((c.queued > 0 ? "\(c.queued) queued · " : "") + ago(c.updatedAt, now: now)).font(.g(11.5)).monospacedDigit().foregroundStyle(C.faint).opacity(opening ? 0 : 1) }
         }
         .padding(.leading, 10).padding(.trailing, active ? 2 : 10).frame(minHeight: 42)
         .background {

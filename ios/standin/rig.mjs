@@ -65,14 +65,15 @@ net.createServer((c) => {
 // ---- a computer for Codepad that acts out a small job
 const root = path.join(D, 'projects');
 await api('/api/hosts/testpc/register', { bootId: 'b1', name: 'TestPC', os: 'test', roots: [root], folders: ['demo', 'Weather App'].map((n) => path.join(root, n)), managed: true });
-const waiting = new Map(), stopped = new Set();
+const waiting = new Map(), stopped = new Set(); // stopped: jobs, by their message's id
 const send = (chatId, ...events) => api('/api/hosts/testpc/events', { events: events.map((e) => ({ chatId, ...e })) });
+const now = new Map(); // chat -> its latest job
 async function job(c) {
-  const id = c.chatId, seen = (n) => send(id, { type: 'ctx_usage', used: n, context: 524288 }), t0 = Date.now();
-  stopped.delete(id);
-  const say = async (text, kind = 'text', wait = 14) => { await send(id, { type: 'block_start', kind }); for (const t of text.match(/[\s\S]{1,14}/g)) { if (stopped.has(id)) return; await send(id, { type: 'delta', text: t }); await sleep(wait); } };
-  const tool = async (toolId, name, input, result, ok = true) => { await send(id, { type: 'tool_use', toolId, name, input }); await sleep(260); await send(id, { type: 'tool_result', toolId, ok, result }); };
-  const end = (text = '') => send(id, { type: 'result', subtype: 'success', turns: 6, durationMs: Date.now() - t0, isError: false, text, stats: { output: 512, tps: 104.2, genSeconds: 4.9 } });
+  const id = c.chatId, off = () => stopped.has(c.uuid), seen = (n) => off() || send(id, { type: 'ctx_usage', used: n, context: 524288 }), t0 = Date.now();
+  now.set(id, c.uuid);
+  const say = async (text, kind = 'text', wait = 14) => { if (off()) return; await send(id, { type: 'block_start', kind }); for (const t of text.match(/[\s\S]{1,14}/g)) { if (off()) return; await send(id, { type: 'delta', text: t }); await sleep(wait); } };
+  const tool = async (toolId, name, input, result, ok = true) => { if (off()) return; await send(id, { type: 'tool_use', toolId, name, input }); await sleep(260); if (!off()) await send(id, { type: 'tool_result', toolId, ok, result }); };
+  const end = (text = '') => off() || send(id, { type: 'result', subtype: 'success', turns: 6, durationMs: Date.now() - t0, isError: false, text, stats: { output: 512, tps: 104.2, genSeconds: 4.9 } });
   await send(id, { type: 'session', sessionId: 's-' + id }, { type: 'gen', phase: 'reading', prompt: 21000, waited: 1 });
   if (c.content.startsWith('/compact')) { await sleep(700); await send(id, { type: 'compacted', before: 42000, after: 3000, context: 524288 }); return end(); }
   if (c.content.includes('many')) {
@@ -93,7 +94,7 @@ async function job(c) {
   await seen(24500);
   await say('The routes start in `server.js`. The checks come next.', 'thinking', 8);
   const requestId = 'p' + Date.now(), input = { command: 'npm test -- --all', description: 'Run the tests' };
-  if (c.permissionMode !== 'allowAll') {
+  if (c.permissionMode !== 'allowAll' && !off()) {
     await send(id, { type: 'permission_request', requestId, toolName: 'Bash', input });
     const a = await new Promise((r) => waiting.set(id, { requestId, r }));
     waiting.delete(id);
@@ -105,7 +106,7 @@ async function job(c) {
   await send(id, { type: 'gen', phase: 'writing', tokens: 240, thinking: 60, tps: 104.2 });
   await say(fs.readFileSync(path.join(HERE, 'showcase.md'), 'utf8'), 'text', 9);
   await seen(27300);
-  if (!stopped.has(id)) await end();
+  await end();
 }
 async function listen() {
   const r = await fetch(BASE + '/api/hosts/testpc/commands', { headers: H });
@@ -118,7 +119,7 @@ async function listen() {
       const c = JSON.parse(line.slice(5));
       if (c.type === 'message') job(c).catch((e) => console.log('job', e.message));
       else if (c.type === 'permission') waiting.get(c.chatId)?.r(c);
-      else if (c.type === 'interrupt') { stopped.add(c.chatId); waiting.get(c.chatId)?.r(null); send(c.chatId, { type: 'result', subtype: 'success', turns: 2, durationMs: 3000, isError: false }); }
+      else if (c.type === 'interrupt') { stopped.add(now.get(c.chatId)); waiting.get(c.chatId)?.r(null); send(c.chatId, { type: 'result', subtype: 'success', turns: 2, durationMs: 3000, isError: false }); }
       else if (c.type === 'aside') sleep(900).then(() => send(c.chatId, { type: 'aside', asideId: c.asideId, text: 'It is in `server.js`, line 40.' }));
       else if (c.type === 'rewind') send(c.chatId, { type: 'rewind_point', requestId: c.requestId, point: 'start' });
     }

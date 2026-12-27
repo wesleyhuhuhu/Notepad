@@ -277,17 +277,21 @@ struct Tip: View {
 
 struct Thought: Equatable { let text: String, then: String }
 
-// The line under a reply: its stats, and a small link to what the model thought.
+// The line under a reply: its stats, a small link to what the model thought, and Copy. Under the
+// last one also Try again, and its earlier versions.
 struct Foot: View {
+    @Environment(Store.self) private var store
     @Bindable var m: Message
     let text: String
     let parts: [Thought]
     let live: Bool
+    @State private var copied = false
     var body: some View {
-        if !text.isEmpty || !parts.isEmpty {
+        let done = !store.isStreaming(m), copy = done && m.hasAnswer, again = done && store.retryable == m.id
+        if !text.isEmpty || !parts.isEmpty || copy || again {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if !text.isEmpty { Text(text).font(.g(12)).monospacedDigit().foregroundStyle(C.faint).fixedSize(horizontal: false, vertical: true).transition(.opacity) }
+                Flow(spacing: 0) {
+                    if !text.isEmpty { Text(text).font(.g(12)).monospacedDigit().foregroundStyle(C.faint).fixedSize(horizontal: false, vertical: true).padding(.leading, 7).padding(.trailing, 4).transition(.opacity) }
                     if !parts.isEmpty {
                         Button {
                             Haptic.tap()
@@ -299,16 +303,61 @@ struct Foot: View {
                                 .font(.g(12, 500)).foregroundStyle(m.thoughtsOpen ? C.accent : C.faint).padding(.horizontal, 7).frame(minHeight: 28)
                                 .background(m.thoughtsOpen ? C.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous)).contentShape(Rectangle())
                         }
-                        .buttonStyle(Press()).padding(.leading, text.isEmpty ? -7 : 0).accessibilityValue(m.thoughtsOpen ? "open" : "closed").accessibilityIdentifier("thinking")
+                        .buttonStyle(Press()).accessibilityValue(m.thoughtsOpen ? "open" : "closed").accessibilityIdentifier("thinking")
+                    }
+                    if copy {
+                        small(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc", "copyReply", copied ? C.ok : C.muted) {
+                            UIPasteboard.general.string = m.answer
+                            withAnimation(Move.snap) { copied = true }
+                            Task { try? await Task.sleep(for: .seconds(1.6)); withAnimation(Move.snap) { copied = false } }
+                        }
+                        .accessibilityLabel(copied ? "Reply copied" : "Copy the reply")
+                    }
+                    if again {
+                        HStack(spacing: 0) {
+                            small("Try again", "arrow.clockwise", "again") { Task { await store.tryAgain(m) } }
+                            if store.models.count > 1 { others }
+                        }
+                        .transition(.opacity)
+                        if m.versions > 1 { versions.transition(.opacity) }
                     }
                 }
+                .padding(.leading, -7)
                 if m.thoughtsOpen, !parts.isEmpty {
                     LongText(parts: parts.map { .init(text: $0.text.trimmed, note: $0.then.isEmpty ? "" : "→ " + $0.then) }, color: C.muted, inset: UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 0), follow: live)
                     .overlay(alignment: .leading) { Rectangle().fill(C.border.mixed(C.accent, 0.35)).frame(width: 2) }
                     .transition(.opacity)
                 }
             }
-            .padding(.top, 10)
+            .padding(.top, 8)
+        }
+    }
+    private func small(_ title: String, _ icon: String, _ id: String, _ color: Color = C.muted, _ go: @escaping () -> Void) -> some View {
+        Button { Haptic.tap(); go() } label: {
+            HStack(spacing: 4) { Image(systemName: icon).font(.system(size: 10.5, weight: .semibold)).contentTransition(.symbolEffect(.replace)); if !title.isEmpty { Text(title) } }
+                .font(.g(12, 500)).foregroundStyle(color).padding(.horizontal, 7).frame(minHeight: 32).contentShape(Rectangle())
+        }
+        .buttonStyle(Press()).accessibilityIdentifier(id)
+    }
+    private var others: some View {
+        SwiftUI.Menu {
+            ForEach(store.models.filter { $0.id != store.currentModel }) { o in
+                let long = store.needsCompact(o.id)
+                Button { Haptic.tap(); Task { await store.tryAgain(m, with: o.id) } } label: {
+                    Text("Try again with \(o.id)")
+                    Text(long ? "This chat is too long for it" : o.second != nil ? "Secondary model, for your chats on this device" : (o.loaded == true ? "" : "Loads first, about 30 seconds. ") + "All conversations use it from then on")
+                }
+                .disabled(long)
+            }
+        } label: { Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(C.muted).frame(width: 26, height: 32).contentShape(Rectangle()) }
+            .accessibilityLabel("Try again with another model").accessibilityIdentifier("againWith")
+    }
+    private var versions: some View {
+        HStack(spacing: 0) {
+            small("", "chevron.left", "earlier") { Task { await store.show(version: m.version - 1, of: m) } }.disabled(m.version == 0).opacity(m.version == 0 ? 0.35 : 1).accessibilityLabel("Earlier answer")
+            Text("\(m.version + 1) / \(m.versions)").font(.g(12, 500)).monospacedDigit().foregroundStyle(C.muted).contentTransition(.numericText()).accessibilityIdentifier("version")
+            small("", "chevron.right", "later") { Task { await store.show(version: m.version + 1, of: m) } }.disabled(m.version == m.versions - 1).opacity(m.version == m.versions - 1 ? 0.35 : 1).accessibilityLabel("Later answer")
+            if !m.model.isEmpty { Text(m.model).font(.g(12)).foregroundStyle(C.faint).lineLimit(1).padding(.leading, 2) }
         }
     }
 }

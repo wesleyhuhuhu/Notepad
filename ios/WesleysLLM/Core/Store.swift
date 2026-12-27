@@ -88,7 +88,7 @@ enum Phase: String { case idle, read, think, write, wait }
     var sentTick = 0
     var notesFlash = 0
     var notesTick = 0
-    var btwNudge = 0
+    var saying: String? // why something didn't work, until it's closed or a message goes out
     var leaving: Set<String> = []
     @ObservationIgnored var lastSeq = 0
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -98,6 +98,7 @@ enum Phase: String { case idle, read, think, write, wait }
     @ObservationIgnored private var plainSwitch: (chat: String, from: String, to: String)?
     @ObservationIgnored private var refilled: (id: String, text: String, draft: String)?
     @ObservationIgnored private var openingChat = ""
+    @ObservationIgnored private var retrying = false
 
     init() {
         #if DEBUG
@@ -198,6 +199,7 @@ enum Phase: String { case idle, read, think, write, wait }
         flashing?.cancel()
         flashing = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { withAnimation(Move.fade) { placeholder = nil } } }
     }
+    func tell(_ t: String?) { withAnimation(Move.snap) { saying = t } }
     func info(_ t: String) {
         withAnimation(Move.soft) { messages.append(.info(t)) }
         scrollTick += 1
@@ -246,6 +248,7 @@ enum Phase: String { case idle, read, think, write, wait }
         do {
             let s = Status(try await api.json("/api/status", timeout: 20))
             status = s
+            if saying == Api.gone { tell(input.trimmed.isEmpty && pending.isEmpty ? nil : "Your PC is back. Your message hasn't been sent yet.") }
             if s.reachable {
                 problem = nil
                 loadingAgain?.cancel()
@@ -348,7 +351,7 @@ enum Phase: String { case idle, read, think, write, wait }
         let before = list.first { $0.id == s.id }
         if let i = list.firstIndex(where: { $0.id == s.id }) { withAnimation(Move.soft) { list[i] = s } } else { withAnimation(Move.soft) { list.append(s) } }
         let title = s.title ?? "Wesley's Local LLM"
-        if let before, before.state != "idle", s.state == "idle" { Notices.finished(id: s.id, title: title, failed: s.lastState == "error") }
+        if let before, before.state != "idle", s.state == "idle", !s.goesOn { Notices.finished(id: s.id, title: title, failed: s.lastState == "error") }
         if s.waiting > (before?.waiting ?? 0) { Notices.waiting(id: s.id, title: title, agent: s.isTerminal ? "Note" : "Codepad") }
         if chat?.id == s.id { markSeen(s.id, s.lastAt) }
     }
@@ -470,6 +473,11 @@ enum Phase: String { case idle, read, think, write, wait }
             if m.role == "user" { sentTick += 1 }
             scrollTick += 1
         case "run": run(ev, chat)
+        case "queue": withAnimation(Move.soft) { chat.queue = ev.list("queue").map(Queued.init) }
+        case "replace":
+            guard let j = ev.obj("message"), let m = message(j.str("id")) else { return }
+            withAnimation(Move.fade) { m.take(again: j) }
+        case "answered_by": message(ev.str("id"))?.model = ev.str("model") ?? ""
         case "compacted":
             withAnimation(Move.soft) {
                 for id in ev.strs("archived") { message(id)?.archived = true }
@@ -705,7 +713,7 @@ enum Phase: String { case idle, read, think, write, wait }
         await use(model: id)
     }
     // Makes it the model in use.
-    private func use(model id: String) async {
+    @discardableResult private func use(model id: String, say: Bool = true) async -> Bool {
         var text = "Model switched to \(id), for your chats on this device."
         if model(id)?.second != nil { setPlain(id) } else {
             do {
@@ -714,9 +722,10 @@ enum Phase: String { case idle, read, think, write, wait }
                 setPlain("")
                 text = "Model switched to \(id), for all conversations." + (r.flag("loading") == true ? " It's loading now, which takes about 30 seconds." : "")
                 Task { await refreshStatus() }
-            } catch { return info("The model wasn't switched: \(error.localizedDescription)") }
+            } catch { info("The model wasn't switched: \(error.localizedDescription)"); return false }
         }
-        if chat != nil, !messages.isEmpty { info(text) }
+        if say, chat != nil, !messages.isEmpty { info(text) }
+        return true
     }
     private func setPlain(_ v: String) { withAnimation(Move.soft) { plainModel = v }; Saved.set("model", model(v)?.second != nil ? v : "") }
 
@@ -888,6 +897,80 @@ enum Phase: String { case idle, read, think, write, wait }
         } catch { flash(error.localizedDescription) }
     }
 
+    // ----------------------------------------------------------- try again
+    // The last reply, unless what it answers was compacted or is a command (as in bridge/chats.js, retry).
+    var retryable: String? {
+        guard chat != nil, !inTerminal, !running else { return nil }
+        var last: Message?, compacted = false
+        for m in messages.reversed() where !m.local {
+            if m.role == "info", m.compacted || m.content.hasPrefix("Conversation compacted") { compacted = true }
+            if let last {
+                if m.role == "user" { return m.archived || (isCode && (compacted || m.content.hasPrefix("/"))) ? nil : last.id }
+                if m.role == "assistant" { return nil }
+            } else if m.role == "user" || (m.role == "assistant" && m.archived) { return nil } else if m.role == "assistant" { last = m }
+        }
+        return nil
+    }
+    // Answers the same message again, with another model if one is named (which is the model in use from then on).
+    func tryAgain(_ m: Message, with other: String? = nil) async {
+        guard let chat, !running, !retrying else { return }
+        retrying = true
+        defer { retrying = false }
+        do {
+            if let other {
+                if chat.isCode {
+                    let r = try await api.json("/api/chats/\(chat.id)/model", method: "POST", body: ["model": other])
+                    withAnimation(Move.snap) { chat.model = r.str("model").flatMap { $0.isEmpty ? nil : $0 } }
+                    await refreshStatus()
+                    if r.flag("compacting") == true { return }
+                } else {
+                    let ok = await use(model: other, say: false)
+                    if !ok { return }
+                }
+            }
+            var body = howToAnswer(chat)
+            body["messageId"] = m.id
+            try await api.json("/api/chats/\(chat.id)/retry", method: "POST", body: body)
+            tell(nil)
+            scrollTick += 1
+        } catch { Haptic.warn(); tell(error.localizedDescription) }
+    }
+    func show(version n: Int, of m: Message) async {
+        guard let chat else { return }
+        do { try await api.json("/api/chats/\(chat.id)/retry", method: "POST", body: ["messageId": m.id, "version": n]) } catch { tell(error.localizedDescription) }
+    }
+    // An ordinary chat's reply uses this device's settings; a Codepad session has its own.
+    private func howToAnswer(_ chat: Chat) -> J {
+        guard !chat.isCode else { return [:] }
+        var body: J = ["allowEdits": allowEdits]
+        if !plainModel.isEmpty { body["model"] = plainModel }
+        if !system.isEmpty { body["system"] = system }
+        return body
+    }
+
+    // --------------------------------------------------------------- queue
+    // What's written while something runs waits on the PC, which sends it when the reply is done.
+    var canQueue: Bool { running && (!input.trimmed.isEmpty || !pending.isEmpty) }
+    @discardableResult private func queue(_ body: J) async -> J? {
+        guard let chat else { return nil }
+        do { return try await api.json("/api/chats/\(chat.id)/queue", method: "POST", body: body, timeout: 180) } catch {
+            Haptic.warn()
+            tell(error.localizedDescription)
+            return nil
+        }
+    }
+    func sendNow(_ q: Queued) async { await queue(["now": q.id]) }
+    func remove(_ q: Queued) async { await queue(["remove": q.id]) }
+    // Back into the message box, before anything already in it.
+    func edit(_ q: Queued) async {
+        guard let r = await queue(["remove": q.id]) else { return }
+        withAnimation(Move.snap) {
+            input = [r.str("content") ?? "", input].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            pending = r.list("attachments").map { Pending($0) } + pending
+        }
+        focusInput += 1
+    }
+
     // ------------------------------------------------------------- commands
     var commands: [Command] {
         Command.all.filter { c in c.place == "both" || (c.place == "aside" && !inTerminal) || (c.place == "code" && isCode) || (c.place == "codepad" && isCode && !inTerminal) }
@@ -951,25 +1034,16 @@ enum Phase: String { case idle, read, think, write, wait }
     func stop() {
         guard let chat else { return }
         Haptic.firm()
-        Task { do { try await api.json("/api/chats/\(chat.id)/stop", method: "POST") } catch { flash(error.localizedDescription) } }
+        Task { do { try await api.json("/api/chats/\(chat.id)/stop", method: "POST") } catch { tell(error.localizedDescription) } }
     }
-    // The round button. While a reply runs it stops it; the reply itself is written on the PC and
-    // keeps going if the app closes.
-    func send(text override: String? = nil, byKey: Bool = false) {
-        Task { await sendNow(override, byKey) }
+    // Sends what's in the box; while a reply runs, it waits for that one (the queue). Replies are
+    // written on the PC and keep going if the app closes.
+    func send(text override: String? = nil) {
+        Task { await post(override) }
     }
-    private func sendNow(_ override: String?, _ byKey: Bool) async {
+    private func post(_ override: String?) async {
         let typed = override == nil
         showAllCommands = false
-        if running {
-            let t = input.trimmed
-            if typed, pending.isEmpty, t.range(of: #"^/(stop|help|mode|btw)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
-                if await command(t) == .yes { input = "" }
-                return
-            }
-            if byKey, !t.isEmpty { btwNudge += 1; return }
-            return stop()
-        }
         if sending { return }
         let text = (override ?? input).trimmed
         if typed, pending.contains(where: \.loading) { return flash("Still reading attachments…") }
@@ -990,19 +1064,18 @@ enum Phase: String { case idle, read, think, write, wait }
                 if let id = c.str("id") { follow(id) }
             }
             guard let chat else { return }
-            var body: J = ["content": text, "attachments": atts.map { $0.json(code: chat.isCode) }]
-            if !chat.isCode {
-                body["allowEdits"] = allowEdits
-                if !plainModel.isEmpty { body["model"] = plainModel }
-                if !system.isEmpty { body["system"] = system }
-            }
-            try await api.json("/api/chats/\(chat.id)/messages", method: "POST", body: body, timeout: 180)
+            var body = howToAnswer(chat)
+            body["content"] = text
+            body["attachments"] = atts.map { $0.json(code: chat.isCode) }
+            try await api.json("/api/chats/\(chat.id)/\(chat.running ? "queue" : "messages")", method: "POST", body: body, timeout: 180)
+            tell(nil)
             Haptic.tap()
             Notices.askOnce()
         } catch {
-            if typed { withAnimation(Move.snap) { input = keepText; pending = keepPending } }
+            // Back in the box, before anything typed meanwhile.
+            if typed { withAnimation(Move.snap) { input = [keepText, input].filter { !$0.isEmpty }.joined(separator: "\n\n"); pending = keepPending + pending } }
             Haptic.warn()
-            flash(error.localizedDescription)
+            tell(error.localizedDescription)
         }
     }
 

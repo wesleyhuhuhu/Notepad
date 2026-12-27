@@ -55,9 +55,10 @@ struct Api: Sendable {
         return r
     }
 
+    static let gone = "Could not reach your PC. Is it on, with the bridge running?"
     static func friendly(_ e: Error) -> ApiError {
         if let a = e as? ApiError { return a }
-        if e is URLError { return ApiError(message: "Could not reach your PC. Is the bridge running?", unreachable: true) }
+        if e is URLError { return ApiError(message: gone, unreachable: true) }
         return ApiError(message: e.localizedDescription)
     }
 

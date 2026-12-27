@@ -15,6 +15,16 @@ import UniformTypeIdentifiers
     var note: String?
     var data: Data?
     init(kind: String, name: String) { self.kind = kind; self.name = name }
+    // From a message that was taken out of the queue to edit it.
+    convenience init(_ j: J) {
+        self.init(kind: j.str("kind") ?? "image", name: j.str("name") ?? "")
+        let bytes = { (s: String) -> Data? in s.split(separator: ",", maxSplits: 1).last.flatMap { Data(base64Encoded: String($0), options: .ignoreUnknownCharacters) } }
+        images = j.strs("images").compactMap(bytes)
+        thumb = j.str("thumb").flatMap { UIImage.fromDataURL($0) }
+        note = j.str("note")
+        if kind == "file" { data = bytes(j.str("data") ?? "") }
+        loading = false
+    }
     var badge: String { loading ? "Reading…" : error != nil ? "Error" : kind == "video" ? "▶ \(images.count) frames" : "" }
     func json(code: Bool) -> J {
         if kind == "file" { return ["kind": "file", "name": name, "data": data?.base64EncodedString() ?? ""] }

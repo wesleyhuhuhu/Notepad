@@ -47,7 +47,7 @@ jobs:
           - { name: chat, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test2Chat PhoneTests/testAReplyStart' }
           - { name: code, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test3Codepad PhoneTests/test6ModelSwitch PhoneTests/test1WelcomeAndMenus' }
           - { name: long, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test5LongChatAndList PhoneTests/test4Sheets' }
-          - { name: offline, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test7Unreachable PhoneTests/test8Typing PhoneTests/test9SlowFormulas' }
+          - { name: offline, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test7Unreachable PhoneTests/test8Typing PhoneTests/test9SlowFormulas PhoneTests/testBQueue' }
           - { name: ipad, device: 'iPad Pro 13-inch (M5)', os: macos-26, tests: 'PadTests' }
     steps:
       - uses: actions/checkout@v4
