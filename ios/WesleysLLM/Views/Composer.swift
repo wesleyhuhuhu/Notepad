@@ -234,6 +234,13 @@ struct InputText: UIViewRepresentable {
             height = h
         }
         private var height: CGFloat = 0
+        #if DEBUG
+        private var typed = ""
+        func textView(_ v: UITextView, shouldChangeTextIn r: NSRange, replacementText t: String) -> Bool {
+            if ProcessInfo.processInfo.environment["TEST_BRIDGE"] != nil { typed += t; v.accessibilityLabel = "Message|" + typed.suffix(60) } // every key the tests press
+            return true
+        }
+        #endif
         func textViewDidBeginEditing(_ v: UITextView) { if !parent.focused { parent.focused = true } }
         func textViewDidEndEditing(_ v: UITextView) { if parent.focused { parent.focused = false } }
     }

@@ -32,8 +32,14 @@ class Base: XCTestCase {
     func tap(_ e: XCUIElement, _ what: String) { if see(e, what) { e.tap() } }
     func pause(_ s: Double = 0.7) { Thread.sleep(forTimeInterval: s) }
     // Names a moment, so the frames after it can be cut from the screen recording (standin/strip.swift).
-    func film(_ name: String) { print("FILM \(Date().timeIntervalSince1970) \(name)") }
-    func say(_ text: String) { tap(el("input"), "message box"); el("input").typeText(text); tap(el("send"), "send") }
+    private static var films = 0
+    func film(_ name: String) { Self.films += 1; print("FILM \(Date().timeIntervalSince1970) \(Self.films)-\(name)") }
+    func type(_ text: String) {
+        tap(el("input"), "message box"); el("input").typeText(text); pause(0.3)
+        let got = el("input").value as? String ?? ""
+        XCTAssertEqual(got, text, "typed text changed; the keys that arrived: \(el("input").label)")
+    }
+    func say(_ text: String) { type(text); film("sent"); tap(el("send"), "send") }
     func idle(_ time: TimeInterval = 40) {
         let e = expectation(for: NSPredicate(format: "label == 'Send'"), evaluatedWith: el("send"))
         if XCTWaiter().wait(for: [e], timeout: time) != .completed { snap("still running"); XCTFail("the reply didn't end") }
@@ -60,7 +66,7 @@ final class PhoneTests: Base {
     func test2Chat() {
         start(theme: "light")
         see(label("Model: qwen4-35b"), "the loaded model"); pause(1); snap("10 welcome light")
-        say("Please think, then write a rate limiter"); film("sent")
+        say("Please think, then write a rate limiter")
         see(label("Please think, then write a rate limiter"), "the message as typed")
         pause(1.2); snap("11 thinking"); pause(2.6); snap("12 writing")
         idle(); pause(1.2); snap("13 done")
@@ -70,7 +76,7 @@ final class PhoneTests: Base {
         el("thinking").tap()
         say("Now write slowly")
         see(el("live"), "the live line"); pause(1.5); snap("16 live")
-        tap(el("input"), "message box"); el("input").typeText("How fast does it refill?"); pause(0.6); snap("17 aside button")
+        type("How fast does it refill?"); pause(0.3); snap("17 aside button")
         tap(el("aside"), "aside button"); see(label("It refills at"), "side answer"); pause(1.5); snap("18 side answer")
         tap(el("send"), "stop"); idle(); pause(); snap("19 stopped")
         if let b = app.buttons.matching(identifier: "rewind").allElementsBoundByIndex.last(where: \.isHittable) { b.tap() } else { XCTFail("no rewind button") }
@@ -114,11 +120,11 @@ final class PhoneTests: Base {
     func test5LongChatAndList() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")
-        tap(el("chats"), "chats"); tap(el("chat-Long chat"), "Long chat"); see(label("number 12"), "the end of the chat", 20); pause(1); snap("50 long chat")
+        tap(el("chats"), "chats"); film("open-chat"); tap(el("chat-Long chat"), "Long chat"); see(label("number 12"), "the end of the chat", 20); pause(1); snap("50 long chat")
         measure(metrics: [XCTOSSignpostMetric.scrollDecelerationMetric]) { for _ in 0..<3 { app.swipeDown(velocity: .fast) }; for _ in 0..<3 { app.swipeUp(velocity: .fast) } }
         snap("51 after scrolling")
         tap(el("compact"), "Compact"); see(el("runCompact"), "compact sheet"); pause(); snap("52 compact")
-        tap(el("runCompact"), "Compact now"); see(label("Context compacted"), "summary", 40); pause(1); snap("53 compacted")
+        film("compact"); tap(el("runCompact"), "Compact now"); see(label("Context compacted"), "summary", 40); pause(1); snap("53 compacted")
         tap(label("Context compacted"), "summary"); pause(); snap("54 summary open")
         tap(el("chats"), "chats"); el("chat-Long chat").press(forDuration: 1.1); pause(); snap("55 chat menu")
         tap(app.buttons["Rename"].firstMatch, "Rename"); see(el("askField"), "rename card"); pause(); snap("56 rename")

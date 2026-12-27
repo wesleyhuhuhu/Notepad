@@ -9,8 +9,10 @@ const second = process.argv.includes('--alias');
 const sizes = JSON.parse(fs.readFileSync(path.join(__dirname, 'c.json'), 'utf8')).sizes;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const showcase = fs.readFileSync(path.join(__dirname, 'showcase.md'), 'utf8');
-const WORDS = 'the file list looks fine but this value might be wrong when an empty folder comes first so check how the server reads names before writing results back'.split(' ');
-const ramble = (n) => Array.from({ length: n }, (_, i) => WORDS[(i * 7) % WORDS.length] + (i % 11 === 10 ? '.' : '')).join(' ');
+// Made-up words that never repeat in a pattern: the bridge stops replies that go round in circles.
+const SOUND = 'ka lo mi ren tu sa vel do pi nor es ta bri un al fe go lin'.split(' '), pick = () => SOUND[Math.floor(Math.random() * SOUND.length)];
+const word = () => pick() + pick() + (Math.random() < 0.4 ? pick() : '');
+const ramble = (n) => Array.from({ length: n }, (_, i) => word() + (i % 11 === 10 ? '.' : '')).join(' ');
 let loaded = '', loading = false;
 
 require('http').createServer((q, r) => {
@@ -37,7 +39,7 @@ require('http').createServer((q, r) => {
     const s = (delta, more) => r.write(`data: ${JSON.stringify({ choices: [{ delta, ...(more ? { finish_reason: 'stop' } : {}) }], ...more })}\n\n`);
     await sleep(500);
     if (/think/.test(last) && !side) for (let i = 0; i < 30 && !r.destroyed; i++) { s({ reasoning_content: ramble(9) + ' ' }); await sleep(50); }
-    if (/slowly/.test(last) && !side && !compact) for (let i = 0; i < 90 && !r.destroyed; i++) { s({ content: WORDS[i % WORDS.length] + ' ' }); await sleep(150); }
+    if (/slowly/.test(last) && !side && !compact) for (let i = 0; i < 400 && !r.destroyed; i++) { s({ content: word() + ' ' }); await sleep(150); }
     else for (const x of text.match(/[\s\S]{1,9}/g)) { if (r.destroyed) return; s({ content: x }); await sleep(/fast/.test(last) ? 1 : 12); }
     s({}, { usage: usage(second ? 40 : 212) });
     r.end('data: [DONE]\n\n');

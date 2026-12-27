@@ -140,13 +140,9 @@ enum Row: Identifiable {
 struct Conversation: View {
     @Environment(Store.self) private var store
     @Binding var frames: [Menu: CGRect]
-    @State private var place = ScrollPosition(edge: .bottom)
-    @State private var stick = true // following the end
+    @State private var follower = Follower()
     @State private var away = false // far from the end
-    @State private var touching = false
-    @State private var lastTop: CGFloat = 0
-
-    private struct Spot: Equatable { var top: CGFloat, below: CGFloat, height: CGFloat, view: CGFloat }
+    @State private var short = false // little room, with the keyboard open
 
     private var rows: [Row] {
         var out: [Row] = []
@@ -172,25 +168,15 @@ struct Conversation: View {
             }
             .padding(.horizontal, 14).padding(.top, 20).padding(.bottom, 14)
             .id(store.chat?.id ?? "new")
+            .background(ScrollFinder(follower: follower))
         }
-        .scrollPosition($place)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(store.messages.isEmpty ? .center : .top, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
-        .onScrollGeometryChange(for: Spot.self) { g in
-            Spot(top: g.contentOffset.y, below: g.contentSize.height - g.contentOffset.y - g.containerSize.height + g.contentInsets.bottom, height: g.contentSize.height, view: g.containerSize.height)
-        } action: { old, new in
-            if touching {
-                if new.top < old.top - 1, new.below > 24 { stick = false } // moved up
-                if new.below <= 64, new.top >= old.top { stick = true }
-            }
-            if stick, !touching, new.height != old.height || new.view != old.view, new.below > 1 { toEnd(new.height > old.height && store.running) }
-            let far = new.below > 200
-            if far != away { withAnimation(Move.snap) { away = far } }
-        }
-        .onScrollPhaseChange { _, p in touching = p == .interacting || p == .decelerating || p == .tracking }
-        .onChange(of: store.scrollTick) { stick = true; toEnd(true) }
-        .onChange(of: store.chat?.id) { stick = true; place = ScrollPosition(edge: .bottom) }
+        .onGeometryChange(for: Bool.self) { $0.size.height < 430 } action: { s in withAnimation(Move.soft) { short = s } }
+        .onAppear { follower.onAway = { a in withAnimation(Move.snap) { away = a } } }
+        .onChange(of: store.scrollTick) { follower.toEnd() }
+        .onChange(of: store.chat?.id) { follower.open() }
         .mask {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 16)
@@ -201,7 +187,7 @@ struct Conversation: View {
         .opacity(store.opening.isEmpty ? 1 : 0.5)
         .overlay(alignment: .bottom) {
             if away, !store.messages.isEmpty {
-                Button { Haptic.tap(); stick = true; toEnd(true, slow: true) } label: {
+                Button { Haptic.tap(); follower.toEnd() } label: {
                     HStack(spacing: 7) {
                         if store.running { Dot(kind: "running", size: 7) }
                         Text("Latest"); Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold))
@@ -216,15 +202,11 @@ struct Conversation: View {
         .contentShape(Rectangle())
     }
 
-    private func toEnd(_ glide: Bool, slow: Bool = false) {
-        if glide, !Move.calm { withAnimation(slow ? .spring(response: 0.5, dampingFraction: 0.9) : .smooth(duration: 0.28)) { place.scrollTo(edge: .bottom) } } else { place.scrollTo(edge: .bottom) }
-    }
-
     @ViewBuilder private func row(_ r: Row, _ can: Set<String>) -> some View {
         switch r {
         case .bar: SessionBar(frames: $frames).padding(.bottom, 22)
-        case .codeWelcome: CodeWelcome()
-        case .welcome: Welcome()
+        case .codeWelcome: CodeWelcome(short: short)
+        case .welcome: Welcome(short: short)
         case .undo: UndoRow().padding(.bottom, 20)
         case .step(let m, let b, let joined): StepRow(m: m, b: b, joined: joined).opacity(m.archived ? 0.45 : 1)
         case .end(let m): ReplyEnd(m: m).padding(.bottom, 28).opacity(m.archived ? 0.45 : 1)

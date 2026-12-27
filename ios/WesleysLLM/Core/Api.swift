@@ -112,16 +112,18 @@ enum Saved {
             var q = query
             q[kSecReturnData as String] = true
             var out: AnyObject?
-            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return "" }
-            return String(decoding: d, as: UTF8.self)
+            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return str("token") }
+            return String(decoding: data, as: UTF8.self)
         }
         set {
             SecItemDelete(query as CFDictionary)
+            d.removeObject(forKey: "llm.token")
             guard !newValue.isEmpty else { return }
             var q = query
             q[kSecValueData as String] = Data(newValue.utf8)
             q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(q as CFDictionary, nil)
+            // Some ways of sideloading leave an app without a Keychain; then it stays in the app's own settings.
+            if SecItemAdd(q as CFDictionary, nil) != errSecSuccess { set("token", newValue) }
         }
     }
 }

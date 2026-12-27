@@ -78,6 +78,7 @@ async function job(c) {
     if (!a.allow) { await say("All right, I won't run the tests."); await seen(25100); return end(); }
   }
   await tool('t4', 'Bash', input, 'ok 1 - lets a burst through\nok 2 - refuses the 21st request\n\n2 passing');
+  await send(id, { type: 'gen', phase: 'writing', tokens: 240, thinking: 60, tps: 104.2 });
   await say(fs.readFileSync(path.join(HERE, 'showcase.md'), 'utf8'), 'text', 9);
   await seen(27300);
   if (!stopped.has(id)) await end();

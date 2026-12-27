@@ -100,16 +100,18 @@ struct RichText: View {
     var tick = 0
     @State private var arrivals: [Arrival] = []
     @State private var known: Int?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let count = length
+        let count = length, text = text
         Group {
             if live || caret {
                 TimelineView(.animation(paused: Move.calm)) { t in
                     let now = t.date.timeIntervalSinceReferenceDate
                     text.textRenderer(InkRenderer(arrivals: arrivals.filter { now - $0.at < InkRenderer.time }, now: now, caret: caret))
                 }
-            } else if marked { text.textRenderer(InkRenderer()) } else { text }
+                .transition(.identity) // the finished text takes its place at once
+            } else if marked { text.textRenderer(InkRenderer()).transition(.identity) } else { text.transition(.identity) }
         }
         .lineSpacing(spacing)
         .fixedSize(horizontal: false, vertical: true)
@@ -136,7 +138,8 @@ struct RichText: View {
             case .math(let tex, let display, let raw):
                 let f = Formula(tex: tex, display: display)
                 if let d = MathStore.shared.drawn[f], let img = d.image {
-                    out = out + Text(Image(uiImage: img)).baselineOffset(-d.depth)
+                    let ink = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
+                    out = out + Text(Image(uiImage: d.colored ? img : img.withTintColor(ink, renderingMode: .alwaysOriginal))).baselineOffset(-d.depth)
                 } else { out = out + Text(verbatim: raw).font(.g(size, weight)) }
             case .image(let url, let alt):
                 if let img = Pictures.shared.ready[url] { out = out + Text(Image(uiImage: img)) } else { out = out + Text(verbatim: alt.isEmpty ? "[image]" : "[\(alt)]").font(.g(size, weight)).foregroundColor(C.muted) }

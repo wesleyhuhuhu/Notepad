@@ -105,7 +105,7 @@ struct SettingsSheet: View {
     var body: some View {
         SheetFrame(title: "Settings") {
             Labeled(label: "Bridge URL", hint: "Your PC's address is filled in already. Change it only if that address changes.") { Entry(hint: "https://your-pc.your-tailnet.ts.net", text: $url, url: true, id: "url") }
-            Labeled(label: "Access token", hint: "From bridge/config.json on your PC. Stored only on this phone, in its Keychain.") { Entry(hint: "", text: $token, secret: true, id: "token") }
+            Labeled(label: "Access token", hint: "From bridge/config.json on your PC. Stored only on this phone.") { Entry(hint: "", text: $token, secret: true, id: "token") }
             Labeled(label: "Extra system prompt (optional)", hint: "Added after the project and global notes. Use those for anything you want kept on the PC.") { Entry(hint: "", text: $system, lines: 2...8) }
             if let s = store.status?.second { second(s) }
             Labeled(label: "Theme") { Dropdown(choices: [Choice(id: "", title: "Match system"), Choice(id: "light", title: "Light"), Choice(id: "dark", title: "Dark")], value: theme, name: "Theme") { theme = $0 } }

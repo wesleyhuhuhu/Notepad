@@ -12,11 +12,12 @@ struct Rise: ViewModifier {
 
 struct Welcome: View {
     @Environment(Store.self) private var store
+    let short: Bool
     private struct Start: Identifiable { var id: String { name }; let name: String, sub: String, icon: String, text: String? }
     var body: some View {
         let p = store.projects.first { $0.name == store.project }, g = store.greeting
         VStack(spacing: 0) {
-            Orb(size: 150).modifier(Rise(step: 0)).padding(.bottom, -4)
+            Orb(size: 150).scaleEffect(short ? 0.56 : 1).frame(width: 150, height: short ? 84 : 150).modifier(Rise(step: 0)).padding(.bottom, -4)
             if store.project.isEmpty {
                 (Text(g.hello + (g.name.isEmpty ? "" : ", ")).foregroundColor(C.text) + Text(g.name).foregroundStyle(C.name))
                     .font(.g(30, 600)).tracking(-1).multilineTextAlignment(.center).modifier(Rise(step: 1)).accessibilityIdentifier("greeting")
@@ -69,9 +70,10 @@ struct Welcome: View {
 struct Sub: ViewModifier { func body(content: Content) -> some View { content.font(.g(15)).foregroundStyle(C.muted).lineSpacing(4).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 10).padding(.horizontal, 8) } }
 
 struct CodeWelcome: View {
+    let short: Bool
     var body: some View {
         VStack(spacing: 0) {
-            Orb(size: 140).modifier(Rise(step: 0))
+            Orb(size: 140).scaleEffect(short ? 0.56 : 1).frame(width: 140, height: short ? 78 : 140).modifier(Rise(step: 0))
             Text("Codepad").font(.g(30, 600)).tracking(-1).foregroundStyle(C.text).modifier(Rise(step: 1))
             Text("Tell it what to do in this folder. It asks here before running commands or changing files.").modifier(Sub()).modifier(Rise(step: 2))
         }

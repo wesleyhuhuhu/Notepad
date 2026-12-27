@@ -57,6 +57,14 @@ struct DrawnMath {
         await job.value
         return true
     }
+    private static func blank(_ i: UIImage) -> Bool {
+        guard let c = i.cgImage else { return true }
+        let w = min(c.width, 300), h = min(c.height, 120)
+        guard w > 0, h > 0, let x = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return true }
+        x.draw(c, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let p = x.data?.assumingMemoryBound(to: UInt8.self) else { return true }
+        return !(0..<w * h).contains { p[$0] > 40 }
+    }
     private func run(_ list: [Formula]) async {
         let todo = list.filter { drawn[$0] == nil }
         guard !todo.isEmpty, let web = await start() else { return }
@@ -69,7 +77,14 @@ struct DrawnMath {
                 let c = WKSnapshotConfiguration()
                 c.rect = CGRect(x: (b.dbl("x") ?? 0) - pad, y: (b.dbl("y") ?? 0) - pad, width: w + pad * 2, height: h + pad * 2)
                 let colored = f.tex.range(of: #"\\(text|f?c)?color|\\href"#, options: .regularExpression) != nil
-                let img = try? await web.takeSnapshot(configuration: c)
+                // The page may need a moment to get a new formula on screen.
+                var img: UIImage?
+                for wait in [0, 30, 80, 200] {
+                    if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
+                    img = try? await web.takeSnapshot(configuration: c)
+                    if let i = img, !Self.blank(i) { break }
+                    img = nil
+                }
                 drawn[f] = DrawnMath(image: img.map { colored ? $0.withRenderingMode(.alwaysOriginal) : $0.withRenderingMode(.alwaysTemplate) }, depth: (b.dbl("depth") ?? 0) + pad, colored: colored)
             }
         }
