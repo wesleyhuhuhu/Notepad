@@ -229,6 +229,11 @@ struct CodeBlock: View {
     @State private var painted = "" // the code `paint` is for
     @State private var next = ContinuousClock.now
     @State private var copied = false
+    #if DEBUG
+    private static let shown = ProcessInfo.processInfo.environment["TEST_BRIDGE"] == nil ? 1.6 : 12 // the test Macs are slow to look
+    #else
+    private static let shown = 1.6
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -239,7 +244,7 @@ struct CodeBlock: View {
                     UIPasteboard.general.string = code
                     Haptic.good()
                     withAnimation(Move.pop) { copied = true }
-                    Task { try? await Task.sleep(for: .seconds(1.6)); withAnimation(Move.fade) { copied = false } }
+                    Task { try? await Task.sleep(for: .seconds(Self.shown)); withAnimation(Move.fade) { copied = false } }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: copied ? "checkmark" : "square.on.square").contentTransition(.symbolEffect(.replace)).frame(width: 14)

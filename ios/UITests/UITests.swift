@@ -87,6 +87,11 @@ final class PhoneTests: Base {
         see(label("Please think, then write a rate limiter"), "the message as typed")
         pause(1.2); snap("11 thinking"); pause(2.6); snap("12 writing")
         idle(); pause(1.2); snap("13 done")
+        // The buttons in a reply that was just written, which iOS once took to be as big as the reply.
+        let copy = app.buttons["Copy code"].firstMatch
+        for (e, what) in [(el("thinking"), "Thinking"), (copy, "Copy")] { print("FRAME \(what) \(e.exists ? "\(e.frame)" : "none")"); XCTAssertLessThan(e.exists ? e.frame.height : 999, 60, "the size of \(what)") }
+        for _ in 0..<8 where !copy.isHittable { if copy.frame.midY < 200 { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) } }
+        copy.tap(); see(app.buttons["Copied"].firstMatch, "Copied", 10); snap("13b copied")
         app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast); pause(); snap("14 scrolled up")
         tap(el("latest"), "Latest"); pause(1)
         tap(el("thinking"), "Thinking"); see(el("longText"), "the thoughts"); pause(); snap("15 thinking open")
@@ -160,23 +165,6 @@ final class PhoneTests: Base {
         open("Rate limiter"); see(label("Want me to add it"), "the chat"); snap("60 chat")
         tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'nano'")).firstMatch, "nano"); see(label("Model switched to nano"), "switch line"); pause(1); snap("61 switched")
         say("And a short answer"); pause(1.5); snap("62 loading"); idle(60); pause(); snap("63 answered")
-    }
-    func test9Probe() {
-        func look(_ what: String) {
-            let t = el("thinking"), t0 = Date()
-            print("PROBE \(what): text shown=\(el("longText").exists) value=\(t.exists ? t.value as? String ?? "-" : "gone") frame=\(t.exists ? "\(t.frame)" : "-") hittable=\(t.exists && t.isHittable) at \(t0.timeIntervalSince1970)")
-        }
-        start(); see(label("Model: qwen4-35b"), "the loaded model")
-        say("Please think, then write a rate limiter"); see(label("Want me to add it"), "the reply", 60); idle(); pause(3)
-        look("written, keyboard open"); el("thinking").tap(); pause(2); look("after tap"); snap("90 keyboard")
-        if !el("longText").exists { el("thinking").coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap(); pause(2); look("after tap by place") }
-        if !el("longText").exists { el("thinking").press(forDuration: 0.15); pause(2); look("after longer press") }
-        for v in ["a", "b", "c", "d", "e"] {
-            app.terminate(); start(["TEST_FRESH": "0", "TEST_VARIANT": v]); see(el("thinking"), "Thinking"); pause(3)
-            look("\(v) reopened"); el("thinking").tap(); pause(2); look("\(v) after tap"); snap("91 variant \(v)")
-            let copy = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copy'")).allElementsBoundByIndex.first(where: \.isHittable)
-            if let copy { copy.tap(); pause(0.4); print("PROBE \(v) copy button: \(label("Copied").exists ? "works" : "no reaction")") } else { print("PROBE \(v) copy button: none on screen") }
-        }
     }
     // The PC is asleep when the app opens, and drops out during a reply.
     func test7Unreachable() {

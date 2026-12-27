@@ -47,7 +47,7 @@ struct StepRow: View {
         switch b.kind {
         case .text:
             let live = store.isStreaming(m) && m.blocks?.last?.id == b.id
-            MarkdownBody(model: b.body, text: live ? b.text : b.text.trimmed, live: live).padding(.vertical, 8).contextMenu { if !live { TextActions(text: b.text.trimmed) } }
+            MarkdownBody(model: b.body, text: live ? b.text : b.text.trimmed, live: live).padding(.vertical, 8).contextMenu { TextActions(text: b.text.trimmed) }
         case .tool: tool
         case .permission: PermissionCard(b: b)
         case .thinking: EmptyView()

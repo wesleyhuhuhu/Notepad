@@ -230,35 +230,27 @@ struct UndoRow: View {
     }
 }
 
-enum Probe {
-    static let v = ProcessInfo.processInfo.environment["TEST_VARIANT"] ?? ""
-    static func log(_ s: String) {
-        let line = Data("\(Date().timeIntervalSince1970) [\(v)] \(s)\n".utf8), u = URL(fileURLWithPath: "/tmp/app.log")
-        if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(line); try? h.close() } else { try? line.write(to: u) }
-    }
-}
-struct ProbeStyle: ViewModifier { func body(content: Content) -> some View { if Probe.v == "e" { content.buttonStyle(.plain) } else { content.buttonStyle(Press()) } } }
-
 // An ordinary chat's reply.
 struct ReplyRow: View {
     @Environment(Store.self) private var store
     let m: Message
     var body: some View {
         let live = store.isStreaming(m), s = m.split
-        let foot = Foot(m: m, text: live ? "" : statsText(m.stats), parts: s.reasoning.isEmpty ? [] : [Thought(text: s.reasoning, then: "")], live: live && s.content.isEmpty)
-        let inner = VStack(alignment: .leading, spacing: 0) {
-            if !m.tools.isEmpty { Flow(spacing: 6) { ForEach(m.tools) { ToolChip(t: $0).transition(.scale(scale: 0.8).combined(with: .opacity)) } }.padding(.bottom, 10) }
-            if !s.content.isEmpty || live { MarkdownBody(model: m.body, text: s.content, live: live) }
-            if !m.error.isEmpty { Text(m.error).font(.g(14)).foregroundStyle(C.bad).padding(.top, 6) }
-            if Probe.v != "d" { foot }
+        // The menu is the same while it's being written, and Thinking stays out of it: otherwise iOS takes
+        // the whole reply for that button once it's done (VoiceOver would, too).
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                if !m.tools.isEmpty { Flow(spacing: 6) { ForEach(m.tools) { ToolChip(t: $0).transition(.scale(scale: 0.8).combined(with: .opacity)) } }.padding(.bottom, 10) }
+                if !s.content.isEmpty || live { MarkdownBody(model: m.body, text: s.content, live: live) }
+                if !m.error.isEmpty { Text(m.error).font(.g(14)).foregroundStyle(C.bad).padding(.top, 6) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .contextMenu { TextActions(text: s.content) }
+            Foot(m: m, text: live ? "" : statsText(m.stats), parts: s.reasoning.isEmpty ? [] : [Thought(text: s.reasoning, then: "")], live: live && s.content.isEmpty)
+                .accessibilityElement(children: .contain)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        switch Probe.v {
-        case "b": inner.contextMenu { if !live { TextActions(text: s.content) } }
-        case "c": inner.contentShape(Rectangle())
-        case "d": VStack(alignment: .leading, spacing: 0) { inner.contentShape(Rectangle()).contextMenu { if !live { TextActions(text: s.content) } }; foot }
-        default: inner.contentShape(Rectangle()).contextMenu { if !live { TextActions(text: s.content) } }
-        }
     }
 }
 
@@ -297,12 +289,12 @@ struct Foot: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !text.isEmpty { Text(text).font(.g(12)).monospacedDigit().foregroundStyle(C.faint).fixedSize(horizontal: false, vertical: true).transition(.opacity) }
                     if !parts.isEmpty {
-                        Button { Haptic.tap(); withAnimation(Move.soft) { m.thoughtsOpen.toggle() }; Probe.log("toggle, now \(m.thoughtsOpen)") } label: {
+                        Button { Haptic.tap(); withAnimation(Move.soft) { m.thoughtsOpen.toggle() } } label: {
                             HStack(spacing: 4) { Text(parts.count > 1 ? "Thinking (\(parts.count))" : "Thinking").contentTransition(.numericText()); Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(m.thoughtsOpen ? 90 : 0)) }
                                 .font(.g(12, 500)).foregroundStyle(m.thoughtsOpen ? C.accent : C.faint).padding(.horizontal, 7).frame(minHeight: 28)
                                 .background(m.thoughtsOpen ? C.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous)).contentShape(Rectangle())
                         }
-                        .modifier(ProbeStyle()).padding(.leading, text.isEmpty ? -7 : 0).accessibilityValue(m.thoughtsOpen ? "open" : "closed").accessibilityIdentifier("thinking")
+                        .buttonStyle(Press()).padding(.leading, text.isEmpty ? -7 : 0).accessibilityValue(m.thoughtsOpen ? "open" : "closed").accessibilityIdentifier("thinking")
                     }
                 }
                 if m.thoughtsOpen, !parts.isEmpty {
