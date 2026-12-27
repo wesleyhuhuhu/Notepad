@@ -120,7 +120,20 @@ module.exports = function createHosts(d) {
     return { images, files, notes, shown };
   }
 
+  // The model a session's next message runs on: the one in use, like everything else, unless the
+  // session is set to the secondary model, or its conversation is too long for the one in use and the
+  // one it ran on before can hold it.
+  async function sessionModel(chat) {
+    const now = await d.defaultModel();
+    if (chat.model || !chat.ranOn || chat.ranOn === now) return { model: chat.model || now };
+    const ctx = await d.contextOf(now);
+    const used = lastUsed(chat);
+    if (!ctx || used <= ctx - compactMargin(ctx) || ((await d.contextOf(chat.ranOn)) || 0) <= ctx) return { model: now };
+    return { model: chat.ranOn, why: `This conversation (about ${Math.round(used / 1000)}k tokens) is too long for ${now}, which holds ${Math.round(ctx / 1000)}k, so it stays on ${chat.ranOn}. To switch, pick ${now} in the model menu: the conversation is compacted first.` };
+  }
+
   async function message(chat, body) {
+    const { model, why } = await sessionModel(chat);
     if (chat.run) throw httpError(409, `${agentName(chat)} is still working in this session. Stop it first, or wait.`);
     const text = typeof body.content === 'string' ? body.content.trim().slice(0, 100000) : '';
     const att = attachments(body.attachments);
@@ -137,11 +150,13 @@ module.exports = function createHosts(d) {
       cwd: chat.cwd,
       permissionMode: chat.permissionMode,
       alwaysAllow: chat.alwaysAllow || undefined,
-      model: chat.model || undefined,
+      model,
       resume: chat.resumeAt === 'start' ? undefined : chat.sdkSessionId || undefined,
       resumeAt: chat.resumeAt || undefined, // after a rewind
       uuid,
     });
+    if (why) info(chat, why);
+    chat.ranOn = model;
     const user = { id: chats.newId(), role: 'user', content: text, at: Date.now(), uuid };
     if (att.shown.length) user.attachments = att.shown;
     const turn = { id: chats.newId(), role: 'assistant', blocks: [], at: Date.now() };
@@ -151,15 +166,14 @@ module.exports = function createHosts(d) {
     chats.emit(chat, { type: 'message', message: turn });
     chats.setRun(chat, { kind: 'turn', state: 'running', messageId: turn.id });
     await chats.saveNow(chat);
-    if (chat.origin !== 'terminal') showLoading(chat, turn).catch(() => {});
+    if (chat.origin !== 'terminal') showLoading(chat, turn, model, att.images.length > 0).catch(() => {});
     return { userId: user.id, assistantId: turn.id };
   }
 
   // While the session's model is being loaded (after a switch, or because another one was using
   // the GPU), the turn says so instead of just "Working…".
-  async function showLoading(chat, turn) {
-    const model = chat.model || (await d.defaultModel());
-    if (!model || (await d.isLoaded(model))) return;
+  async function showLoading(chat, turn, model, images) {
+    if (!model || (await d.isLoaded(model, images))) return;
     const text = `Loading ${model}… this usually takes about 30 seconds`;
     const say = (t) => {
       turn.notice = t;
@@ -169,7 +183,7 @@ module.exports = function createHosts(d) {
     if (!waiting() || turn.notice) return;
     say(text);
     const until = Date.now() + 480000;
-    while (waiting() && Date.now() < until && !(await d.isLoaded(model))) await new Promise((r) => setTimeout(r, 1000));
+    while (waiting() && Date.now() < until && !(await d.isLoaded(model, images))) await new Promise((r) => setTimeout(r, 1000));
     if (turn.notice === text) say('');
   }
 
@@ -201,6 +215,7 @@ module.exports = function createHosts(d) {
   const asking = new Map(); // side question id -> { chat, got, done, fail }
   async function aside(chat, m, signal) {
     if (!chat.sdkSessionId && !chat.run) throw httpError(409, 'Codepad has no conversation here yet. Send it a normal message first.');
+    const { model } = await sessionModel(chat);
     let timer;
     try {
       return await new Promise((resolve, reject) => {
@@ -220,7 +235,7 @@ module.exports = function createHosts(d) {
           cwd: chat.cwd,
           permissionMode: chat.permissionMode,
           alwaysAllow: chat.alwaysAllow || undefined,
-          model: chat.model || undefined,
+          model,
           resume: chat.resumeAt === 'start' ? undefined : chat.sdkSessionId || undefined,
           resumeAt: chat.resumeAt || undefined,
         });
@@ -295,8 +310,9 @@ module.exports = function createHosts(d) {
   }
 
   // ------------------------------------------------------------- model --
-  // A Claude Code session's model ('' = the bridge's default). Claude Code fixes the model and
-  // context size when it starts, so the host restarts the session on the new model and resumes
+  // The model menu in a session. One of Basalt's models becomes the one in use, for everything; the
+  // secondary model has its own GPU, so only this session moves to it (chat.model). Claude Code fixes
+  // the model and context size when it starts, so the host restarts the session on the new model and resumes
   // the same conversation (from the next message). If the conversation is past the point where
   // Claude Code would compact on the new model, it is compacted on the current model first, as
   // its own turn, and the switch happens when that turn finishes.
@@ -316,40 +332,39 @@ module.exports = function createHosts(d) {
   async function setModel(chat, body) {
     if (chat.origin === 'terminal') throw httpError(400, 'Switch Note\'s model in its terminal, with /model.');
     if (chat.run) throw httpError(409, 'Codepad is still working in this session. Wait or stop it, then switch.');
-    const model = typeof body.model === 'string' ? body.model : '';
-    if (model) {
-      const known = (await d.listModels().catch(() => [])).map((m) => m.id);
-      if (!known.includes(model)) throw httpError(400, `Unknown model "${model}".`);
-    }
-    if (model === (chat.model || '')) return { ok: true, model, compacting: false };
-    const ctx = await d.contextOf(model || (await d.defaultModel()));
+    const model = (typeof body.model === 'string' && body.model) || (await d.defaultModel());
+    const known = (await d.listModels().catch(() => [])).map((m) => m.id);
+    if (!known.includes(model)) throw httpError(400, `Unknown model "${model}".`);
+    const now = await sessionModel(chat);
+    if (model === now.model) return { ok: true, model: chat.model || '', compacting: false };
+    const ctx = await d.contextOf(model);
     const used = lastUsed(chat);
     if (ctx && used > ctx - compactMargin(ctx)) {
       // Too big for the new model: compact first (on the current model), then switch.
       const { assistantId } = await message(chat, { content: '/compact' });
       chat.pendingModel = { model, turnId: assistantId };
       chats.emit(chat, { type: 'model', model: chat.model || '', pending: model });
-      info(chat, `This conversation (about ${Math.round(used / 1000)}k tokens) is too long for ${model || defaultLabel}, which holds ${Math.round(ctx / 1000)}k. Compacting it first, then switching.`);
-      log(`Session ${chat.id}: compacting (~${used} tokens) before switching to ${model || 'the default model'} (${ctx} context)`);
+      info(chat, `This conversation (about ${Math.round(used / 1000)}k tokens) is too long for ${model}, which holds ${Math.round(ctx / 1000)}k. Compacting it first, then switching.`);
+      log(`Session ${chat.id}: compacting (~${used} tokens) before switching to ${model} (${ctx} context)`);
       return { ok: true, model, compacting: true };
     }
     switchModel(chat, model);
-    return { ok: true, model, compacting: false };
+    return { ok: true, model: chat.model || '', compacting: false };
   }
-
-  const defaultLabel = d.defaultName ? `the default (${d.defaultName})` : 'the default model';
 
   function switchModel(chat, model) {
     chat.pendingModel = undefined;
-    chat.model = model || undefined;
+    const own = d.ownGpu(model);
+    chat.model = own ? model : undefined;
+    if (!own) d.useModel(model).catch((e) => log(e.message));
     // A session running on its computer restarts on the new model with the next message; an
     // offline one just gets the model with its next message.
     try {
-      command(chat.host, { type: 'model', chatId: chat.id, model: model || undefined });
+      command(chat.host, { type: 'model', chatId: chat.id, model });
     } catch {}
-    chats.emit(chat, { type: 'model', model: model || '' });
-    info(chat, `Model switched to ${model || defaultLabel}. It takes over with your next message; if it has to load first, that adds about 30 seconds.`);
-    log(`Session ${chat.id}: model set to ${model || 'the default model'}`);
+    chats.emit(chat, { type: 'model', model: chat.model || '' });
+    info(chat, own ? `Model switched to ${model}, for this session.` : `Model switched to ${model}, for all conversations. If it wasn't loaded, it's loading now.`);
+    log(`Session ${chat.id}: switched to ${model}${own ? '' : ', for everything'}`);
   }
 
   // A turn ended: if it was the compaction before a switch, switch if it worked, otherwise
@@ -360,8 +375,8 @@ module.exports = function createHosts(d) {
     if (ok) return switchModel(chat, p.model);
     chat.pendingModel = undefined;
     chats.emit(chat, { type: 'model', model: chat.model || '' });
-    info(chat, `Compacting didn't finish, so the model wasn't switched: it stays ${chat.model || defaultLabel}.`);
-    log(`Session ${chat.id}: compaction didn't finish, so the model stays ${chat.model || 'the default'}`);
+    info(chat, `Compacting didn't finish, so the model wasn't switched: it stays ${chat.model || chat.ranOn || 'as it was'}.`);
+    log(`Session ${chat.id}: compaction didn't finish, so the model stays ${chat.model || chat.ranOn || 'as it was'}`);
   }
 
   function end(chat) {
