@@ -19,6 +19,7 @@ struct DrawnMath {
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var last: Task<Void, Never>?
     private let pad: CGFloat = 2
+    private var tries: [Formula: Int] = [:]
 
     private func start() async -> WKWebView? {
         if web == nil {
@@ -27,6 +28,7 @@ struct DrawnMath {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.scrollView.backgroundColor = .clear
+            w.scrollView.contentInsetAdjustmentBehavior = .never // the pictures are cut out by position
             w.navigationDelegate = self
             w.isUserInteractionEnabled = false
             w.accessibilityElementsHidden = true
@@ -84,6 +86,10 @@ struct DrawnMath {
                     img = try? await web.takeSnapshot(configuration: c)
                     if let i = img, !Self.blank(i) { break }
                     img = nil
+                }
+                if img == nil {
+                    tries[f, default: 0] += 1
+                    if tries[f]! < 4 { continue } // again with the next update
                 }
                 drawn[f] = DrawnMath(image: img.map { colored ? $0.withRenderingMode(.alwaysOriginal) : $0.withRenderingMode(.alwaysTemplate) }, depth: (b.dbl("depth") ?? 0) + pad, colored: colored)
             }

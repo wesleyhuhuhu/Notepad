@@ -135,6 +135,7 @@ struct Composer: View {
             if !store.isCode {
                 Button { Haptic.tap(); store.openCompact() } label: { Text("Compact").font(.g(12, 500)).padding(.horizontal, 11).frame(minHeight: 26).overlay(Capsule().strokeBorder(C.border)).contentShape(Rectangle()) }
                     .buttonStyle(Press()).disabled(store.running || store.chat == nil || store.sendable.live.isEmpty).opacity(store.running || store.chat == nil || store.sendable.live.isEmpty ? 0.5 : 1).accessibilityIdentifier("compact")
+                    .transaction(value: store.meter?.0.used) { $0.animation = nil } // out of the way of a longer number at once
             }
             Spacer(minLength: 0)
             if !store.isCode {

@@ -35,6 +35,7 @@ struct Caret: View {
 struct BlockList: View {
     let blocks: [MdBlock]
     var live = false
+    var end: Bool? = nil // whether the text ends here, for the caret
     var size: CGFloat
     var color: Color
     var tick: Int
@@ -43,7 +44,7 @@ struct BlockList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
-                BlockView(block: b, live: live && i >= blocks.count - 2, last: live && i == blocks.count - 1, size: size, color: color, tick: tick)
+                BlockView(block: b, live: live && i >= blocks.count - 2, last: (end ?? live) && i == blocks.count - 1, size: size, color: color, tick: tick)
                     .equatable()
                     .padding(.top, i == 0 ? 0 : gap(blocks[i - 1], b))
             }
@@ -76,9 +77,10 @@ struct BlockView: View, Equatable {
         switch block {
         case .para(let p):
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(split(p).enumerated()), id: \.offset) { _, part in
+                let parts = split(p)
+                ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
                     switch part {
-                    case .words(let w): RichText(pieces: w, size: size, color: color, live: live, caret: last, tick: tick)
+                    case .words(let w): RichText(pieces: w, size: size, color: color, live: live, caret: last && i == parts.count - 1, tick: tick)
                     case .math(let m, let raw): MathBlock(tex: m, raw: raw, size: size, color: color, tick: tick)
                     case .picture(let u, let alt): PictureView(url: u, alt: alt)
                     }
@@ -91,7 +93,7 @@ struct BlockView: View, Equatable {
         case .math(let m, let raw): MathBlock(tex: m, raw: raw, size: size, color: color, tick: tick)
         case .rule: Rectangle().fill(C.border).frame(height: 1)
         case .quote(let b):
-            BlockList(blocks: b, live: live, size: size, color: C.muted, tick: tick)
+            BlockList(blocks: b, live: live, end: last, size: size, color: C.muted, tick: tick)
                 .padding(.leading, 16).padding(.vertical, 2)
                 .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(C.accentLine).frame(width: 3) }
         case .list(let ordered, let start, let loose, let items):
@@ -100,7 +102,7 @@ struct BlockView: View, Equatable {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         marker(item, ordered: ordered, n: start + i)
                             .frame(minWidth: ordered ? CGFloat(String(start + items.count - 1).count) * size * 0.58 + 5 : 12, alignment: .trailing)
-                        BlockList(blocks: item.blocks, live: live && i == items.count - 1, size: size, color: color, tick: tick, tight: !loose)
+                        BlockList(blocks: item.blocks, live: live && i == items.count - 1, end: last && i == items.count - 1, size: size, color: color, tick: tick, tight: !loose)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }

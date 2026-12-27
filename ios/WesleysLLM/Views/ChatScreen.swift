@@ -160,7 +160,7 @@ struct Conversation: View {
     var body: some View {
         let can = store.rewindable
         ScrollView {
-            LazyVStack(spacing: 0) {
+            stack {
                 ForEach(rows) { r in
                     row(r, can).frame(maxWidth: 800).frame(maxWidth: .infinity)
                         .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
@@ -202,6 +202,13 @@ struct Conversation: View {
         .contentShape(Rectangle())
     }
 
+    @ViewBuilder private func stack<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["TEST_ROWS"] == "eager" { VStack(spacing: 0, content: content) } else { LazyVStack(spacing: 0, content: content) }
+        #else
+        LazyVStack(spacing: 0, content: content)
+        #endif
+    }
     @ViewBuilder private func row(_ r: Row, _ can: Set<String>) -> some View {
         switch r {
         case .bar: SessionBar(frames: $frames).padding(.bottom, 22)

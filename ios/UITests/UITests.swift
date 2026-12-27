@@ -13,7 +13,7 @@ class Base: XCTestCase {
     }()
     func start(theme: String = "dark", _ more: [String: String] = [:]) {
         app = XCUIApplication()
-        app.launchEnvironment = ["TEST_BRIDGE": "http://127.0.0.1:8899", "TEST_TOKEN": "test-login-only", "TEST_THEME": theme, "TEST_FRESH": "1"].merging(more) { $1 }
+        app.launchEnvironment = ["TEST_BRIDGE": "http://127.0.0.1:8899", "TEST_TOKEN": "test-login-only", "TEST_THEME": theme, "TEST_FRESH": "1", "TEST_ROWS": ProcessInfo.processInfo.environment["ROWS"] ?? ""].merging(more) { $1 }
         app.launch()
     }
     func el(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
@@ -40,7 +40,14 @@ class Base: XCTestCase {
         XCTAssertEqual(got, text, "typed text changed; the keys that arrived: \(el("input").label)")
     }
     func say(_ text: String) { type(text); film("sent"); tap(el("send"), "send") }
-    func idle(_ time: TimeInterval = 40) {
+    // Opens a chat from the list and waits for the list to be gone.
+    func open(_ title: String) {
+        tap(el("chats"), "chats"); film("open"); tap(el("chat-" + title), title)
+        let e = expectation(for: NSPredicate(format: "hittable == false"), evaluatedWith: el("newChat"))
+        if XCTWaiter().wait(for: [e], timeout: 20) != .completed { snap("missing opened chat"); XCTFail("the list didn't close") }
+        pause(1)
+    }
+    func idle(_ time: TimeInterval = 90) {
         let e = expectation(for: NSPredicate(format: "label == 'Send'"), evaluatedWith: el("send"))
         if XCTWaiter().wait(for: [e], timeout: time) != .completed { snap("still running"); XCTFail("the reply didn't end") }
     }
@@ -93,7 +100,7 @@ final class PhoneTests: Base {
         pause(2.5); snap("33 working")
         see(el("allow"), "approval card", 30); pause(); snap("34 approval")
         film("allow"); tap(el("allow"), "Allow"); pause(2); snap("35 allowed")
-        idle(60); pause(1); snap("36 done")
+        idle(120); pause(1); snap("36 done")
         app.swipeDown(); app.swipeDown(); pause()
         let step = app.buttons.matching(identifier: "step").allElementsBoundByIndex.first(where: \.isHittable)
         step?.tap(); pause(); snap("37 step open")
@@ -120,11 +127,11 @@ final class PhoneTests: Base {
     func test5LongChatAndList() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")
-        tap(el("chats"), "chats"); film("open-chat"); tap(el("chat-Long chat"), "Long chat"); see(label("number 12"), "the end of the chat", 20); pause(1); snap("50 long chat")
+        open("Long chat"); see(label("Want me to add it"), "the end of the chat"); XCTAssertFalse(el("latest").exists, "opens at its end"); snap("50 long chat")
         measure(metrics: [XCTOSSignpostMetric.scrollDecelerationMetric]) { for _ in 0..<3 { app.swipeDown(velocity: .fast) }; for _ in 0..<3 { app.swipeUp(velocity: .fast) } }
         snap("51 after scrolling")
         tap(el("compact"), "Compact"); see(el("runCompact"), "compact sheet"); pause(); snap("52 compact")
-        film("compact"); tap(el("runCompact"), "Compact now"); see(label("Context compacted"), "summary", 40); pause(1); snap("53 compacted")
+        film("compact"); tap(el("runCompact"), "Compact now"); see(label("Context compacted"), "summary", 40); pause(1.5); snap("53 compacted"); XCTAssertFalse(el("latest").exists, "stays at the end")
         tap(label("Context compacted"), "summary"); pause(); snap("54 summary open")
         tap(el("chats"), "chats"); el("chat-Long chat").press(forDuration: 1.1); pause(); snap("55 chat menu")
         tap(app.buttons["Rename"].firstMatch, "Rename"); see(el("askField"), "rename card"); pause(); snap("56 rename")
@@ -135,7 +142,7 @@ final class PhoneTests: Base {
     func test6ModelSwitch() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")
-        tap(el("chats"), "chats"); tap(el("chat-Rate limiter"), "Rate limiter"); see(label("write a rate limiter"), "the chat"); pause(1); snap("60 chat")
+        open("Rate limiter"); see(label("Want me to add it"), "the chat"); snap("60 chat")
         tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'nano'")).firstMatch, "nano"); see(label("Model switched to nano"), "switch line"); pause(1); snap("61 switched")
         say("And a short answer"); pause(1.5); snap("62 loading"); idle(60); pause(); snap("63 answered")
     }

@@ -10,7 +10,7 @@ import UIKit
     private var watching: [NSKeyValueObservation] = []
     private var link: CADisplayLink?
     private var stick = true, away = false, ours = false
-    private var lastTop: CGFloat = 0, lastSize = CGSize.zero, lastBounds = CGSize.zero
+    private var lastTop: CGFloat = 0, lastBounds = CGSize.zero
     private var last: CFTimeInterval = 0, atOnceUntil: CFTimeInterval = 0
 
     func attach(_ v: UIScrollView) {
@@ -40,9 +40,9 @@ import UIKit
             atOnceUntil = 0
             if y < lastTop - 1, below > 24 { stick = false }
             if below <= 64, y >= lastTop { stick = true }
-        } else if y < lastTop - 4, !resized, v.contentSize == lastSize { stick = false } // e.g. a tap on the status bar
-        lastTop = y; lastSize = v.contentSize; lastBounds = v.bounds.size
-        if stick, !touching(v) {
+        } else if v.isScrollAnimating, y < lastTop { stick = false } // a tap on the status bar
+        lastTop = y; lastBounds = v.bounds.size
+        if stick, !touching(v), !v.isScrollAnimating {
             // The keyboard or a longer draft changes the space: the end moves along with it.
             if resized, below > 0 { put(v, end(v)) } else if below > 0.5 { run() }
         }
@@ -53,7 +53,7 @@ import UIKit
         ours = true
         v.contentOffset.y = y
         ours = false
-        lastTop = v.contentOffset.y; lastSize = v.contentSize; lastBounds = v.bounds.size
+        lastTop = v.contentOffset.y; lastBounds = v.bounds.size
     }
     private func run() {
         guard link == nil, view != nil else { return }
@@ -65,7 +65,7 @@ import UIKit
     }
     private func rest() { link?.invalidate(); link = nil; changed() }
     @objc private func step(_ l: CADisplayLink) {
-        guard let v = view, stick, !touching(v) else { return rest() }
+        guard let v = view, stick, !touching(v), !v.isScrollAnimating else { return rest() }
         let to = end(v), y = v.contentOffset.y, gap = to - y, held = l.timestamp < atOnceUntil
         let dt = last == 0 ? 1 / 120 : min(0.05, l.timestamp - last)
         last = l.timestamp

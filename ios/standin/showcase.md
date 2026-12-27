@@ -35,7 +35,7 @@ So over a day a caller gets at most
 
 $$N = s + \int_0^{86400} r \, dt = s + 86400\,r$$
 
-requests, with $s$ the size.
+requests, with $s$ the `size`.
 
 > Keep the map small: drop buckets that have been full for an hour.
 

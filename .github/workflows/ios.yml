@@ -2,7 +2,7 @@ name: iOS app
 # Builds the app for iPhone and tests it in a simulator against the real bridge, with a stand-in
 # model and a stand-in computer (ios/standin). Nothing here is signed: Sideloadly or AltStore signs
 # the .ipa with your own Apple ID when it installs it.
-# "[quick]" in a commit message runs only the phone tests.
+# "[quick]" in a commit message leaves out the .ipa.
 on:
   push:
     branches: [ios-app]
@@ -43,7 +43,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(contains(github.event.head_commit.message, '[quick]') && '[{"name":"phone","device":"iPhone 17 Pro","os":"macos-26"}]' || '[{"name":"phone","device":"iPhone 17 Pro","os":"macos-26"},{"name":"ipad","device":"iPad Pro 13-inch (M5)","os":"macos-26"}]') }}
+        include:
+          - { name: chat, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test1WelcomeAndMenus PhoneTests/test2Chat' }
+          - { name: code, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test3Codepad PhoneTests/test6ModelSwitch' }
+          - { name: long, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test4Sheets PhoneTests/test5LongChatAndList' }
+          - { name: eager, device: 'iPhone 17 Pro', os: macos-26, rows: eager, tests: 'PhoneTests/test2Chat PhoneTests/test5LongChatAndList' }
+          - { name: ipad, device: 'iPad Pro 13-inch (M5)', os: macos-26, tests: 'PadTests' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,15 +68,18 @@ jobs:
           xcrun simctl boot '${{ matrix.device }}' || true; xcrun simctl bootstatus '${{ matrix.device }}' | tail -1
           mkdir -p /tmp/shots; (xcrun simctl io '${{ matrix.device }}' recordVideo --codec=h264 --force /tmp/video.mp4 > /tmp/rec.log 2>&1 & echo $! > /tmp/rec.pid)
           for i in $(seq 40); do grep -q "Recording started" /tmp/rec.log && break; sleep 0.25; done; python3 -c "import time;print(time.time())" > /tmp/rec.start
-          xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult ${{ matrix.name == 'phone' && '-skip-testing:UITests/PadTests' || '-only-testing:UITests/PadTests' }} test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
+          # What the app is busy with, every few seconds.
+          (while true; do P=$(pgrep -x WesleysLLM | head -1); T=$(date +%H%M%S); [ -n "$P" ] && sample $P 2 -file /tmp/shots/sample-$T.txt >/dev/null 2>&1; (echo "== $T"; ps -Ao pcpu,comm -r | head -7) >> /tmp/shots/cpu.log; sleep 6; done) & echo $! > /tmp/sampler.pid
+          ONLY=""; for t in ${{ matrix.tests }}; do ONLY="$ONLY -only-testing:UITests/$t"; done; export TEST_RUNNER_ROWS='${{ matrix.rows }}'
+          xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult $ONLY test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
       - name: Collect screenshots
         if: always()
         run: |
-          kill -INT $(cat /tmp/rec.pid) || true; sleep 4
+          kill $(cat /tmp/sampler.pid) || true; kill -INT $(cat /tmp/rec.pid) || true; sleep 4
           mkdir -p /tmp/shots; grep -hE "FILM [0-9]" /tmp/test.log | sed 's/.*FILM/FILM/' > /tmp/marks || true
           swiftc -O ios/standin/strip.swift -o /tmp/strip && /tmp/strip /tmp/video.mp4 "$(cat /tmp/rec.start)" /tmp/marks /tmp/shots || true
           xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/shots || true
-          cp /tmp/rig.log /tmp/shots/ || true; grep -vE "^\s*$" /tmp/test.log | tail -400 > /tmp/shots/test.log || true
+          cp /tmp/rig.log /tmp/shots/ || true; grep -vE "^\s*$" /tmp/test.log | grep -vE "Requesting snapshot|Find: |Check for interrupting" | tail -3000 > /tmp/shots/test.log || true
           cp ~/Library/Logs/DiagnosticReports/WesleysLLM* /tmp/shots/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
