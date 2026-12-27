@@ -47,9 +47,17 @@ struct SignInView: View {
                     } else if store.invite.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             Text("Invite link").font(.g(13.5, 600))
-                            TextField("", text: $invite, prompt: Text("Paste it here").foregroundColor(C.faint)).font(.g(16)).focused($at, equals: .invite).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                                .submitLabel(.go).onSubmit { go() }
-                                .modifier(Field(focused: at == .invite)).accessibilityLabel("Invite link").accessibilityIdentifier("invite")
+                            HStack(spacing: 6) {
+                                TextField("", text: $invite, prompt: Text("Paste it here").foregroundColor(C.faint)).font(.g(16)).focused($at, equals: .invite).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                    .submitLabel(.go).onSubmit { go() }
+                                    .accessibilityLabel("Invite link").accessibilityIdentifier("invite")
+                                // A tap in a link puts the cursor somewhere inside it, so another one pasted there wouldn't work.
+                                if !invite.isEmpty {
+                                    Button { Haptic.tap(); invite = ""; at = .invite } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(C.faint).frame(width: 34, height: 40).contentShape(Rectangle()) }
+                                        .buttonStyle(Press()).padding(.vertical, -10).padding(.trailing, -8).transition(.opacity).accessibilityLabel("Clear").accessibilityIdentifier("clear-invite")
+                                }
+                            }
+                            .modifier(Field(focused: at == .invite)).animation(Move.fade, value: invite.isEmpty)
                             Text("The link you were sent, or just the 4 characters at its end. If you have an access token, leave this empty.").font(.g(12.5)).foregroundStyle(C.muted).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                         }
                         .transition(.opacity)

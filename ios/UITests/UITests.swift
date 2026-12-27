@@ -113,10 +113,10 @@ class Base: XCTestCase {
     // Types into a field after emptying it.
     func fill(_ id: String, _ text: String) {
         guard see(el(id), id) else { return }
-        // A tap in a long text puts the cursor before its last word, so what's behind that takes another go.
-        for _ in 0..<4 {
+        if el("clear-" + id).exists { el("clear-" + id).tap(); pause() }
+        for _ in 0..<3 {
             el(id).coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap(); pause(0.4) // behind its text
-            guard let old = el(id).value as? String, !old.isEmpty, old != "Paste it here" else { break }
+            guard let old = el(id).value as? String, !old.isEmpty, old != el(id).placeholderValue else { break }
             el(id).typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 1))
         }
         el(id).typeText(text)
@@ -417,7 +417,10 @@ final class PhoneTests: Base {
         tap(el("start"), "New project"); fill("projectName", mia + " App"); tap(el("create"), "Create"); pause(1.5)
         tap(el("start"), "Start"); see(label("Codepad on"), "the session"); say("Something short"); see(words("Nothing to change here"), "the answer", 60); idle(); snap("a8 a guest's session")
         tap(el("settings"), "settings"); see(el("copy-myLink"), "their sign-in link"); XCTAssertFalse(el("url").exists, "no address or token to look after"); XCTAssertFalse(el("copy-inviteLink").exists, "no invite link"); pause(); snap("a9 a guest's settings")
-        tap(el("copy-myLink"), "Copy"); see(label("Copied"), "Copied", 5); app.buttons["Cancel"].firstMatch.tap(); pause()
+        // It says so for only 1.6 s, which a slow Mac can miss.
+        var copied = false
+        for _ in 0..<4 where !copied { tap(el("copy-myLink"), "Copy"); copied = label("Copied").waitForExistence(timeout: 1.5) }
+        XCTAssertTrue(copied, "it says Copied"); app.buttons["Cancel"].firstMatch.tap(); pause()
 
         tap(el("chats"), "chats"); tap(el("signOut"), "Sign out"); see(el("name"), "the sign-in screen again"); XCTAssertFalse(el("invite").exists, "the invite is remembered"); pause(); snap("b0 signed out")
         fill("name", mia.lowercased()); goOn(); signedIn(as: mia); see(label(mia + " App"), "their session is still there"); snap("b1 back again")
