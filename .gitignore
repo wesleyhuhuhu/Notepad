@@ -14,3 +14,5 @@ bridge/*-link.txt
 bridge/model-contexts.json
 bridge/gaming-state.json
 bridge/model-in-use.json
+bridge/people.json
+bridge/signing-key

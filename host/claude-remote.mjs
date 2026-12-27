@@ -65,6 +65,8 @@ const NAME = (opt.name || os.hostname()).trim().slice(0, 60);
 const HOST_ID = NAME.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'host';
 const ROOTS = (opt.roots.length ? opt.roots : [process.cwd()]).map((r) => fs.realpathSync(path.resolve(r)));
 
+const WIN = process.platform === 'win32';
+
 // Claude Code itself: the installed `claude` (the SDK's bundled copy is optional and may be absent).
 function findClaude() {
   if (process.env.CLAUDE_CODE_PATH) return process.env.CLAUDE_CODE_PATH;
@@ -257,6 +259,62 @@ async function answerAside(cmd) {
   }
 }
 
+// ------------------------------------------- people with limited access --
+// `limit` comes from the bridge (bridge/people.js): this session may only use the files in its
+// folder. A home and a temp folder of its own take the place of this PC user's, so programs that
+// keep settings or caches there work, and ~ and /tmp lead nowhere else.
+const PROGRAMS = WIN ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean) : ['/usr', '/bin', '/sbin', '/lib', '/opt', '/Library', '/System', '/Applications'];
+async function limitedTo(limit, cwd, env) {
+  const { folderGuard } = await import('./folder-guard.mjs'); // without it the session doesn't start
+  const home = path.join(limit.place, 'home');
+  const temp = path.join(home, 'temp');
+  const config = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  fs.mkdirSync(temp, { recursive: true });
+  // Git's shell takes /tmp from TEMP when it starts, and then for every shell on this PC. So it starts
+  // with the usual one, and this file, which it reads next, switches to the session's own.
+  const shellEnv = path.join(limit.place, 'shell-env.sh');
+  const unix = (p) => p.replace(/\\/g, '/');
+  if (WIN) fs.writeFileSync(shellEnv, `export TEMP='${unix(temp)}' TMP='${unix(temp)}' TMPDIR='${unix(temp)}'\n`);
+  for (const k of Object.keys(env)) if (/^(ONEDRIVE\w*|PUBLIC|GH_\w+|GITHUB_\w+|SSH_\w+|AWS_\w+|AZURE_\w+|GOOGLE_\w+|HF_\w+|OPENAI\w*|NPM_\w+|\w*(TOKEN|SECRET|PASSWORD|API_?KEY)\w*)$/i.test(k) && !/^ANTHROPIC_/.test(k)) env[k] = undefined;
+  Object.assign(env, {
+    HOME: home, USERPROFILE: home, CLAUDE_CODE_TMPDIR: temp, ...(WIN ? { BASH_ENV: shellEnv, TMPDIR: undefined } : { TMPDIR: temp }),
+    APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+    ...(WIN ? { HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) } : {}),
+    CLAUDE_CONFIG_DIR: config, // Claude Code's own copy of the conversation stays where it is
+    // Not this PC user's saved logins, and no packages into their Python.
+    GIT_CONFIG_NOSYSTEM: '1', GCM_INTERACTIVE: 'never', GIT_TERMINAL_PROMPT: '0', PIP_REQUIRE_VIRTUALENV: '1',
+  });
+  // Long outputs, which Claude Code saves and tells the model to read.
+  const saved = path.join(config, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  const guard = folderGuard({ folder: cwd, also: [home, saved], tools: PROGRAMS, env: { ...env, TEMP: temp, TMP: temp, TMPDIR: temp } });
+  const refuse = (name, input, at) => {
+    const why = guard.refuse(name, input, at || cwd);
+    if (why) log(`Refused in ${cwd}: ${name} ${short(name === 'Bash' ? input.command : input, 200)}`);
+    return why;
+  };
+  return {
+    refuse,
+    usable: (p) => !guard.tool('Read', { file_path: p }) || PROGRAMS.some((d) => !path.relative(d, path.resolve(p)).startsWith('..')),
+    options: {
+      settingSources: [], // no hooks or permissions from settings files, not from this folder either
+      systemPrompt: [...(limit.notes || []), `Only files in ${cwd} can be used here. ~ (${home}) and $TEMP (${temp}) belong to this session too; /tmp doesn't, so use $TEMP. Python packages go into a virtual environment in the folder. Anything else on this computer is refused; don't try to get around that, say what you'd need instead.`].join('\n\n'),
+      additionalDirectories: [home],
+      settings: { permissions: { blockReadsOutsideWorkingDirectories: true, disableBypassPermissionsMode: 'disable' } },
+      hooks: {
+        PreToolUse: [{ hooks: [async (h) => {
+          let why;
+          try {
+            why = refuse(h.tool_name, h.tool_input, h.cwd);
+          } catch (e) {
+            why = `Not allowed: this couldn't be checked (${e.message}).`;
+          }
+          return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } } : {};
+        }] }],
+      },
+    },
+  };
+}
+
 async function startSession(chatId, cmd) {
   const cwd = insideRoots(cmd.cwd);
   if (!cwd) throw new Error(`"${cmd.cwd}" is not inside the folders this computer allows (${ROOTS.join(', ')}).`);
@@ -264,8 +322,10 @@ async function startSession(chatId, cmd) {
   const declared = declaredContext(ctx);
   const env = {
     ...process.env,
+    // Commands can print these: only a token for this session's model, not the one for everything.
+    CLAUDE_REMOTE_TOKEN: undefined,
     ANTHROPIC_BASE_URL: BRIDGE,
-    ANTHROPIC_AUTH_TOKEN: TOKEN,
+    ANTHROPIC_AUTH_TOKEN: cmd.token || TOKEN,
     ANTHROPIC_API_KEY: undefined,
     ANTHROPIC_MODEL: model,
     ANTHROPIC_DEFAULT_OPUS_MODEL: model,
@@ -285,6 +345,8 @@ async function startSession(chatId, cmd) {
   // `requested` is the model the website picked ('' = the bridge's default); a different one
   // means a restart (Claude Code fixes the model and context size when it starts).
   const s = { chatId, cwd, ctx, model, requested: cmd.model || '', inbox: [], wake: null, perms: new Map(), q: null, closed: false, deltas: new Set(), seen: new Set(), turnAt: 0, commandFailed: false, mode: siteMode(cmd.permissionMode), allow: allowSet(cmd.alwaysAllow) };
+  s.limit = cmd.limit ? cmd.limit.place : '';
+  const limited = cmd.limit ? await limitedTo(cmd.limit, cwd, env) : null;
   async function* input() {
     while (!s.closed) {
       while (s.inbox.length) yield s.inbox.shift();
@@ -318,9 +380,15 @@ async function startSession(chatId, cmd) {
       ...(cmd.resume ? { resume: cmd.resume } : {}),
       // After a rewind: only the conversation up to this entry (findRewindPoint).
       ...(cmd.resume && cmd.resumeAt ? { resumeSessionAt: cmd.resumeAt } : {}),
+      ...(limited ? limited.options : {}),
       canUseTool: (toolName, toolInput, o) =>
         new Promise((resolve) => {
-          const blockedPath = o.blockedPath || outsidePath(cwd, toolInput);
+          let blockedPath = o.blockedPath || outsidePath(cwd, toolInput);
+          if (limited) {
+            const why = limited.refuse(toolName, toolInput) || (blockedPath && !limited.usable(blockedPath) ? `Not allowed here: ${blockedPath} is outside this session's folder.` : '');
+            if (why) return resolve({ behavior: 'deny', message: why });
+            blockedPath = null;
+          }
           if ((s.mode === 'allowAll' || s.allow.has(allowKind(toolName))) && !blockedPath) return resolve({ behavior: 'allow', updatedInput: toolInput });
           const requestId = o.toolUseID || Math.random().toString(36).slice(2);
           s.perms.set(requestId, { resolve, toolName, input: toolInput, suggestions: o.suggestions || [], blockedPath });
@@ -483,7 +551,7 @@ async function pump(s) {
         if (Array.isArray(content))
           for (const b of content)
             if (b.type === 'tool_result')
-              send(id, { type: 'tool_result', toolId: b.tool_use_id, ok: !b.is_error, result: short(toolResultText(b.content), 3000) });
+              send(id, { type: 'tool_result', toolId: b.tool_use_id, ok: !b.is_error, result: short(toolResultText(b.content).replace(/^PreToolUse:\w+ hook error: /, ''), 3000) });
         break;
       }
       case 'result': {
@@ -623,7 +691,7 @@ async function handleCommand(cmd) {
         let s = sessions.get(id);
         // The model was changed while this computer was offline, a switch is in progress, or the
         // conversation was rewound (a running session still has all of it).
-        if (s && (s.retired || cmd.resumeAt || s.requested !== (cmd.model || ''))) {
+        if (s && (s.retired || cmd.resumeAt || s.requested !== (cmd.model || '') || s.limit !== (cmd.limit ? cmd.limit.place : ''))) {
           await retire(s);
           s = null;
         }

@@ -329,7 +329,9 @@ async function searchProject(dir, query, sub, isRegex, maxResults) {
 // ------------------------------------------------------------ CLAUDE.md ---
 
 // A "target" is one CLAUDE.md file: the global one, or a project's.
-async function mdTarget(project) {
+// `who`: the id of someone with limited access, who has general notes of their own.
+async function mdTarget(project, who) {
+  if (!project && who) return { file: path.join(people.place(who), 'CLAUDE.md'), label: 'notes-' + who, name: `general CLAUDE.md of ${who}` };
   if (!project) return { file: cfg.claudeMdAbs, label: 'global', name: 'global CLAUDE.md' };
   const dir = await getProjectDir(project);
   return {
@@ -1100,7 +1102,7 @@ async function chatSetup(body) {
     projectDir = await getProjectDir(project);
     projectTarget = await mdTarget(project);
   }
-  const globalTarget = await mdTarget(null);
+  const globalTarget = await mdTarget(null, body.who);
   const allowWeb = cfg.allowWebTools !== false;
   const tools = buildTools({ project, allowEdits, allowCode, allowWeb });
   const globalMd = await readMd(globalTarget);
@@ -1934,13 +1936,14 @@ async function handleStatus(res, user) {
     webTools: cfg.allowWebTools !== false,
     webSearch: webSearchReady(),
     projectsRoot: cfg.projectsRootAbs || null,
-    globalClaudeMd: cfg.claudeMdAbs,
+    globalClaudeMd: people.limited(user) ? null : cfg.claudeMdAbs,
     secondModel: await second.status(),
     basalt: await basalt.status(),
     loading: loadingModel || undefined,
     // Who is signed in; an admin also gets everyone, to look at their chats.
     user: user ? publicUser(user) : null,
     users: user && user.admin ? USERS.map(publicUser) : undefined,
+    newNames: user && user.admin ? people.newNames() : undefined,
   });
 }
 
@@ -2068,20 +2071,28 @@ function applyCors(req, res) {
   res.setHeader('Access-Control-Max-Age', '600');
 }
 
-// Simple brute-force protection: too many bad tokens from one address = locked out for a while.
-const failures = new Map();
+// Simple brute-force protection: too many different bad tokens from one address = locked out for a
+// while. The same one again is a device that still has an old token, not another guess.
+const failures = new Map(); // address -> { tried: hashes of the tokens, first: time }
 function clientAddr(req) {
-  return String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  // The last one is what Funnel saw; anything before it is what the caller claims.
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').pop().trim();
+  // One IPv6 connection has a whole /64 of addresses to pick from.
+  if (!ip.includes(':') || ip.includes('.')) return ip;
+  const [a, b = ''] = ip.split('::');
+  const left = a ? a.split(':') : [];
+  const right = b ? b.split(':') : [];
+  return [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right].slice(0, 4).join(':') + '::/64';
 }
 function isLockedOut(addr) {
   const f = failures.get(addr);
-  return f && f.count >= 10 && Date.now() - f.first < 15 * 60 * 1000;
+  return f && f.tried.size >= 10 && Date.now() - f.first < 15 * 60 * 1000;
 }
-function noteFailure(addr) {
+function noteFailure(addr, given) {
   const now = Date.now();
-  const f = failures.get(addr);
-  if (!f || now - f.first > 15 * 60 * 1000) failures.set(addr, { count: 1, first: now });
-  else f.count++;
+  let f = failures.get(addr);
+  if (!f || now - f.first > 15 * 60 * 1000) failures.set(addr, (f = { tried: new Set(), first: now }));
+  f.tried.add(crypto.createHash('sha256').update(given).digest('base64'));
 }
 // Who can use the bridge. "accessToken" is the owner (an admin); "users" in config.json adds more
 // people, each with their own token: { "name": "…", "token": "…", "admin": false }. Each user sees
@@ -2107,16 +2118,36 @@ function checkAuth(req) {
   // The site and ANTHROPIC_AUTH_TOKEN send "Authorization: Bearer <token>"; ANTHROPIC_API_KEY sends "x-api-key".
   const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
   const given = m ? m[1].trim() : String(req.headers['x-api-key'] || '').trim();
-  if (!given) return null;
+  req.given = given;
+  if (!given) {
+    req.stale = true; // not signed in, which is no wrong guess
+    return null;
+  }
+  // A Codepad session's own requests (people.js): it acts for the person whose session it is.
+  const session = people.sessionOf(given);
+  if (session) {
+    const chat = chats.chats.get(session);
+    const u = chat && USERS.find((x) => x.id === chats.ownerOf(chat));
+    // Of a session that was just deleted: refused, but nobody guessing a token.
+    if (!u) req.stale = true;
+    return u ? { ...u, session } : null;
+  }
   const a = Buffer.from(given);
   let found = null;
   for (const u of USERS) {
     const b = Buffer.from(u.token);
     if (a.length === b.length && crypto.timingSafeEqual(a, b)) found = u;
   }
+  if (found && people.level(found) === 'blocked') {
+    req.stale = true;
+    return null;
+  }
   return found;
 }
-const publicUser = (u) => ({ id: u.id, name: u.name, admin: u.admin });
+const people = require('./people')({
+  file: path.join(__dirname, 'people.json'), keyFile: path.join(__dirname, 'signing-key'), users: USERS, projectsRoot: cfg.projectsRootAbs || path.join(__dirname, 'chats'), log, httpError,
+});
+const publicUser = (u) => ({ id: u.id, name: u.name, admin: u.admin, codepad: people.level(u), guest: u.guest || undefined });
 
 const chats = require('./chats')({
   cfg, log, friendlyError, httpError, readJson, json, openEventStream, getProjectDir, chatCore, compactCore, asideCore,
@@ -2125,6 +2156,7 @@ const chats = require('./chats')({
     return { id, loaded: !!id && (await isLoaded(id)), parallel: basalt.parallel(id) };
   },
   laneOf: (model) => (second.has(model) ? 'second' : 'main'),
+  people,
 });
 // Computers that run Claude Code sessions for the website (bridge/hosts.js, host/claude-remote.mjs).
 // A folder directly inside projectsRoot is that project (Claude Code sessions in it belong to it).
@@ -2143,7 +2175,7 @@ async function ensureProjectMd(name) {
   return true;
 }
 const hosts = require('./hosts')({
-  log, httpError, readJson, json, openEventStream, chats, projectForFolder, ensureProjectMd, getProjectDir,
+  log, httpError, readJson, json, openEventStream, chats, projectForFolder, ensureProjectMd, getProjectDir, people, readMd, mdTarget,
   listModels, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), useModel, ownGpu: (model) => second.has(model),
 });
 
@@ -2162,18 +2194,33 @@ const server = http.createServer(async (req, res) => {
 
   const addr = clientAddr(req);
   if (isLockedOut(addr)) return json(res, 429, { error: 'Too many failed attempts. Try again later.' });
+  if (route === 'POST /api/sign-in') {
+    // With just a name (people.js). Gives this browser a token of its own to go on with.
+    try {
+      return json(res, 200, people.signIn((await readJson(req, 4096)).name, addr));
+    } catch (e) {
+      return json(res, e.status || 500, { error: e.message });
+    }
+  }
   req.user = checkAuth(req);
   if (!req.user) {
-    noteFailure(addr);
+    if (!req.stale) noteFailure(addr, req.given);
     return json(res, 401, { error: 'Missing or wrong access token.' });
   }
-  failures.delete(addr);
+  // Not for someone with just a name: anyone can have one, and could start over with it after 9 guesses.
+  if (!req.user.guest) failures.delete(addr);
+  if (req.user.session) {
+    if (!/^\/v1\//.test(url.pathname)) return json(res, 403, { error: 'A session\'s own token only reaches the model.' });
+    req.headers['x-local-llm-chat'] = req.user.session;
+  }
 
   try {
     // Chats stored on this PC and their background runs (bridge/chats.js).
     if (await chats.handle(req, res, url)) return;
     if (await hosts.handle(req, res, url)) return;
     const project = url.searchParams.get('project') || null;
+    people.need(req.user, project);
+    const who = people.limited(req.user) ? req.user.id : undefined;
     switch (route) {
       case 'GET /api/status':
         return await handleStatus(res, req.user);
@@ -2240,20 +2287,34 @@ const server = http.createServer(async (req, res) => {
         return res.end(`MODEL=${model || ''}\nCONTEXT=${ctx}\n`);
       }
       case 'GET /api/projects':
-        return json(res, 200, { root: cfg.projectsRootAbs || null, projects: await listProjects() });
+        return json(res, 200, { root: cfg.projectsRootAbs || null, projects: (await listProjects()).filter((p) => people.mayUse(req.user, p.name)) });
       case 'POST /api/projects': {
         const body = await readJson(req);
-        return json(res, 201, await createProject(String(body.name || '').trim(), body.description));
+        if (['off', 'blocked'].includes(people.level(req.user))) return json(res, 403, { error: 'Projects are for people who can use Codepad. The owner of this PC can turn it on.' });
+        const made = await createProject(String(body.name || '').trim(), body.description);
+        people.made(req.user, made.name);
+        return json(res, 201, made);
+      }
+      // What someone may do with Codepad ({ id, codepad: "full" | "own" | "off" }). For the owner.
+      case 'POST /api/people': {
+        if (!req.user.admin) return json(res, 403, { error: 'Only the owner can change this.' });
+        const body = await readJson(req);
+        if (typeof body.newNames === 'boolean') people.setNewNames(body.newNames);
+        if (body.id) {
+          people.set(String(body.id), String(body.codepad || ''));
+          hosts.accessChanged(String(body.id));
+        }
+        return json(res, 200, { users: USERS.map(publicUser), newNames: people.newNames() });
       }
       case 'GET /api/claude-md': {
-        const t = await mdTarget(project);
+        const t = await mdTarget(project, who);
         const content = await readMd(t);
         return json(res, 200, { path: t.file, exists: content !== null, content: content || '' });
       }
       case 'PUT /api/claude-md': {
         const body = await readJson(req);
         if (typeof body.content !== 'string') return json(res, 400, { error: 'content (string) is required' });
-        const t = await mdTarget(project);
+        const t = await mdTarget(project, who);
         await writeMd(t, body.content, 'web editor');
         return json(res, 200, { ok: true, chars: body.content.length });
       }

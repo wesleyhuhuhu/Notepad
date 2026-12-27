@@ -558,6 +558,7 @@ dialog .hint-top { font-size: 13.5px; color: var(--muted); margin: -4px 0 18px; 
   background: color-mix(in srgb, var(--bad) 9%, var(--panel)); border: 1px solid color-mix(in srgb, var(--bad) 34%, var(--border));
   transition: opacity .18s, transform .2s var(--ease), display .18s allow-discrete;
 }
+.saying.good { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
 .saying[hidden] { opacity: 0; transform: translateY(6px); }
 @starting-style { .saying:not([hidden]) { opacity: 0; transform: translateY(6px); } }
 .saying span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -736,6 +737,24 @@ aside#mdpanel.open { display: flex; opacity: 1; transform: none; transition: opa
   background: var(--fill); color: var(--accent-text);
   font-size: 11px; font-weight: 650; line-height: 1;
 }
+.who-row button { flex: none; padding: 4px 9px; font-size: 12.5px; border-radius: 8px; }
+#viewPick .pickbox { display: flex; }
+#viewPick .pick { width: 100%; padding: 6px 10px; font-size: 13px; }
+
+/* The sign-in screen: the page's own moving background, with only this on it. */
+body.out > header, body.out > .layout { visibility: hidden; }
+#signIn { position: fixed; inset: 0; z-index: 30; display: grid; overflow-y: auto; padding: 24px 20px; }
+#signIn[hidden] { display: none; }
+#signIn form { margin: auto; width: min(360px, 100%); text-align: center; }
+#signIn h1 { margin: 6px 0 6px; font-size: 25px; font-weight: 650; letter-spacing: -.025em; }
+#signIn p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; text-wrap: balance; }
+#signIn .field { margin: 22px 0 0; text-align: left; }
+#signIn input { font-size: 16px; padding: 11px 14px; }
+#signIn .hint { font-size: 13px; }
+#signIn .hint b { color: var(--text); font-weight: 600; }
+#signIn .err { min-height: 20px; margin: 10px 2px; font-size: 13px; line-height: 20px; text-align: left; overflow-wrap: anywhere; }
+#signIn .primary { width: 100%; justify-content: center; padding: 11px 16px; font-size: 15px; }
+#signIn .other { margin-top: 14px; font-size: 13px; }
 .view-seg { display: flex; }
 .view-seg[hidden] { display: none; }
 .view-seg button { flex: 1 1 0; min-width: 0; padding: 4px 8px; font-size: 12.5px; white-space: nowrap; }
@@ -910,6 +929,12 @@ dialog h2 { margin: 0 0 16px; font-size: 19px; font-weight: 650; letter-spacing:
 .field .state { display: flex; gap: 9px; align-items: center; margin: 9px 3px 0; font-size: 13px; color: var(--muted); }
 .field .state span:last-child { min-width: 0; overflow-wrap: anywhere; }
 #sIdleBox { margin-top: 10px; }
+#sPeople { display: grid; gap: 8px; }
+#sNamesBox { margin: 12px 0 0; }
+.person { display: flex; align-items: center; gap: 10px; }
+.person .who { flex: 1; min-width: 0; font-size: 14px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person .pickbox { flex: 0 0 min(200px, 55%); }
+.person .pick { width: 100%; }
 .field .hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
 .field .hint code, dialog code { font-family: var(--mono); font-size: .9em; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
 .field.check label { display: flex; gap: 9px; align-items: center; font-weight: 500; }
@@ -1004,6 +1029,25 @@ dialog .row { margin-top: 22px; }
 <div class="modelmenu" id="modelMenu" role="menu" aria-label="Models" hidden></div>
 <div class="modelmenu" id="retryMenu" role="menu" aria-label="Try again with another model" hidden></div>
 
+<div id="signIn" hidden>
+  <form id="siForm" autocomplete="on">
+    <h1>Wesley's Local LLM</h1>
+    <p id="siAbout">Chat with an AI that will do literally anything.</p>
+    <div class="field">
+      <label for="siName">What's your name?</label>
+      <input type="text" id="siName" name="username" autocomplete="username" autocapitalize="words" spellcheck="false" maxlength="30" required>
+      <div class="hint" id="siHint"><b>Your name is your login.</b> Next time, type the same name to get back to your chats. Anyone who types it gets in too, so leave out anything private.</div>
+    </div>
+    <div class="field" id="siTokenField" hidden>
+      <label for="siToken">Access token</label>
+      <input type="password" id="siToken" name="password" autocomplete="current-password">
+    </div>
+    <div class="err" id="siError" role="alert"></div>
+    <button class="primary" id="siGo">Continue</button>
+    <button type="button" class="ghost other" id="siSettings" hidden>Connection settings</button>
+  </form>
+</div>
+
 <div class="layout">
   <aside id="side" aria-label="Chats">
     <div class="side-head">
@@ -1015,8 +1059,9 @@ dialog .row { margin-top: 22px; }
       </button>
     </div>
     <div class="side-user" id="sideUser" hidden>
-      <div class="who-row"><span class="avatar" id="userAvatar" aria-hidden="true"></span><span class="who" id="userName"></span></div>
+      <div class="who-row"><span class="avatar" id="userAvatar" aria-hidden="true"></span><span class="who" id="userName"></span><button type="button" class="ghost" id="btnOut" hidden>Sign out</button></div>
       <div class="seg view-seg" id="viewAs" role="group" aria-label="Whose chats to show" hidden></div>
+      <div id="viewPick" hidden></div>
     </div>
     <div id="chatList"></div>
   </aside>
@@ -1073,7 +1118,7 @@ dialog .row { margin-top: 22px; }
 <dialog id="codeDlg">
   <form method="dialog">
     <h2>New Codepad session</h2>
-    <p class="hint-top">Codepad runs on the computer you pick, with your local model, and keeps working if you close this page. Web searches never need approval; file changes outside the session's folder always do.</p>
+    <p class="hint-top" id="cdAbout">Codepad runs on the computer you pick, with your local model, and keeps working if you close this page. Web searches never need approval; file changes outside the session's folder always do.</p>
     <div class="field">
       <label for="cdHost">Computer</label>
       <select id="cdHost"></select>
@@ -1184,6 +1229,12 @@ dialog .row { margin-top: 22px; }
         </select>
       </div>
       <div class="hint" id="sSecondHint"></div>
+    </div>
+    <div class="field" id="sPeopleField" hidden>
+      <label id="sPeopleLabel">Codepad access</label>
+      <div id="sPeople" role="group" aria-labelledby="sPeopleLabel"></div>
+      <div class="hint" id="sPeopleHint" role="status"></div>
+      <div class="field check" id="sNamesBox"><label><input type="checkbox" id="sNames"> New people can sign in with just a name</label></div>
     </div>
     <div class="field">
       <label for="sTheme">Theme</label>
@@ -1547,7 +1598,7 @@ void main(){
     tryTimer = tries = 0;
     if (!away) return;
     away = false;
-    if ($('saying').textContent === GONE) tell($('input').value.trim() || pending.length ? 'Your PC is back. Your message hasn\'t been sent yet.' : '');
+    if ($('saying').textContent === GONE) tell($('input').value.trim() || pending.length ? 'Your PC is back. Your message hasn\'t been sent yet.' : '', 0, true);
     if (!listAbort) { connect(); return; } // it was never reached since the page opened
     loadProjects();
     watchList();
@@ -1793,7 +1844,7 @@ void main(){
   }
   function openModelMenu() {
     if (problem || !status) {
-      if (/access token/.test($('statusText').textContent)) $('btnSettings').click();
+      if (/signed in/.test($('statusText').textContent)) showSignIn();
       else refreshStatus();
       return;
     }
@@ -1876,12 +1927,13 @@ void main(){
 
   let loadingTimer = 0;
   async function refreshStatus() {
-    if (!settings.bridgeUrl || !settings.token) { setStatus('warn', 'Enter your access token in Settings'); return null; }
+    if (!settings.bridgeUrl || !settings.token) { setStatus('warn', 'Not signed in'); showSignIn(); return null; }
     try {
       const r = await api('/api/status', AbortSignal.timeout ? { signal: AbortSignal.timeout(20000) } : {});
-      if (r.status === 401) { setStatus('bad', 'Wrong access token'); return null; }
+      if (r.status === 401) { setStatus('bad', 'Not signed in'); settings.token = ''; showSignIn('That sign-in doesn\'t work anymore. Please sign in again.'); return null; }
       if (!r.ok) return lostPC('Bridge error ' + r.status);
       status = await r.json();
+      leaveSignIn();
       backAgain();
       status.modelServer = status.modelServer || status.lmStudio || { reachable: false, models: [] }; // a bridge from before 2026-12-26
       if (!status.modelServer.reachable) setStatus('warn', 'PC online, no model available');
@@ -1957,6 +2009,66 @@ void main(){
     secondBusy = '';
     await refreshStatus();
   }
+
+  // What the others may do with Codepad (bridge/people.js). Only the owner sees and changes it.
+  const ACCESS = {
+    full: ['Full access', 'All projects and computers. Asks before using files outside the folder'],
+    own: ['Own projects only', 'Projects they made. Everything else on this PC is refused'],
+    off: ['No Codepad', 'Ordinary chats only'],
+    blocked: ["Can't sign in", 'This name no longer works. Their chats are kept'],
+  };
+  // Someone who signs in with just a name can't have full access: anyone can type a name.
+  const accessFor = (u) => (u.guest ? ['own', 'off', 'blocked'] : ['full', 'own', 'off']);
+  const PEOPLE_HINT = 'Changes apply right away. Giving someone less stops a session of theirs that is working.';
+  const myAccess = () => (status && status.user && status.user.codepad) || 'full';
+  function renderPeople(note) {
+    const others = ((status && status.users) || []).filter((u) => u.id !== status.user.id && u.codepad);
+    $('sPeopleField').hidden = !isAdmin() || !(others.length || status.newNames !== undefined);
+    $('sNamesBox').hidden = !status || status.newNames === undefined;
+    $('sNames').checked = !!(status && status.newNames);
+    $('sPeopleHint').textContent = note || PEOPLE_HINT;
+    $('sPeople').replaceChildren(...others.map((u) => {
+      const row = Object.assign(document.createElement('div'), { className: 'person' });
+      const face = Object.assign(document.createElement('span'), { className: 'avatar', textContent: (u.name.trim()[0] || '?').toUpperCase() });
+      face.setAttribute('aria-hidden', 'true');
+      const sel = document.createElement('select');
+      sel.setAttribute('aria-label', `Codepad access for ${u.name}`);
+      for (const id of accessFor(u)) {
+        const [name, about] = ACCESS[id];
+        const o = new Option(name, id, id === u.codepad, id === u.codepad);
+        o.dataset.sub = about;
+        sel.append(o);
+      }
+      sel.disabled = u.admin;
+      sel.title = u.admin ? `${u.name} is an admin, so it's always full access.` : '';
+      sel.onchange = () => setAccess(u, sel);
+      row.append(face, Object.assign(document.createElement('span'), { className: 'who', textContent: u.name, title: u.guest ? `${u.name} signs in with just a name` : `${u.name} has an access token` }), dress(sel));
+      return row;
+    }));
+  }
+  async function setAccess(u, sel) {
+    sel.disabled = true;
+    try {
+      status.users = (await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ id: u.id, codepad: sel.value }) })).users;
+      u.codepad = sel.value;
+      $('sPeopleHint').textContent = `${u.name}: ${ACCESS[sel.value][0].toLowerCase()}. ${PEOPLE_HINT}`;
+    } catch (e) {
+      sel.value = u.codepad;
+      $('sPeopleHint').textContent = `That didn't work: ${e.message}`;
+    }
+    sel.disabled = false;
+  }
+
+  $('sNames').addEventListener('change', async () => {
+    const on = $('sNames').checked;
+    try {
+      status.newNames = (await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ newNames: on }) })).newNames;
+      $('sPeopleHint').textContent = on ? 'New people can sign in with a name. They start with ordinary chats only.' : 'Only people who have signed in before can sign in now.';
+    } catch (e) {
+      $('sNames').checked = !on;
+      $('sPeopleHint').textContent = `That didn't work: ${e.message}`;
+    }
+  });
 
   // ---------------------------------------------------------- projects --
   async function loadProjects() {
@@ -2043,7 +2155,9 @@ void main(){
     section('general', GENERAL).append(item(''));
     const list = section('list', 'Projects');
     list.append(Object.assign(div('head'), { textContent: 'Projects' }));
+    const chatsOnly = myAccess() === 'off';
     if (projects.length) list.append(...projects.map((p) => item(p.name)));
+    else if (chatsOnly) list.remove();
     else list.append(Object.assign(div('none'), { textContent: 'No projects yet.' }));
     const add = Object.assign(document.createElement('button'), { type: 'button', className: 'new', innerHTML: ICON.plus + '<span>New project…</span>' });
     add.dataset.key = 'new';
@@ -2055,7 +2169,7 @@ void main(){
       $('npResult').textContent = '';
       $('newProject').showModal();
     };
-    section('add', 'New project').append(add);
+    if (!chatsOnly) section('add', 'New project').append(add);
     list.scrollTop = scroll;
     if (at !== undefined) { const b = [...menu.querySelectorAll('button')].find((x) => x.dataset.key === at); if (b) b.focus({ preventScroll: true }); }
   }
@@ -2275,6 +2389,7 @@ void main(){
   function renderUser() {
     const u = status && status.user;
     $('sideUser').hidden = !u;
+    $('btnCode').hidden = myAccess() === 'off';
     if (!u) return;
     $('userAvatar').textContent = (u.name.trim()[0] || '?').toUpperCase();
     const who = $('userName');
@@ -2283,14 +2398,18 @@ void main(){
     b.textContent = u.name;
     who.appendChild(b);
     who.title = u.admin ? u.name + ' (admin: can also view the others’ chats)' : u.name;
+    $('btnOut').hidden = !u.guest;
     // Admins pick whose chats to list: Mine | <each other person> | Everyone.
     const seg = $('viewAs');
     const others = (status.users || []).filter((x) => x.id !== u.id);
-    seg.hidden = !others.length;
+    const many = others.length > 2; // too many to stand side by side: a dropdown
+    seg.hidden = !others.length || many;
+    $('viewPick').hidden = !many;
     seg.textContent = '';
     if (!others.length) { viewAs = ''; return; }
     const opts = [['', 'Mine', 'My chats'], ...others.map((x) => [x.id, x.name, x.name + '’s chats']), ['all', 'Everyone', 'Everyone’s chats']];
     if (!opts.some(([v]) => v === viewAs)) viewAs = '';
+    if (many) return viewMenu(opts);
     for (const [value, label, title] of opts) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -2302,6 +2421,107 @@ void main(){
       seg.appendChild(btn);
     }
   }
+
+  let viewSel = null;
+  function viewMenu(opts) {
+    if (!viewSel) {
+      viewSel = document.createElement('select');
+      viewSel.setAttribute('aria-label', 'Whose chats to show');
+      viewSel.onchange = () => setViewAs(viewSel.value);
+      $('viewPick').append(dress(viewSel));
+    }
+    const key = JSON.stringify(opts);
+    if (viewSel.dataset.key !== key) {
+      viewSel.dataset.key = key;
+      viewSel.replaceChildren(...opts.map(([value, , title]) => new Option(title, value)));
+    }
+    if (viewSel.value !== viewAs) viewSel.value = viewAs;
+  }
+
+  // ---------------------------------------------------------- sign in --
+  // A name is enough (bridge/people.js). The owner, and others with an access token, type that too.
+  const signedOut = () => !$('signIn').hidden;
+  function showSignIn(why = '') {
+    if (signedOut()) return;
+    if (listAbort) listAbort.abort();
+    if (streamAbort) streamAbort.abort();
+    for (const d of document.querySelectorAll('dialog[open]')) d.close('cancel');
+    document.body.classList.add('out');
+    $('siError').textContent = why;
+    $('signIn').hidden = false;
+    if (!$('signIn').querySelector('.orbseat')) $('siForm').prepend(orbSeat());
+    anim($('siForm'), RISE, { duration: 420 });
+    $('siName').focus();
+  }
+  function leaveSignIn() {
+    if (!signedOut()) return;
+    $('siForm').reset();
+    askName();
+    $('signIn').hidden = true;
+    document.body.classList.remove('out');
+    anim(document.querySelector('.layout'), FADE, { duration: 380 });
+  }
+  function askToken(name) {
+    $('siTokenField').hidden = false;
+    $('siHint').hidden = true;
+    $('siError').textContent = '';
+    $('siAbout').textContent = `${name} signs in with an access token.`;
+    $('siToken').focus();
+    anim($('siTokenField'), RISE);
+  }
+  // Another name after all: back to only the name.
+  function askName() {
+    if ($('siTokenField').hidden) return;
+    $('siTokenField').hidden = true;
+    $('siToken').value = '';
+    $('siHint').hidden = false;
+    $('siAbout').textContent = SI_ABOUT;
+  }
+  const SI_ABOUT = $('siAbout').textContent;
+  async function signIn() {
+    const name = $('siName').value.trim();
+    let token = $('siTokenField').hidden ? '' : $('siToken').value.trim();
+    $('siError').textContent = '';
+    $('siGo').disabled = true;
+    try {
+      const go = (path, opts) => fetch(base() + path, opts).catch(() => { $('siSettings').hidden = false; throw new Error('Can\'t connect right now. Try again in a moment.'); });
+      let isNew = false;
+      if (!$('siTokenField').hidden) {
+        if (!token) return void ($('siError').textContent = 'Enter the access token, or use another name.');
+        const r = await go('/api/status', { headers: { Authorization: 'Bearer ' + token } });
+        if (!r.ok) throw new Error(r.status === 401 ? 'That access token is wrong.' : (await r.json().catch(() => ({}))).error || 'Error ' + r.status);
+      } else {
+        const r = await go('/api/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 401) throw new Error('Signing in with a name isn\'t available yet.');
+        if (!r.ok) throw new Error(j.error || 'Error ' + r.status);
+        if (j.needsToken) return askToken(j.name);
+        token = j.token;
+        isNew = j.isNew;
+      }
+      settings.token = token;
+      store.set('token', token);
+      store.set('bridgeUrl', settings.bridgeUrl);
+      if (!(await connect())) throw new Error('Can\'t connect right now. Try again in a moment.');
+      if (isNew && status && status.user) tell(`You're signed in as ${status.user.name}. That name is your login: type it next time to get back to your chats.`, 0, true);
+    } catch (e) {
+      $('siError').textContent = e.message;
+    } finally {
+      $('siGo').disabled = false;
+    }
+  }
+  // Starts the page from scratch, so nothing of this person stays on it. Their chats are on the PC.
+  function signOut() {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('llm.') && !['llm.bridgeUrl', 'llm.theme'].includes(k)) localStorage.removeItem(k);
+    history.replaceState(null, '', location.pathname + location.search);
+    location.reload();
+  }
+  $('siForm').addEventListener('submit', (e) => { e.preventDefault(); signIn(); });
+  $('siName').addEventListener('input', askName);
+  $('siSettings').onclick = () => openSettings();
+  $('btnOut').onclick = signOut;
+  // Signed out in another tab.
+  addEventListener('storage', (e) => { if (e.key === 'llm.token' && !e.newValue && settings.token) location.reload(); });
 
   async function setViewAs(value) {
     if (value === viewAs) return;
@@ -3102,6 +3322,7 @@ void main(){
       ['Search the web', 'With links to the sources', LOOKUP, 'Search the web and tell me, with sources: '],
       ['Work in a folder', 'Start a Codepad session', 'm4 6 6 6-6 6M12 19h8', null],
     ];
+    if (myAccess() === 'off') all.splice(-1, 1, ['Improve my writing', 'Clearer, with the same meaning', 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', 'Make this text clearer and shorter without changing what it says: ']);
     const box = div('starts');
     for (const [name, sub, d, text] of all) {
       const b = Object.assign(document.createElement('button'), { type: 'button', innerHTML: icon(d) + '<span></span><small></small>' });
@@ -3123,7 +3344,7 @@ void main(){
     const list = $('list');
     const p0 = projects.find((x) => x.name === project);
     const hello = greeting();
-    const welcome = !messages.length && !isCode() ? JSON.stringify([project, !!(p0 && !p0.hasClaudeMd), hello]) : '';
+    const welcome = !messages.length && !isCode() ? JSON.stringify([project, !!(p0 && !p0.hasClaudeMd), hello, myAccess()]) : '';
     if (welcome && list.children.length === 1 && list.firstElementChild.dataset.welcome === welcome) {
       updateLiveBar();
       updateMeter();
@@ -3165,7 +3386,8 @@ void main(){
         open.onclick = () => openPanel('project');
         cta.append(gen, open);
       } else {
-        div.innerHTML = '<h2><span></span><b></b></h2><p>What are we working on? Pick a project at the top to share its notes and code.</p>';
+        div.innerHTML = '<h2><span></span><b></b></h2><p></p>';
+        div.querySelector('p').textContent = myAccess() === 'off' ? 'What are we working on?' : 'What are we working on? Pick a project at the top to share its notes and code.';
         div.querySelector('span').textContent = hello[0] + (hello[1] ? ', ' : '');
         div.querySelector('b').textContent = hello[1];
       }
@@ -4001,8 +4223,9 @@ void main(){
   }
   // The line above the message box. Without `ms` it stays until it's closed or a message goes out.
   let tellTimer = 0;
-  function tell(text, ms) {
+  function tell(text, ms, good) {
     clearTimeout(tellTimer);
+    if (text) $('saying').classList.toggle('good', !!good);
     $('saying').hidden = !text;
     if (!text) return; // while it closes it keeps its last words
     $('saying').firstElementChild.textContent = text;
@@ -4197,7 +4420,7 @@ void main(){
       if (did === true) { $('input').value = ''; autosize(); updateBtw(); }
       if (did) return;
     }
-    if (!settings.bridgeUrl || !settings.token) { openSettings(); return; }
+    if (!settings.bridgeUrl || !settings.token) { showSignIn(); return; }
 
     const keepText = $('input').value;
     const keepPending = pending;
@@ -4375,6 +4598,7 @@ void main(){
   const MODE_LABEL = { default: 'Ask permissions', acceptEdits: 'Auto-accept edits', allowAll: 'Auto', plan: 'Plan', yolo: 'YOLO (set in the terminal)' };
   function modeHelp(mode) {
     const note = chat && chat.origin === 'terminal';
+    if (myAccess() === 'own' && mode === 'allowAll') return 'File changes and commands in the folder run without asking. Anything outside it is refused.';
     return {
       default: 'Asks before every file change and command.',
       acceptEdits: 'File changes in the folder are made without asking; commands still ask.',
@@ -4639,7 +4863,9 @@ void main(){
 
   // ---- new session dialog
   async function openCodeDialog() {
+    if (myAccess() === 'off') return void flashTray('Codepad is turned off for you. The owner of this PC can turn it on.');
     $('cdResult').textContent = '';
+    $('cdAbout').textContent = myAccess() === 'own' ? ABOUT_OWN : ABOUT_FULL;
     try { hostList = (await apiJson('/api/hosts')).hosts; } catch (e) { $('cdResult').textContent = e.message; }
     fillHosts();
     $('codeDlg').showModal();
@@ -4660,11 +4886,14 @@ void main(){
     }
     const first = startable.find((h) => h.online);
     sel.value = startable.some((h) => h.id === keep && h.online) ? keep : first ? first.id : '';
-    $('cdHostHint').textContent = startable.length
+    $('cdHostHint').textContent = startable.length && myAccess() === 'own' ? '' : startable.length
       ? 'To add another computer, start a Codepad host on it (see the README).'
       : 'No computers are connected. The PC starts one with the bridge; on others, start a Codepad host (see the README).';
     fillDirs();
   }
+
+  const ABOUT_FULL = $('cdAbout').textContent;
+  const ABOUT_OWN = 'Codepad runs on the PC with the local model, and keeps working if you close this page. It works in projects you made, and can use the files in the folder you pick and nothing else on the PC.';
 
   // On this PC a folder in the projects folder is a project (its own CLAUDE.md and chat list).
   const projectFolder = (name) => {
@@ -4718,6 +4947,7 @@ void main(){
   }
 
   async function startCodeSession() {
+    if ($('cdDir').value === NEW_FOLDER) return dirChanged(); // there is no project yet
     $('cdGo').disabled = true;
     $('cdResult').textContent = '';
     try {
@@ -4857,7 +5087,11 @@ void main(){
     $('sToken').value = settings.token;
     $('sSystem').value = settings.system;
     $('sTheme').value = settings.theme;
+    // With just a name there's no address or token to look after.
+    const guest = !signedOut() && !!(status && status.user && status.user.guest);
+    for (const id of ['sUrl', 'sToken', 'sTest']) (id === 'sTest' ? $(id) : $(id).closest('.field')).hidden = guest;
     $('sResult').textContent = '';
+    renderPeople();
     $('settings').showModal();
   }
 
@@ -5077,6 +5311,7 @@ void main(){
   async function connect() {
     wanted = chatFromHash() || wanted || store.get('chat', '');
     const s = await refreshStatus();
+    if (signedOut()) return null;
     await loadProjects();
     try {
       await loadChatList();
@@ -5096,7 +5331,7 @@ void main(){
 
   render();
   updateMdControls();
-  connect().then((s) => { if (!s && (!settings.bridgeUrl || !settings.token)) openSettings(); });
+  connect();
 })();
 </script>
 </body>

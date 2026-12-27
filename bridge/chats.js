@@ -136,6 +136,12 @@ module.exports = function createChats(d) {
     if (as && user.admin) return as;
     return user.id;
   }
+  // The files a chat's replies may use: its project, and whose general notes.
+  const reach = (chat) => {
+    const who = ownerOf(chat);
+    d.people.need(who, chat.project);
+    return { project: chat.project || null, ...(d.people.limited(who) ? { who } : {}) };
+  };
   const inView = (view, c) => view === 'all' || ownerOf(c) === view;
 
   // ------------------------------------------------------------- events --
@@ -160,7 +166,7 @@ module.exports = function createChats(d) {
 
   // A list event about one chat goes only to the devices showing that chat's owner; others (hosts) go to all.
   function broadcastList(ev, chat) {
-    for (const [send, view] of listWatchers) if (!chat || inView(view, chat)) send(ev);
+    for (const [send, w] of listWatchers) if (!chat || inView(w.view, chat)) send(typeof ev === 'function' ? ev(w.user) : ev);
   }
   const listChanged = (chat) => broadcastList({ type: 'chat', chat: summaryOf(chat) }, chat);
 
@@ -382,7 +388,7 @@ module.exports = function createChats(d) {
       await d.chatCore(
         {
           messages: await payloadOf(chat, prev, live),
-          project: chat.project || null,
+          ...reach(chat),
           model: opts.model,
           allowEdits: opts.allowEdits,
           system: opts.system,
@@ -419,7 +425,7 @@ module.exports = function createChats(d) {
       await d.compactCore(
         {
           messages: await payloadOf(chat, prev, live),
-          project: chat.project || null,
+          ...reach(chat),
           model: opts.model,
           allowEdits: opts.allowEdits,
           // The custom instructions of the last reply, so the request matches the chat's (cache reuse).
@@ -503,7 +509,7 @@ module.exports = function createChats(d) {
     const owner = user && user.id !== OWNER ? { owner: user.id } : {};
     if (body.kind === 'code') {
       if (!code) throw httpError(400, 'Codepad sessions are not available on this bridge.');
-      const extra = await code.validateNew(body);
+      const extra = await code.validateNew(body, user);
       const now = Date.now();
       const chat = { id: newId(), kind: 'code', title: extra.title, project: null, createdAt: now, updatedAt: now, seq: 0, messages: [], ...owner, ...extra.fields };
       chats.set(chat.id, chat);
@@ -512,6 +518,7 @@ module.exports = function createChats(d) {
       return chat;
     }
     const project = typeof body.project === 'string' && body.project ? body.project : null;
+    if (user) d.people.need(user, project);
     if (project) await d.getProjectDir(project);
     const now = Date.now();
     const chat = { id: newId(), kind: 'chat', title: '', project, createdAt: now, updatedAt: now, seq: 0, messages: [], ...owner };
@@ -867,7 +874,7 @@ module.exports = function createChats(d) {
   async function chatAside(chat, m, opts, text, signal) {
     // Everything before the question, with what the reply in progress has written so far.
     const { summary, live } = sendable(chat.messages.slice(0, chat.messages.indexOf(m)));
-    return d.asideCore({ ...opts, messages: await payloadOf(chat, summary, live), project: chat.project || null, question: m.question }, text, signal);
+    return d.asideCore({ ...opts, messages: await payloadOf(chat, summary, live), ...reach(chat), question: m.question }, text, signal);
   }
 
   async function deleteChat(chat) {
@@ -923,8 +930,8 @@ module.exports = function createChats(d) {
     if (req.method === 'GET' && p === '/api/events') {
       const view = viewOf(req.user, url);
       const { send } = openEventStream(req, res, () => listWatchers.delete(send));
-      listWatchers.set(send, view);
-      send({ type: 'hello', running: [...chats.values()].filter((c) => c.run && inView(view, c)).map((c) => c.id), ...(code ? { hosts: code.list() } : {}) });
+      listWatchers.set(send, { view, user: req.user });
+      send({ type: 'hello', running: [...chats.values()].filter((c) => c.run && inView(view, c)).map((c) => c.id), ...(code ? { hosts: code.list(req.user) } : {}) });
       return true;
     }
     if (p === '/api/chats') {

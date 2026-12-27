@@ -25,6 +25,8 @@ GitHub Pages only serves static files, so the page can't run the model itself. I
 | `bridge/server.js` | Local server: checks the access token, streams chat from the model, manages projects and their CLAUDE.md files. No npm install needed (Node 18+). |
 | `bridge/chats.js` | Chats stored on the PC, and replies that run in the background. |
 | `bridge/hosts.js` | Computers that run Claude Code sessions for the website, and those sessions. |
+| `bridge/people.js` | What each person may reach with Codepad: everything, their own projects, or nothing. |
+| `host/folder-guard.mjs` | Refuses commands that reach outside the session's folder, for people with limited access. |
 | `bridge/chats/` | Your chats and sessions, one folder each (messages plus attached images). Never committed. |
 | `host/claude-remote.mjs` | The program that runs Claude Code sessions on a computer (uses the Claude Agent SDK). The PC starts its own copy. |
 | `cli/` | `claude-local` (Claude Code in a terminal with your model) and `claude-remote` (let the website run sessions on another computer). |
@@ -94,12 +96,17 @@ Settings in `config.json`: `"autoCompact": false` turns automatic compaction off
 
 ## More than one person
 
-Each person signs in with their own access token, and sees only their own chats and Claude Code sessions.
+Each person sees only their own chats and Claude Code sessions. You and the people in `bridge/config.json` sign in with an access token; anyone else signs in with just a name.
 - **Your account:** `accessToken` in `bridge/config.json`, named by `"ownerName"`. It's an admin: a **Mine | <name> | Everyone** switch under **New chat** changes whose chats the list shows (their chats show their name).
 - **Other people:** `"users": [{ "name": "Partner", "token": "…", "admin": false }]`. Tokens need at least 16 characters. `"admin": true` would let that person view the others' chats too. Restart the bridge after changing the list.
-- **Signing in:** the person pastes their token in **Settings**, or opens the one-click link `https://<site>/#bridge=<bridge address>&token=<their token>`. For the partner account, that link is in `bridge/partner-link.txt` (ignored by git; keep it private). The sidebar shows **Signed in as <name>**, and **Test connection** says whose token it is.
+- **Signing in with just a name:** the site asks a new visitor for their name, and that name is their login: typing it again, on any device, opens the same chats. There's no password, so **anyone who types a name gets into its chats**; the page says so.
+  - Names of people with an access token can't be used this way: the page then asks for the token.
+  - New names start with ordinary chats only. You can turn Codepad on for them under **Settings → Codepad access**, but not full access. **Can't sign in** there blocks a name and keeps its chats, and **New people can sign in with just a name** turns new names off.
+  - They get a **Sign out** button next to their name. It clears everything of theirs from that browser.
+  - Limits: 5 new names a day and 30 tries per 15 minutes from one address, 50 names in all. The people are in `bridge/people.json`; what the browser gets is signed with `bridge/signing-key` (delete it and restart to sign everyone with a name out).
+- **Signing in with a token:** the person types their name and then their token, or opens the one-click link `https://<site>/#bridge=<bridge address>&token=<their token>`. For the partner account, that link is in `bridge/partner-link.txt` (ignored by git; keep it private). The sidebar shows **Signed in as <name>**, and **Test connection** says whose token it is.
 - **What's separate:** chat lists, live updates and every chat action. Someone else's chat looks the same as one that doesn't exist (404), even when asked for directly by its id. Chats from before this (no `owner` in `chat.json`) belong to you.
-- **What's shared:** the models, projects and their CLAUDE.md files, the global CLAUDE.md, and the computers that run Claude Code sessions. Everyone has full access: a Claude Code session started by anyone can run commands and change files in the Projects folder on the PC.
+- **What's shared:** the models. Projects, their CLAUDE.md files, the global CLAUDE.md and the computers that run Claude Code sessions are shared by everyone with **Full access** (below).
 - **Note and `claude-local`** work with any user's token. Note sessions started in a terminal belong to whoever's token that computer's host uses.
 
 ## Chats live on your PC
@@ -203,6 +210,30 @@ The reply cap covers thinking too. At 8,192 a long think, for example while weig
 - **Harmless messages:** Claude Code may print `unrecognized_model` and a note about auto-mode billing because requests go through a gateway. Both can be ignored.
 
 **Security:** commands and file edits happen on the computer where you run `claude-local`, with Claude Code's usual permission prompts. The bridge only lends that computer the model. Anyone with your token can use the model through `/v1/messages`, but can't run anything on your PC.
+
+### Codepad access
+
+**Settings → Codepad access** (only the owner sees it) sets what each other person can reach on the PC. Changes apply right away; giving someone less stops a session of theirs that's working. Kept in `bridge/people.json` (not in git).
+
+| Access | What it allows |
+|---|---|
+| **Full access** | Every project and connected computer, like the owner. Files outside a session's folder ask for approval first. |
+| **Own projects only** (new people with a token) | Codepad on this PC, in projects they made. Everything else on the PC is refused, also in Auto mode. |
+| **No Codepad** (new people with just a name) | Ordinary chats only. |
+
+For the last two, projects they didn't make don't exist: not in the menu, not in chats, not by asking for them by name. They also have general notes (CLAUDE.md) of their own instead of the global one, can't see or connect other computers, and get a 403 for this setting. To give someone a project that exists already, add its name to their `"projects"` in `bridge/people.json` and restart the bridge.
+
+**How a session with "Own projects only" is kept in its folder** (`limitedTo` in `host/claude-remote.mjs`):
+- **Every tool call is checked before it runs**, whatever the approval mode, and refused with a reason the model can act on. File tools: the path, with links followed. Commands (`host/folder-guard.mjs`): every path in them, read the way the shell does: quotes, variables, `cd`, `$(…)`, redirections, here-documents, `/c/…`, `C:\…`, `..`, links. Also code on the command line (`python -c`, `node -e`, `powershell`, `cmd /c`) and scripts in the folder that a command runs.
+- **A home and a temp folder of their own** (`Projects\.guests\<id>\home`) take the place of yours: `~`, `$TEMP`, `%USERPROFILE%`, `~/Downloads`. Your keys, tokens and saved logins aren't passed on (`git push` with your GitHub login doesn't work). `/tmp` is refused, because Git's shell has one for the whole PC.
+- **Also refused:** programs that act on the whole PC or its saved passwords (`shutdown`, `reg`, `schtasks`, `net`, `cmdkey`, …), `taskkill /IM` for programs that aren't in the folder, and starting another assistant (`claude`, `note`, …), which would have no limits.
+- **Settings files in the folder don't count** (`.claude/settings.json` could allow things or run hooks).
+
+**False alarms.** Programs aren't blocked, only where they reach: `python app.py`, `node`, `npm install`, `git`, tests, local servers, downloads and checking them all work. Python packages need a virtual environment (`python -m venv .venv`), so guests don't install into the PC's own Python. What gets refused although it's harmless: a program that isn't on `PATH`, called by its full path (`C:\Users\…\ninja.exe`), `/tmp`, and looking in the PC's real Downloads. Checked with 1,156 commands from real sessions: 102 refused, all of which do reach outside the folder or act on the whole PC (14 only to call a build tool in the user folder), and 20 more for using `/tmp`.
+
+**What it can't do.** It reads what a command says. A program that puts a path together while running can still open it, so this stops a model's mistakes and plain attempts, not someone determined to get out. Only give access to people you'd trust with that. A wall for the rest would be a separate Windows account for these sessions.
+
+**Tokens.** Every session, also yours, has a token of its own that only reaches the model and only while the session exists. Before, a command could print the owner's.
 
 ## Claude Code from the website
 
@@ -505,7 +536,9 @@ To stop public access entirely: `tailscale funnel --https=443 off`.
 
 - Anyone with the bridge URL **and** the token can use your model, read your chats, read the code in your project folders (through the model), create project folders, and edit CLAUDE.md files.
 - With Claude Code sessions they could also **ask for commands to run** on your connected computers. Those still need an approval click on the website, but the token is what protects the website. Use a long random token and keep it private. To change it, delete `accessToken` from `bridge/config.json` and restart; a new one is generated. Then enter it again on each device and run `claude-local --setup` on other computers.
+- What someone else can reach is up to **Settings → Codepad access**.
+- Anyone who finds the site can sign in with a new name and chat with the model, unless **New people can sign in with just a name** is off. They can't reach files, projects or Codepad until you allow it. A name isn't a secret, so whoever knows the name of someone with Codepad can use Codepad as them.
 - Sessions only work inside the folders each computer allows (`--root`), and `claude-remote` checks the folder again before starting.
 - The bridge only listens on `127.0.0.1`; the internet reaches it only through Funnel.
-- After 10 wrong tokens from one address, that address is locked out for 15 minutes.
+- After 10 different wrong tokens from one address, that address is locked out for 15 minutes. A device that keeps trying an old token counts once.
 - The token is saved in your browser's local storage for the site. Use **Settings** to clear it on shared computers.

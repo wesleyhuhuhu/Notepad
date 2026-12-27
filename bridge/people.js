@@ -1,0 +1,139 @@
+// people.js - what each person may reach on this PC.
+//
+//   full  everything the owner can: every project, every connected computer. Commands that touch
+//         files outside the session's folder ask for approval first.
+//   own   Codepad on this PC, only in projects this person made. Files outside the session's folder
+//         are refused, not asked about (host/folder-guard.mjs). They don't see other projects or
+//         computers, and have general notes, a home folder and a temp folder of their own.
+//   off   ordinary chats only.
+//
+// The owner and admins have "full". Anyone else in config.json has "own" until the owner picks
+// something else (website: Settings, Codepad access).
+//
+// People can also sign in with just a name (signIn). A name is no secret: whoever types it is that
+// person. So they start with "off", can't have "full", and can't take the name of someone with an
+// access token. "blocked" keeps a name from signing in.
+//
+// Kept in bridge/people.json: access, the projects each person made, and the people with just a name.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const LEVELS = ['full', 'own', 'off'];
+const GUEST_LEVELS = ['own', 'off', 'blocked'];
+const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'’-]{1,29}$/u;
+const MAX_GUESTS = 50;
+const NEW_PER_DAY = 5; // from one address
+const TRIES = 30; // from one address in 15 minutes
+
+module.exports = function createPeople({ file, keyFile, users, projectsRoot, log, httpError }) {
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    if (e.code !== 'ENOENT') {
+      log(`${path.basename(file)} can't be read (${e.message}), so it starts empty; the old one is kept as ${path.basename(file)}.old`);
+      try {
+        fs.copyFileSync(file, file + '.old');
+      } catch {}
+    }
+  }
+  const save = () => {
+    fs.writeFileSync(file + '.tmp', JSON.stringify(saved, null, 2));
+    fs.renameSync(file + '.tmp', file);
+  };
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+  // What tokens made here are signed with. Not the owner's access token: others get to see what's
+  // signed, and could try guesses at it for as long as they like.
+  let secret = '';
+  try {
+    secret = fs.readFileSync(keyFile, 'utf8').trim();
+  } catch {}
+  if (secret.length < 32) {
+    secret = crypto.randomBytes(32).toString('base64url');
+    fs.writeFileSync(keyFile, secret, { mode: 0o600 });
+  }
+  const sign = (what) => crypto.createHmac('sha256', secret).update(what).digest('base64url');
+
+  // ---- people with just a name
+  const addGuest = (id) => users.push({ id, name: saved[id].name, admin: false, guest: true, token: `name-${id}-${sign('name ' + id)}` });
+  for (const id of Object.keys(saved)) if (/^n[0-9a-f]{12}$/.test(id) && saved[id] && typeof saved[id].name === 'string') addGuest(id);
+  const newNames = () => saved.newNames !== false;
+  function setNewNames(on) {
+    saved.newNames = !!on;
+    save();
+    log(`New people can${on ? '' : "'t"} sign in with a name now`);
+  }
+  const recent = new Map(); // address -> { tries: [times], made: [times] }
+  function signIn(given, addr) {
+    const now = Date.now();
+    const r = recent.get(addr) || { tries: [], made: [] };
+    r.tries = [...r.tries.filter((t) => now - t < 15 * 60000), now].slice(-TRIES - 1);
+    r.made = r.made.filter((t) => now - t < 24 * 3600000);
+    recent.set(addr, r);
+    if (recent.size > 5000) recent.delete(recent.keys().next().value);
+    if (r.tries.length > TRIES) throw httpError(429, 'That was a lot of names. Try again in 15 minutes.');
+    const name = String(given || '').slice(0, 200).normalize('NFKC').replace(/\s+/g, ' ').trim();
+    if (!NAME.test(name)) throw httpError(400, 'Use 2 to 30 letters or numbers. Spaces, dots and dashes work too.');
+    const known = users.find((u) => same(u.name.normalize('NFKC'), name));
+    if (known && !known.guest) return { needsToken: true, name: known.name };
+    if (known) {
+      if (level(known) === 'blocked') throw httpError(403, `${known.name} can't sign in here anymore.`);
+      return { token: known.token, name: known.name, isNew: false };
+    }
+    if (!newNames()) throw httpError(403, `Nobody called ${name} has signed in here before, and new names are turned off right now.`);
+    if (users.filter((u) => u.guest).length >= MAX_GUESTS || r.made.length >= NEW_PER_DAY) throw httpError(429, 'No new names can be added right now. If you have signed in before, use that name.');
+    r.made.push(now);
+    const id = 'n' + crypto.randomBytes(6).toString('hex');
+    saved[id] = { name, since: new Date(now).toISOString() };
+    save();
+    addGuest(id);
+    log(`${name} signed in for the first time`);
+    return { token: users[users.length - 1].token, name, isNew: true };
+  }
+
+  // By user or by user id. Someone who was removed from config.json has the least.
+  function level(who) {
+    const u = typeof who === 'string' ? users.find((x) => x.id === who) : who;
+    if (!u) return 'off';
+    if (u.id === 'owner' || u.admin) return 'full';
+    const l = saved[u.id] && saved[u.id].codepad;
+    if (u.guest) return GUEST_LEVELS.includes(l) ? l : 'off';
+    return LEVELS.includes(l) ? l : 'own';
+  }
+  const limited = (who) => level(who) !== 'full';
+  const mayUse = (who, project) => !limited(who) || ((saved[typeof who === 'string' ? who : who.id] || {}).projects || []).some((p) => same(p, project));
+  // Someone else's project looks like one that doesn't exist.
+  function need(who, project) {
+    if (project && !mayUse(who, project)) throw httpError(404, `Project "${project}" does not exist.`);
+  }
+  function made(who, project) {
+    if (!limited(who)) return;
+    const p = (saved[who.id] = saved[who.id] || {});
+    p.projects = [...(p.projects || []).filter((x) => !same(x, project)), project];
+    save();
+  }
+  function set(id, l) {
+    const u = users.find((x) => x.id === id);
+    if (!u) throw httpError(404, 'There is no such person.');
+    const levels = u.guest ? GUEST_LEVELS : LEVELS;
+    if (u.guest && l === 'full') throw httpError(400, `${u.name} signs in with just a name, which anyone can type. Full access needs an access token.`);
+    if (!levels.includes(l)) throw httpError(400, `Pick one of: ${levels.join(', ')}.`);
+    if (u.id === 'owner' || u.admin) throw httpError(400, `${u.name} is an admin and always has full access.`);
+    saved[id] = { ...saved[id], codepad: l };
+    save();
+    log(`${u.name}: Codepad access is now "${l}"`);
+  }
+  // Their own general notes and home folder. A name starting with "." is never a project.
+  const place = (id) => path.join(projectsRoot, '.guests', id);
+
+  // What a session's own requests to the bridge carry instead of someone's token: it only reaches the
+  // model, and only while the session exists. Commands can print it, so it must be worth nothing else.
+  const sessionToken = (id) => `session-${id}-${sign('session ' + id)}`;
+  function sessionOf(token) {
+    const m = /^session-([a-z0-9]+)-([\w-]{43})$/.exec(token);
+    return m && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(sign('session ' + m[1]))) ? m[1] : null;
+  }
+  return { signIn, newNames, setNewNames, level, limited, mayUse, need, made, set, place, sessionToken, sessionOf };
+};
