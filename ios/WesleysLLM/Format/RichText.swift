@@ -65,12 +65,13 @@ struct Arriving: View {
     let origin: CGPoint
     let arrivals: [Arrival]
     let caret: Bool
+    let still: Bool // everything has settled
 
     var body: some View {
         let area = area
         if !area.isNull {
-            TimelineView(.animation(paused: Move.calm)) { t in
-                let now = t.date.timeIntervalSinceReferenceDate
+            TimelineView(.animation(paused: Move.calm || (still && !caret))) { t in
+                let now = still && !caret ? .infinity : t.date.timeIntervalSinceReferenceDate
                 Canvas { ctx, _ in
                     ctx.translateBy(x: -area.minX, y: -area.minY)
                     for (i, a) in arrivals.enumerated() {
@@ -124,18 +125,18 @@ struct RichText: View {
     var live = false // still being written
     var caret = false
     var tick = 0
-    @State private var arrivals: [Arrival] = []
-    @State private var known: Int?
+    @State private var ledger = Ledger()
+    @State private var settled: TimeInterval? // the arrival after which everything had settled
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let count = length, text = text
+        let text = text, arrivals = ledger.arrivals(length, live: live)
         Group {
             if live || caret {
                 text.textRenderer(InkRenderer(until: arrivals.first?.from ?? .max))
                     .overlayPreferenceValue(Text.LayoutKey.self) { l in
                         if let l = l.first, caret || !arrivals.isEmpty {
-                            GeometryReader { g in Arriving(layout: l.layout, origin: g[l.origin], arrivals: arrivals, caret: caret) }
+                            GeometryReader { g in Arriving(layout: l.layout, origin: g[l.origin], arrivals: arrivals, caret: caret, still: settled == arrivals.last?.at) }
                                 .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
@@ -144,21 +145,25 @@ struct RichText: View {
         }
         .lineSpacing(spacing)
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: count, initial: true) { _, n in arrived(n) }
         .task(id: arrivals.last?.at) {
-            guard !arrivals.isEmpty else { return }
+            guard let at = arrivals.last?.at else { return }
             try? await Task.sleep(for: .seconds(Ink.time + 0.05))
-            if !Task.isCancelled { arrivals = [] } // all settled: part of the text again
+            if !Task.isCancelled { settled = at }
         }
     }
 
-    private func arrived(_ n: Int) {
-        defer { known = n }
-        guard live, !Move.calm else { return }
-        let from = known ?? (n < 400 ? 0 : n)
-        let now = Date().timeIntervalSinceReferenceDate
-        let left = arrivals.filter { now - $0.at < Ink.time && $0.from < n }
-        arrivals = n > from ? left + [Arrival(from: from, at: now)] : left
+    // Remembers when each part of the text came in.
+    @MainActor private final class Ledger {
+        private var list: [Arrival] = [], known: Int?
+        func arrivals(_ n: Int, live: Bool) -> [Arrival] {
+            guard n != known else { return list }
+            defer { known = n }
+            guard live, !Move.calm else { list = []; return list }
+            let from = known ?? (n < 400 ? 0 : n), now = Date().timeIntervalSinceReferenceDate
+            list = list.filter { now - $0.at < Ink.time && $0.from < n }
+            if n > from { list.append(Arrival(from: from, at: now)) }
+            return list
+        }
     }
 
     private var marked: Bool { pieces.contains { if case .text(_, let f, _) = $0 { return f.contains(.code) || f.contains(.kbd) || f.contains(.italic) } else { return false } } }

@@ -229,12 +229,17 @@ struct InputText: UIViewRepresentable {
         var parent: InputText
         init(_ p: InputText) { parent = p }
         func textViewDidChange(_ v: UITextView) {
-            let t = v.text ?? "", h = v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude)).height
+            let t = v.text ?? ""
+            known = t
+            let h = v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude)).height
             // Animated only when something around the text changes: its height, or the first letter.
             if h != height || t.isEmpty != parent.store.input.isEmpty { withAnimation(Move.snap) { parent.store.input = t } } else { parent.store.input = t }
             height = h
         }
         private var height: CGFloat = 0
+        // The text both sides agreed on last. An update can land between a key press and the change it
+        // reports; the store's text is older than the view's then, and must not replace it.
+        var known = ""
         #if DEBUG
         private var typed = ""
         func textView(_ v: UITextView, shouldChangeTextIn r: NSRange, replacementText t: String) -> Bool {
@@ -265,7 +270,7 @@ struct InputText: UIViewRepresentable {
         context.coordinator.parent = self
         v.canPaste = canPaste; v.submit = submit; v.take = paste
         let now = store.input // not `text`: that one can be a few letters behind fast typing
-        if v.text != now { v.text = now; v.selectedRange = NSRange(location: (now as NSString).length, length: 0) }
+        if now != context.coordinator.known { context.coordinator.known = now; v.text = now; v.selectedRange = NSRange(location: (now as NSString).length, length: 0) }
         if focused, !v.isFirstResponder { DispatchQueue.main.async { if v.window != nil { v.becomeFirstResponder() } } } else if !focused, v.isFirstResponder, context.transaction.animation != nil { v.resignFirstResponder() }
     }
     func sizeThatFits(_ p: ProposedViewSize, uiView v: Box, context: Context) -> CGSize? {

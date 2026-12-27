@@ -44,10 +44,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: chat, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test1WelcomeAndMenus PhoneTests/test2Chat' }
-          - { name: code, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test3Codepad PhoneTests/test6ModelSwitch' }
-          - { name: long, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test4Sheets PhoneTests/test5LongChatAndList' }
-          - { name: eager, device: 'iPhone 17 Pro', os: macos-26, rows: eager, tests: 'PhoneTests/test2Chat PhoneTests/test5LongChatAndList' }
+          - { name: chat, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test2Chat' }
+          - { name: code, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test3Codepad PhoneTests/test6ModelSwitch PhoneTests/test1WelcomeAndMenus' }
+          - { name: long, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test5LongChatAndList PhoneTests/test4Sheets' }
+          - { name: eager, device: 'iPhone 17 Pro', os: macos-26, rows: eager, tests: 'PhoneTests/test2Chat' }
           - { name: ipad, device: 'iPad Pro 13-inch (M5)', os: macos-26, tests: 'PadTests' }
     steps:
       - uses: actions/checkout@v4
@@ -69,9 +69,9 @@ jobs:
           mkdir -p /tmp/shots; (xcrun simctl io '${{ matrix.device }}' recordVideo --codec=h264 --force /tmp/video.mp4 > /tmp/rec.log 2>&1 & echo $! > /tmp/rec.pid)
           for i in $(seq 40); do grep -q "Recording started" /tmp/rec.log && break; sleep 0.25; done; python3 -c "import time;print(time.time())" > /tmp/rec.start
           # What the app is busy with, every few seconds.
-          (while true; do P=$(pgrep -x WesleysLLM | head -1); T=$(date +%H%M%S); [ -n "$P" ] && sample $P 2 -file /tmp/shots/sample-$T.txt >/dev/null 2>&1; (echo "== $T"; ps -Ao pcpu,comm -r | head -7) >> /tmp/shots/cpu.log; sleep 6; done) & echo $! > /tmp/sampler.pid
+          (set +e; while true; do P=$(pgrep -x WesleysLLM | head -1); T=$(date +%H%M%S); [ -n "$P" ] && sample $P 2 -file /tmp/shots/sample-$T.txt >/dev/null 2>&1; (echo "== $T"; ps -Ao pcpu,comm -r | head -7) >> /tmp/shots/cpu.log; sleep 6; done) & echo $! > /tmp/sampler.pid
           ONLY=""; for t in ${{ matrix.tests }}; do ONLY="$ONLY -only-testing:UITests/$t"; done; export TEST_RUNNER_ROWS='${{ matrix.rows }}'
-          xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult $ONLY test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
+          xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult $ONLY -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
       - name: Collect screenshots
         if: always()
         run: |
@@ -80,7 +80,7 @@ jobs:
           swiftc -O ios/standin/strip.swift -o /tmp/strip && /tmp/strip /tmp/video.mp4 "$(cat /tmp/rec.start)" /tmp/marks /tmp/shots || true
           xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/shots || true
           cp /tmp/rig.log /tmp/shots/ || true; grep -vE "^\s*$" /tmp/test.log | grep -vE "Requesting snapshot|Find: |Check for interrupting" | tail -3000 > /tmp/shots/test.log || true
-          cp ~/Library/Logs/DiagnosticReports/WesleysLLM* /tmp/shots/ 2>/dev/null || true
+          cp ~/Library/Logs/DiagnosticReports/WesleysLLM* /tmp/shots/ 2>/dev/null || true; du -sh /tmp/shots; ls /tmp/shots | wc -l
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'shots-${{ matrix.name }}', path: /tmp/shots, retention-days: 5 }

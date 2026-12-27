@@ -77,7 +77,7 @@ final class PhoneTests: Base {
         see(label("Please think, then write a rate limiter"), "the message as typed")
         pause(1.2); snap("11 thinking"); pause(2.6); snap("12 writing")
         idle(); pause(1.2); snap("13 done")
-        app.swipeDown(); pause(); snap("14 scrolled up")
+        app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast); pause(); snap("14 scrolled up")
         tap(el("latest"), "Latest"); pause(1)
         tap(el("thinking"), "Thinking"); pause(); snap("15 thinking open")
         el("thinking").tap()
