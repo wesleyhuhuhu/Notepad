@@ -26,6 +26,8 @@ const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'’-]{1,29}$/u;
 const MAX_GUESTS = 50;
 const NEW_PER_DAY = 20; // from one address
 const TRIES = 30; // from one address in 15 minutes
+const WRONG_EACH = 10; // wrong invite codes in an hour from one address,
+const WRONG_ALL = 40; // and from everywhere together
 
 module.exports = function createPeople({ file, keyFile, users, projectsRoot, log, httpError }) {
   let saved = {};
@@ -75,31 +77,45 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     return users.filter((u) => u.guest && !saved[u.id].codepad).map((u) => u.id);
   }
   // The invite link's code. Without it nobody new gets in, and nobody can try names. Short, without
-  // letters that look alike: 31^8 is plenty with TRIES per address.
+  // letters that look alike. 31^4 is only 923,521, so WRONG_EACH and WRONG_ALL keep it from being guessed:
+  // trying them all would take years.
   const LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
-  const newInvite = () => Array.from({ length: 8 }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join('');
-  if (typeof saved.invite !== 'string' || !/^[a-z2-9]{8}$/.test(saved.invite)) {
-    // A long one from the first day works until the link is replaced: it may have been sent already.
-    if (typeof saved.invite === 'string' && saved.invite.length >= 12) saved.oldInvite = saved.invite;
+  const newInvite = () => Array.from({ length: 4 }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join('');
+  if (typeof saved.invite !== 'string' || !/^[a-z2-9]{4}$/.test(saved.invite)) {
+    // The longer ones from the first day work until the link is replaced: they may have been sent already.
+    saved.oldInvites = [saved.oldInvite, saved.invite].filter((s) => typeof s === 'string' && s.length >= 8);
+    delete saved.oldInvite;
     saved.invite = newInvite();
     save();
   }
   const invite = () => saved.invite;
   function replaceInvite() {
     saved.invite = newInvite();
-    delete saved.oldInvite;
+    delete saved.oldInvites;
     save();
     log('The invite link was replaced');
   }
-  const invited = (code) => {
+  let wrong = []; // times of wrong codes, from any address
+  function invited(code, r, now) {
+    if (!code) return false;
     const hash = (s) => crypto.createHash('sha256').update(String(s)).digest();
-    const is = (s) => typeof s === 'string' && crypto.timingSafeEqual(hash(code), hash(s));
-    return is(saved.invite) || is(saved.oldInvite);
-  };
-  const recent = new Map(); // address -> { tries: [times], made: [times] }
+    const is = (s) => crypto.timingSafeEqual(hash(code), hash(s));
+    if ((saved.oldInvites || []).some(is)) return true;
+    const lately = (times) => times.filter((t) => now - t < 3600000);
+    r.wrong = lately(r.wrong);
+    wrong = lately(wrong);
+    // Past the limit the right code isn't confirmed either. Whoever is signed in doesn't notice.
+    if (r.wrong.length >= WRONG_EACH || wrong.length >= WRONG_ALL) throw httpError(429, 'Too many wrong invite links were tried. Try again in an hour.');
+    if (is(saved.invite)) return true;
+    r.wrong.push(now);
+    wrong.push(now);
+    if (wrong.length === WRONG_ALL) log(`${WRONG_ALL} wrong invite links in an hour: nobody new can sign in for a while`);
+    return false;
+  }
+  const recent = new Map(); // address -> { tries: [times], made: [times], wrong: [times] }
   function signIn(given, code, addr) {
     const now = Date.now();
-    const r = recent.get(addr) || { tries: [], made: [] };
+    const r = recent.get(addr) || { tries: [], made: [], wrong: [] };
     r.tries = [...r.tries.filter((t) => now - t < 15 * 60000), now].slice(-TRIES - 1);
     r.made = r.made.filter((t) => now - t < 24 * 3600000);
     recent.set(addr, r);
@@ -109,7 +125,7 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     if (!NAME.test(name)) throw httpError(400, 'Use 2 to 30 letters or numbers. Spaces, dots and dashes work too.');
     const known = users.find((u) => same(u.name.normalize('NFKC'), name));
     if (known && !known.guest) return { needsToken: true, name: known.name };
-    if (!invited(code)) return { needsInvite: true };
+    if (!invited(code, r, now)) return { needsInvite: true };
     if (known) {
       if (level(known) === 'blocked') throw httpError(403, `${known.name} can't sign in here anymore.`);
       return { token: known.token, name: known.name, isNew: false };
