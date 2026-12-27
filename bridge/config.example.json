@@ -35,14 +35,26 @@
     "freeRamGB": { "mistral-5-nano-heretic": 55, "mistral-5-nano-heretic-images": 58 },
     "lowMemory": {
       "mistral-5-nano-heretic": [
+        { "id": "mistral-5-nano-heretic-ssd-28gb", "freeGB": 39, "engine": "ssdamn" },
+        { "id": "mistral-5-nano-heretic-ssd-20gb", "freeGB": 30, "engine": "ssdamn" },
         { "id": "mistral-5-nano-heretic-36gb", "freeGB": 48 },
         { "id": "mistral-5-nano-heretic-28gb", "freeGB": 39 },
         { "id": "mistral-5-nano-heretic-20gb", "freeGB": 30 }
       ],
       "mistral-5-nano-heretic-images": [
+        { "id": "mistral-5-nano-heretic-images-ssd-28gb", "freeGB": 43, "engine": "ssdamn" },
+        { "id": "mistral-5-nano-heretic-images-ssd-20gb", "freeGB": 34, "engine": "ssdamn" },
         { "id": "mistral-5-nano-heretic-images-28gb", "freeGB": 43 },
         { "id": "mistral-5-nano-heretic-images-20gb", "freeGB": 34 }
       ]
+    },
+    "engines": {
+      "ssdamn": {
+        "name": "SSDamn",
+        "exe": "C:/ssdamn/ssdamn-v0.1.0-windows-x64/bin/ssdamn.exe",
+        "config": "C:/ssdamn/ssdamn_config.json",
+        "cudaPath": "C:/ssdamn/ssdamn-v0.1.0-windows-x64/.venv/Lib/site-packages/nvidia/cu13/bin/x86_64"
+      }
     },
     "exe": "C:/basalt/basalt-v0.11.0-windows-x64/bin/basalt.exe",
     "config": "C:/basalt/basalt_config.json",
