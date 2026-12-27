@@ -100,6 +100,7 @@ module.exports = function createChats(d) {
             Object.assign(m, { state: 'error', error: 'The bridge restarted before this was answered.' });
             changed = true;
           }
+        for (const q of chat.queued || []) if (q.now) { delete q.now; changed = true; } // they wait for you now
         if (changed && !chat.run) await saveNow(chat);
         if (chat.run) {
           // The bridge stopped while this chat was replying or compacting.
@@ -152,6 +153,7 @@ module.exports = function createChats(d) {
     host: c.host || undefined,
     cwd: c.cwd || undefined,
     waiting: c.waiting || 0,
+    queued: (c.queued && c.queued.length) || undefined, // messages still to be sent
     origin: c.origin || undefined, // 'terminal': a Note session started in a terminal
     closed: c.closed || undefined,
   });
@@ -272,6 +274,8 @@ module.exports = function createChats(d) {
     listChanged(chat);
     saveNow(chat);
     log(`Chat "${chat.title || chat.id}": ${kind} ${state}${error ? ` (${error})` : ''}`);
+    // After a Stop or an error the queue waits for you, except for a message you chose to send now.
+    if (chat.queued && (state === 'done' || chat.queued[0].now)) setImmediate(() => sendNext(chat));
   }
 
   const laneOfChat = (chat) => laneOf((chat.run && chat.run.opts && chat.run.opts.model) || '');
@@ -317,6 +321,8 @@ module.exports = function createChats(d) {
     const before = chat.messages.slice(0, chat.messages.indexOf(a));
     const { summary: prev, live } = sendable(before);
     let firstPrompt = 0;
+    a.model = (await d.modelState(opts.model).catch(() => ({}))).id || undefined; // named when a reply has versions
+    if (a.versions) emit(chat, { type: 'answered_by', id: a.id, model: a.model });
     const send = (ev) => {
       switch (ev.type) {
         case 'compacted':
@@ -515,21 +521,32 @@ module.exports = function createChats(d) {
     return chat;
   }
 
-  async function addMessage(chat, body) {
+  // `from`: it comes from the queue (sendNext).
+  async function addMessage(chat, body, from) {
     if (chat.kind !== 'chat') throw httpError(400, 'This is not a model chat.');
-    if (chat.run) throw httpError(409, 'A reply is still running in this chat. Stop it first.');
+    const busy = () => {
+      if (chat.run) throw httpError(409, 'A reply is still running in this chat. Stop it first.');
+    };
+    busy();
     const text = typeof body.content === 'string' ? body.content.slice(0, 500000) : '';
     const userId = newId();
     const attachments = await saveAttachments(chat, userId, body.attachments);
     if (!text.trim() && !attachments.length) throw httpError(400, 'The message is empty.');
     const user = { id: userId, role: 'user', content: text, at: Date.now() };
     if (attachments.length) user.attachments = attachments;
+    busy(); // saving the images took a moment
+    if (from) { from.still(); from.taken(); }
     const a = { id: newId(), role: 'assistant', content: '', reasoning: '', tools: [], at: Date.now() };
     chat.messages.push(user, a);
     if (!chat.title) chat.title = titleFrom(text) || (attachments.length ? attachments[0].name : 'New chat');
     chat.updatedAt = Date.now();
     emit(chat, { type: 'message', message: user });
     emit(chat, { type: 'message', message: a });
+    await startReply(chat, a, body);
+    return { userId: user.id, assistantId: a.id };
+  }
+
+  async function startReply(chat, a, body) {
     const system = typeof body.system === 'string' ? body.system.slice(0, 20000) : undefined;
     chat.lastSystem = system;
     setRun(chat, {
@@ -544,7 +561,176 @@ module.exports = function createChats(d) {
     });
     await saveNow(chat);
     enqueue(chat);
-    return { userId: user.id, assistantId: a.id };
+  }
+
+  // ------------------------------------------------------------- queue --
+  // Messages sent while something runs. Each goes out when the run before it is done (endRun). It
+  // happens here, so the page can be closed. chat.queued: { id, content, attachments, at, error,
+  // now } and the settings it was sent with; the full images and files wait in files/.
+  const MAX_QUEUED = 20;
+  const sendingNext = new Set(); // chat ids
+  const fileOf = (chat, name) => path.join(dirOf(chat.id), 'files', name + '.json');
+  const keep = async (chat, name, list) => {
+    await fsp.mkdir(path.join(dirOf(chat.id), 'files'), { recursive: true });
+    await fsp.writeFile(fileOf(chat, name), JSON.stringify(list));
+  };
+  const kept = (chat, name) => fsp.readFile(fileOf(chat, name), 'utf8').then(JSON.parse);
+  const drop = (chat, name) => fsp.unlink(fileOf(chat, name)).catch(() => {});
+  // What a list of attachments looks like while it waits.
+  const shownOf = (list) =>
+    list.map((a) => ({
+      kind: a.kind === 'video' || a.kind === 'file' ? a.kind : 'image',
+      name: String(a.name || 'file').slice(0, 200),
+      thumb: typeof a.thumb === 'string' && IMAGE_RE.test(a.thumb) && a.thumb.length < 200000 ? a.thumb : '',
+      frames: Array.isArray(a.images) ? a.images.length : undefined,
+    }));
+
+  function queueChanged(chat) {
+    if (chat.queued && !chat.queued.length) delete chat.queued;
+    emit(chat, { type: 'queue', queue: (chat.queued || []).map((q) => ({ ...q })) });
+    listChanged(chat);
+  }
+  function unqueue(chat, q) {
+    const i = (chat.queued || []).indexOf(q);
+    if (i < 0) return false;
+    chat.queued.splice(i, 1);
+    queueChanged(chat);
+    return true;
+  }
+
+  // { content, attachments, … }: adds a message, or sends it if nothing runs any more.
+  // { remove: id }: takes one out and returns it, to edit it. { now: id }: stops what runs and sends it.
+  async function queueMessage(chat, body) {
+    const id = String(body.remove || body.now || '');
+    if (id) {
+      const q = (chat.queued || []).find((x) => x.id === id);
+      if (!q) throw httpError(409, 'That message has already been sent.');
+      if (body.remove) {
+        const attachments = q.attachments ? await kept(chat, 'queued-' + q.id).catch(() => []) : [];
+        if (!unqueue(chat, q)) throw httpError(409, 'That message has already been sent.');
+        if (q.attachments) drop(chat, 'queued-' + q.id);
+        await saveNow(chat);
+        return { ok: true, content: q.content, attachments };
+      }
+      for (const x of chat.queued) delete x.now;
+      chat.queued.splice(chat.queued.indexOf(q), 1);
+      chat.queued.unshift(q);
+      delete q.error;
+      if (chat.run) q.now = true; // endRun sends it
+      queueChanged(chat);
+      if (chat.run) chat.kind === 'code' ? code.stop(chat) : stop(chat);
+      else await sendNext(chat);
+      return { ok: true, error: q.error };
+    }
+    const list = (Array.isArray(body.attachments) ? body.attachments : []).filter((a) => a && typeof a === 'object');
+    const content = typeof body.content === 'string' ? body.content.slice(0, 500000) : '';
+    if (!content.trim() && !list.length) throw httpError(400, 'The message is empty.');
+    if (!chat.run && !sendingNext.has(chat.id)) return { sent: true, ...(await (chat.kind === 'code' ? code.message(chat, body) : addMessage(chat, body))) };
+    if ((chat.queued || []).length >= MAX_QUEUED) throw httpError(409, `Up to ${MAX_QUEUED} messages can wait. Remove one first.`);
+    if (chat.kind === 'code') code.attachments(list); // refuses what it couldn't send later
+    const text = (v, n) => (typeof v === 'string' && v ? v.slice(0, n) : undefined);
+    const q = { id: newId(), content, at: Date.now(), model: text(body.model, 200), allowEdits: body.allowEdits !== false, system: text(body.system, 20000) };
+    if (list.length) {
+      await keep(chat, 'queued-' + q.id, list);
+      q.attachments = shownOf(list);
+    }
+    chat.queued = [...(chat.queued || []), q];
+    queueChanged(chat);
+    if (!chat.run) setImmediate(() => sendNext(chat)); // it ended while the attachments were saved
+    await saveNow(chat);
+    return { queued: q.id };
+  }
+
+  async function sendNext(chat) {
+    const q = chat.queued && chat.queued[0];
+    if (!q || chat.run || sendingNext.has(chat.id) || !chats.has(chat.id)) return;
+    sendingNext.add(chat.id);
+    const from = {
+      still() {
+        if (!(chat.queued || []).includes(q)) throw httpError(409, 'Removed from the queue.');
+      },
+      taken: () => unqueue(chat, q),
+    };
+    try {
+      const attachments = q.attachments ? await kept(chat, 'queued-' + q.id) : undefined;
+      const body = { content: q.content, attachments, model: q.model, allowEdits: q.allowEdits, system: q.system };
+      if (chat.kind === 'code') await code.message(chat, body, from);
+      else await addMessage(chat, body, from);
+      if (q.attachments) drop(chat, 'queued-' + q.id);
+    } catch (e) {
+      delete q.now;
+      // Taken out meanwhile, or something else started first: then it goes out after that.
+      if (!(chat.queued || []).includes(q) || chat.run) return;
+      q.error = e.status ? e.message : friendlyError(e);
+      log(`Chat "${chat.title || chat.id}": a queued message wasn't sent: ${e.message}`);
+      queueChanged(chat);
+    } finally {
+      sendingNext.delete(chat.id);
+    }
+  }
+
+  // --------------------------------------------------------- try again --
+  // The last reply once more. In a chat the earlier answer stays as a version: a.versions has one
+  // entry per version, null for the one on show (a.version), whose text is in the message itself.
+  // A Codepad session goes back to before your message and sends it again.
+  const PARTS = ['content', 'reasoning', 'tools', 'error', 'usage', 'stats', 'ctxEstimate', 'ctxContext', 'model', 'at'];
+  const takeOut = (a) => Object.fromEntries(PARTS.map((k) => [k, a[k]]));
+  function putIn(a, v) {
+    for (const k of PARTS) {
+      if (v[k] === undefined) delete a[k];
+      else a[k] = v[k];
+    }
+  }
+
+  async function retry(chat, body) {
+    const busy = () => {
+      if (chat.run || sendingNext.has(chat.id)) throw httpError(409, 'Something is still running in this chat. Stop it first.');
+    };
+    busy();
+    const talk = chat.messages.filter((m) => m.role === 'user' || m.role === 'assistant');
+    const a = talk[talk.length - 1];
+    const user = talk[talk.length - 2];
+    if (!a || a.role !== 'assistant' || a.archived || !user || user.role !== 'user' || (body.messageId && body.messageId !== a.id)) throw httpError(409, 'Only the last reply can be tried again.');
+    if (chat.kind === 'code') {
+      if (body.version !== undefined) throw httpError(400, 'Codepad sessions keep one version.');
+      if (!rewindable(chat, chat.messages.indexOf(user))) throw httpError(400, 'This one can\'t be tried again: its message was compacted or is a command.');
+      let attachments;
+      if (user.attachments) {
+        attachments = await kept(chat, 'sent-' + user.id).catch(() => null);
+        if (!attachments) throw httpError(409, 'Its attachments aren\'t stored any more. Use Rewind on your message and attach them again.');
+      }
+      await rewind(chat, { messageId: user.id });
+      try {
+        return await code.message(chat, { content: user.content, attachments });
+      } catch (e) {
+        if (chat.rewound && !chat.run) await rewind(chat, { undo: true }).catch(() => {});
+        throw e;
+      }
+    }
+    a.versions = a.versions || [null];
+    a.version = a.version || 0;
+    const show = Number(body.version);
+    if (body.version !== undefined) {
+      if (show === a.version) return { ok: true };
+      if (!a.versions[show]) throw httpError(404, 'That version no longer exists.');
+      a.versions[a.version] = takeOut(a);
+      putIn(a, a.versions[show]);
+      a.versions[show] = null;
+      a.version = show;
+      emit(chat, { type: 'replace', message: a });
+      await saveNow(chat);
+      return { ok: true };
+    }
+    // One that never said anything isn't worth keeping.
+    if ((a.content || '').trim()) {
+      a.versions[a.version] = takeOut(a);
+      a.version = a.versions.push(null) - 1;
+    }
+    putIn(a, { content: '', reasoning: '', tools: [], at: Date.now() });
+    chat.updatedAt = Date.now();
+    emit(chat, { type: 'replace', message: a });
+    await startReply(chat, a, body);
+    return { assistantId: a.id };
   }
 
   function startCompact(chat, body) {
@@ -582,7 +768,7 @@ module.exports = function createChats(d) {
   async function rewind(chat, body) {
     if (chat.origin === 'terminal') throw httpError(400, 'Sessions started in a terminal can\'t be rewound here.');
     const busy = () => {
-      if (chat.run) throw httpError(409, 'Something is still running in this chat. Stop it first.');
+      if (chat.run || sendingNext.has(chat.id)) throw httpError(409, 'Something is still running in this chat. Stop it first.');
     };
     busy();
     if (body.undo) {
@@ -753,7 +939,7 @@ module.exports = function createChats(d) {
         return true;
       }
     }
-    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|stop|compact|stream|permission|mode|model|rewind|aside))?$/.exec(p);
+    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|queue|retry|stop|compact|stream|permission|mode|model|rewind|aside))?$/.exec(p);
     if (!m) return false;
     const chat = getChat(m[1], req.user);
     const action = `${req.method} ${m[2] || ''}`;
@@ -779,6 +965,14 @@ module.exports = function createChats(d) {
         // Larger limit: messages can carry images.
         if (chat.kind === 'code') json(res, 202, await code.message(chat, await readJson(req, 48 * 1024 * 1024)));
         else json(res, 202, await addMessage(chat, await readJson(req, 64 * 1024 * 1024)));
+        return true;
+      case 'POST queue':
+        // A message for when the run in progress is done; or take one out, or send it now.
+        json(res, 202, await queueMessage(chat, await readJson(req, 64 * 1024 * 1024)));
+        return true;
+      case 'POST retry':
+        // The last reply again, or another version of it ({ version: n }).
+        json(res, 202, await retry(chat, await readJson(req)));
         return true;
       case 'POST stop':
         json(res, 200, { stopped: chat.kind === 'code' ? code.stop(chat) : stop(chat) });
@@ -820,6 +1014,12 @@ module.exports = function createChats(d) {
   return {
     init, handle, chats, emit, listChanged, broadcastList, summaryOf, newId, saveNow, saveSoon, setRun, endRun, titleFrom, ownerOf, OWNER,
     setCode: (c) => { code = c; },
+    // The attachments of a session's latest message, in full, for "Try again".
+    async keepSent(chat, id, list) {
+      const dir = path.join(dirOf(chat.id), 'files');
+      for (const f of await fsp.readdir(dir).catch(() => [])) if (f.startsWith('sent-')) await fsp.unlink(path.join(dir, f)).catch(() => {});
+      if (list && list.length) await keep(chat, 'sent-' + id, list);
+    },
     // Sends an event to the devices watching a chat without storing it (live progress).
     live: (chat, ev) => { for (const send of watchers.get(chat.id) || []) send(ev); },
   };

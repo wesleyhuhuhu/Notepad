@@ -507,6 +507,66 @@ dialog .hint-top { font-size: 13.5px; color: var(--muted); margin: -4px 0 18px; 
 .msg.aside .state { margin-top: 7px; font-size: 13px; color: var(--muted); }
 .msg.aside .state.wait { animation: pulse 1.4s ease-in-out infinite; }
 .msg.aside .state.err { color: var(--bad); }
+/* Copy and Try again under a reply, and its earlier versions. With a mouse, older replies show them when you point at them. */
+.acts { display: inline-flex; align-items: center; flex-wrap: wrap; vertical-align: middle; margin: -3px 0; transition: opacity .15s; }
+.acts:first-child, [hidden] + [hidden] + .acts { margin-left: -7px; }
+.act {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 7px; border: 0; border-radius: 7px; background: none; box-shadow: none;
+  color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1.4; transition: color .15s, background .15s;
+}
+.act svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .3s var(--ease); }
+.act:hover:not(:disabled), .act:focus-visible, .act[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
+.act.again:hover svg { transform: rotate(70deg); }
+.act.again:has(+ .more) { padding-right: 4px; }
+.act.more { padding: 2px 5px; margin-left: -1px; }
+.act.more svg { width: 11px; height: 11px; }
+.act.copied { color: var(--ok); }
+.act:disabled { opacity: .4; }
+.vers { display: inline-flex; align-items: center; color: var(--muted); font-size: 12px; }
+.vers .act { padding: 2px 4px; }
+.vers small { font-size: 12px; color: var(--faint); margin-left: 6px; }
+@media (hover: hover) {
+  .acts:not(.last):not(:focus-within) { opacity: 0; }
+  .msg:hover .acts { opacity: 1; }
+}
+
+/* Messages that wait for the reply in progress, above the message box. */
+.queue {
+  max-height: 34vh; overflow-y: auto; margin-bottom: 8px; padding: 4px; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: var(--shadow);
+  transition: opacity .18s, transform .2s var(--ease), display .18s allow-discrete;
+}
+.queue[hidden] { opacity: 0; transform: translateY(6px); }
+@starting-style { .queue:not([hidden]) { opacity: 0; transform: translateY(6px); } }
+.queue .qhead { padding: 5px 10px 3px; color: var(--muted); font-size: 12px; }
+.queue.held .qhead { color: var(--warn); }
+.qitem { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 3px 4px 3px 10px; border-radius: 12px; }
+.qitem + .qitem { border-top: 1px solid var(--border); border-radius: 0 0 12px 12px; }
+.qitem img { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; flex: none; margin-right: 4px; }
+.qitem .qt { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.qitem .qt small { color: var(--muted); font-size: 12px; }
+.qitem .qt small.bad { display: block; color: var(--bad); }
+.qitem button { height: 32px; padding: 0 9px; border-color: transparent; background: none; box-shadow: none; border-radius: 10px; color: var(--muted); flex: none; font-size: 13px; }
+.qitem button.now { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.qitem button:not(.now) { width: 32px; padding: 0; }
+.qitem button svg { width: 16px; height: 16px; }
+.qitem button:hover:not(:disabled) { background: var(--chip); color: var(--text); }
+.qitem button.now:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+
+/* Why something didn't work. It stays until it's closed or the next message goes out. */
+.saying {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 6px 6px 6px 14px; border-radius: 14px; font-size: 13.5px; line-height: 1.45;
+  background: color-mix(in srgb, var(--bad) 9%, var(--panel)); border: 1px solid color-mix(in srgb, var(--bad) 34%, var(--border));
+  transition: opacity .18s, transform .2s var(--ease), display .18s allow-discrete;
+}
+.saying[hidden] { opacity: 0; transform: translateY(6px); }
+@starting-style { .saying:not([hidden]) { opacity: 0; transform: translateY(6px); } }
+.saying span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.saying button { width: 30px; height: 30px; padding: 0; flex: none; border-color: transparent; background: none; box-shadow: none; color: var(--muted); border-radius: 9px; }
+.saying button:hover { background: var(--chip); color: var(--text); }
+.saying button svg { width: 15px; height: 15px; }
+
+#queueBtn { height: 40px; width: 40px; border-radius: 50%; padding: 0; flex: none; }
+#queueBtn svg { width: 19px; height: 19px; }
 #btwBtn { height: 40px; border-radius: 14px; padding: 0 13px; color: var(--accent); white-space: nowrap; }
 #btwBtn svg { width: 16px; height: 16px; }
 
@@ -559,6 +619,14 @@ body.working[data-phase="wait"] .composer .box::before { background: linear-grad
 .composer label .short { display: none; }
 /* Less room (a phone, or the notes panel open beside the chat): shorter, still one row. */
 .composer { container-type: inline-size; }
+@container (max-width: 520px) {
+  /* Writing during a reply: the text gets the whole width, the buttons a row of their own. */
+  .composer .box.busy { flex-wrap: wrap; }
+  .composer .box.busy #input { order: -1; flex: 1 0 100%; }
+  .composer .box.busy #attach { margin-right: auto; }
+  .composer .box.busy #btwBtn { width: auto; padding: 0 13px; }
+  .composer .box.busy #btwBtn span { display: inline; }
+}
 @container (max-width: 480px) {
   .composer .meta { gap: 8px; }
   .composer label .long { display: none; }
@@ -934,6 +1002,7 @@ dialog .row { margin-top: 22px; }
 <div class="modelmenu projmenu" id="projectMenu" role="menu" aria-label="General Chats and projects" hidden></div>
 <div class="modelmenu pickmenu" id="pickMenu" role="menu" hidden></div>
 <div class="modelmenu" id="modelMenu" role="menu" aria-label="Models" hidden></div>
+<div class="modelmenu" id="retryMenu" role="menu" aria-label="Try again with another model" hidden></div>
 
 <div class="layout">
   <aside id="side" aria-label="Chats">
@@ -961,6 +1030,8 @@ dialog .row { margin-top: 22px; }
     <div class="composer">
       <div class="slashpop" id="slashPop" role="listbox" aria-label="Commands" hidden></div>
       <div class="inner livebar gen" id="liveBar" role="status" aria-live="polite" hidden></div>
+      <div class="inner saying" id="saying" role="alert" hidden><span></span><button type="button" title="Close" aria-label="Close"></button></div>
+      <div class="inner queue" id="queue" role="region" aria-label="Queued messages" hidden></div>
       <div class="inner" id="tray"></div>
       <div class="inner box">
         <button id="attach" title="Attach images or a video" aria-label="Attach images or a video">
@@ -969,6 +1040,7 @@ dialog .row { margin-top: 22px; }
         <input type="file" id="fileInput" accept="image/*,video/*" multiple hidden>
         <textarea id="input" rows="1" placeholder="Message your local model…"></textarea>
         <button type="button" id="btwBtn" title="Get a quick answer without interrupting (like /btw)" aria-label="Ask as a side question" hidden></button>
+        <button type="button" id="queueBtn" class="primary" title="Send when this reply is done" aria-label="Send when this reply is done" hidden></button>
         <button id="send" class="primary">Send</button>
       </div>
       <div class="inner meta">
@@ -1442,8 +1514,12 @@ void main(){
       ...opts,
       headers: { Authorization: 'Bearer ' + settings.token, 'Content-Type': 'application/json', ...(opts.headers || {}) },
     });
+  const GONE = 'Could not reach your PC. Is it on, with the bridge running?';
   async function apiJson(path, opts) {
-    const r = await api(path, opts);
+    const r = await api(path, opts).catch((e) => {
+      if (e.name !== 'AbortError') lostPC();
+      throw e.name === 'AbortError' ? e : new Error(GONE);
+    });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'Error ' + r.status);
     return j;
@@ -1455,6 +1531,27 @@ void main(){
   function setStatus(kind, text) {
     problem = true;
     paintChip(kind, text, text);
+  }
+  // The PC can't be reached: say so, and keep trying until it's back. Then catch up with what was missed.
+  let away = false;
+  let tries = 0;
+  let tryTimer = 0;
+  function lostPC(text = 'PC unreachable') {
+    away = true;
+    setStatus('bad', text);
+    if (!tryTimer) tryTimer = setTimeout(() => { tryTimer = 0; refreshStatus(); }, Math.min(3000 * 1.4 ** tries++, 15000));
+    return null;
+  }
+  function backAgain() {
+    clearTimeout(tryTimer);
+    tryTimer = tries = 0;
+    if (!away) return;
+    away = false;
+    if ($('saying').textContent === GONE) tell($('input').value.trim() || pending.length ? 'Your PC is back. Your message hasn\'t been sent yet.' : '');
+    if (!listAbort) { connect(); return; } // it was never reached since the page opened
+    loadProjects();
+    watchList();
+    if (chat) follow(chat.id);
   }
   function paintChip(kind, text, title) {
     $('dot').className = 'dot ' + (kind || '');
@@ -1781,10 +1878,11 @@ void main(){
   async function refreshStatus() {
     if (!settings.bridgeUrl || !settings.token) { setStatus('warn', 'Enter your access token in Settings'); return null; }
     try {
-      const r = await api('/api/status');
+      const r = await api('/api/status', AbortSignal.timeout ? { signal: AbortSignal.timeout(20000) } : {});
       if (r.status === 401) { setStatus('bad', 'Wrong access token'); return null; }
-      if (!r.ok) { setStatus('bad', 'Bridge error ' + r.status); return null; }
+      if (!r.ok) return lostPC('Bridge error ' + r.status);
       status = await r.json();
+      backAgain();
       status.modelServer = status.modelServer || status.lmStudio || { reachable: false, models: [] }; // a bridge from before 2026-12-26
       if (!status.modelServer.reachable) setStatus('warn', 'PC online, no model available');
       else {
@@ -1803,8 +1901,7 @@ void main(){
       if (!status.allowModelEdits) $('allowEdits').checked = false;
       return status;
     } catch {
-      setStatus('bad', 'PC unreachable');
-      return null;
+      return lostPC();
     }
   }
 
@@ -1884,6 +1981,14 @@ void main(){
   const ICON = {
     aside: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5v7a3 3 0 0 0 3 3h12M15 11l4 4-4 4"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>',
+    up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+    pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4.2L16.2 4.6a1.9 1.9 0 0 1 2.7 0l.5.5a1.9 1.9 0 0 1 0 2.7L8.2 19 4 20zM14.5 6.5l3 3"/></svg>',
+    copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4h-8A1.5 1.5 0 0 0 4 5.5v8A1.5 1.5 0 0 0 5.5 15"/></svg>',
+    done: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+    again: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20.5 4.5V11H14"/></svg>',
+    down: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9.5 6 6 6-6"/></svg>',
+    left: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>',
+    right: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg>',
     chats: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.2-.7L4 20l1.6-4.6A7.5 7.5 0 1 1 20 11.5z"/></svg>',
     folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
@@ -2121,7 +2226,7 @@ void main(){
       if (row.key) anim(t, FADE, { duration: 350 }); // the title was just written
       row.key = key;
     }
-    const when = ago(c.updatedAt);
+    const when = ago(c.updatedAt) + (c.queued ? ` · ${c.queued} queued` : '');
     if (sub.textContent !== when) sub.textContent = when;
     return it;
   }
@@ -2147,7 +2252,8 @@ void main(){
     if (i >= 0) chatList[i] = s;
     else chatList.push(s);
     // Tell the user when a reply finishes while this page is in the background.
-    if (before && before.state !== 'idle' && s.state === 'idle' && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    const next = s.queued && s.lastRun && s.lastRun.state === 'done'; // the next message goes out by itself
+    if (before && before.state !== 'idle' && s.state === 'idle' && !next && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
       try {
         new Notification(s.title || "Wesley's Local LLM", { body: s.lastRun && s.lastRun.state === 'error' ? 'Ended with an error' : 'Reply finished', tag: s.id });
       } catch {}
@@ -2235,6 +2341,7 @@ void main(){
         });
       } catch {}
       if (ac.signal.aborted) return;
+      if (!away) refreshStatus(); // is the PC still there?
       await sleep(delay);
       delay = Math.min(delay * 2, 15000);
     }
@@ -2392,6 +2499,33 @@ void main(){
         updateLiveBar();
         updateSend();
         updateMeter();
+        return;
+      }
+      case 'queue':
+        chat.queued = ev.queue.length ? ev.queue : undefined;
+        renderQueue();
+        return;
+      case 'replace': {
+        // The last reply starts over (Try again), or shows another of its versions.
+        const old = byId(ev.message.id);
+        if (!old) return;
+        const was = elOf.get(old);
+        const foot = (el) => el.lastElementChild.getBoundingClientRect().top;
+        const at = was && was.isConnected ? foot(was) : 0;
+        messages[messages.indexOf(old)] = ev.message;
+        const el = msgEl(ev.message, isStreaming(ev.message));
+        if (was) was.replaceWith(el);
+        anim(el, FADE);
+        markRewind();
+        // The buttons under it stay where they were, to go on looking through the versions.
+        if (!page.on && at && ev.message.content) box.scrollTop += foot(el) - at;
+        scrollDown();
+        updateMeter();
+        return;
+      }
+      case 'answered_by': {
+        const m = byId(ev.id);
+        if (m) { m.model = ev.model; repaint(m); }
         return;
       }
       case 'compacted': {
@@ -2805,14 +2939,58 @@ void main(){
     f.link.className = 'thinklink';
     f.link.setAttribute('aria-expanded', 'false');
     f.box.hidden = true;
-    f.el.append(f.text, f.link);
+    f.acts = Object.assign(document.createElement('span'), { className: 'acts' });
+    f.el.append(f.text, f.link, f.acts);
     return f;
+  }
+  // Copy under every finished reply; under the last one also Try again, and its earlier versions.
+  function drawActs(f, m) {
+    const done = !isStreaming(m);
+    const text = done ? replyText(m) : '';
+    const again = done && canRetry(m);
+    const n = done && again && m.versions ? m.versions.length : 0;
+    const more = again && allModels().length > 1;
+    const key = JSON.stringify([!!text, again, more, n, m.version, m.model]);
+    if (f.actKey === key) return;
+    f.actKey = key;
+    f.acts.textContent = '';
+    f.acts.hidden = !text && !again;
+    f.acts.classList.toggle('last', again);
+    const mk = (cls, icon, label, title, fn, to = f.acts) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: 'act ' + cls, innerHTML: icon + label, title });
+      if (!label) b.setAttribute('aria-label', title);
+      b.onclick = () => fn(b);
+      to.append(b);
+      return b;
+    };
+    if (text) mk('', ICON.copy, 'Copy', 'Copy the whole reply', async (b) => {
+      const ok = await copyText(replyText(m));
+      b.innerHTML = (ok ? ICON.done : ICON.copy) + (ok ? 'Copied' : 'Copy failed');
+      b.classList.toggle('copied', ok);
+      clearTimeout(b._reset);
+      b._reset = setTimeout(() => { b.classList.remove('copied'); b.innerHTML = ICON.copy + 'Copy'; }, 1600);
+    });
+    if (again) mk('again', ICON.again, 'Try again', 'Answer the same message again', () => tryAgain(m));
+    if (more) {
+      const b = mk('more', ICON.down, '', 'Try again with another model', () => ($('retryMenu').hidden ? openRetryMenu(b, m) : closeRetryMenu()));
+      b.setAttribute('aria-haspopup', 'menu');
+    }
+    if (n > 1) {
+      const v = Object.assign(document.createElement('span'), { className: 'vers' });
+      const to = (d) => () => showVersion(m, m.version + d);
+      mk('', ICON.left, '', 'Earlier answer', to(-1), v).disabled = m.version === 0;
+      v.append(`${m.version + 1} / ${n}`);
+      mk('', ICON.right, '', 'Later answer', to(1), v).disabled = m.version === n - 1;
+      if (m.model) v.append(Object.assign(document.createElement('small'), { textContent: m.model }));
+      f.acts.append(v);
+    }
   }
   function drawFoot(f, m, text, n, partsOf, streaming) {
     f.text.textContent = text;
     f.text.hidden = !text;
     f.link.hidden = !n;
-    f.el.hidden = !text && !n;
+    drawActs(f, m);
+    f.el.hidden = !text && !n && f.acts.hidden;
     f.link.textContent = n > 1 ? `Thinking (${num(n)})` : 'Thinking';
     f.link.title = m.thoughtsOpen ? 'Hide what the model thought' : 'Show what the model thought';
     f.link.onclick = () => {
@@ -3134,7 +3312,7 @@ void main(){
       scrollDown(true);
       return true;
     } catch (e) {
-      localInfo(/Failed to fetch|NetworkError|Load failed/i.test(e.message) ? 'Could not reach your PC. Is the bridge running?' : e.message);
+      localInfo(e.message);
       return false;
     } finally {
       asking = false;
@@ -3153,6 +3331,13 @@ void main(){
   function updateBtw() {
     const text = $('input').value.trim();
     $('btwBtn').hidden = !(running() && text && (!text.startsWith('/') || /^\/btw\s+\S/i.test(text)) && !pending.length && canAside());
+    const busy = running() && !!(text || pending.length);
+    $('queueBtn').disabled = sending;
+    if ($('queueBtn').hidden !== busy) return;
+    $('queueBtn').hidden = !busy;
+    if (busy) anim($('queueBtn'), [{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'none' }]);
+    document.querySelector('.composer .box').classList.toggle('busy', busy);
+    autosize();
   }
 
   // ------------------------------------------------------------- rewind --
@@ -3167,6 +3352,103 @@ void main(){
       const b = elOf.get(m)?.querySelector('.rewind');
       if (b) b.hidden = !ok || !!m.archived || (isCode() && /^\//.test(m.content || ''));
     }
+    // The buttons under the replies depend on the same things.
+    for (const m of messages) {
+      const el = m.role === 'assistant' && elOf.get(m);
+      const v = el && (el._view || el._code);
+      if (!v) continue;
+      drawActs(v.foot, m);
+      if (!v.foot.acts.hidden) v.foot.el.hidden = false;
+    }
+  }
+
+  // --------------------------------------------------------- try again --
+  const replyText = (m) => (m.blocks ? m.blocks.filter((b) => b.type === 'text').map((b) => b.text.trim()).filter(Boolean).join('\n\n') : splitThink(m.content || '').content.trim());
+  function lastReply(m) {
+    let i = messages.length - 1;
+    while (i >= 0 && messages[i].role !== 'user' && messages[i].role !== 'assistant') i--;
+    return i > 0 && messages[i] === m;
+  }
+  // As in bridge/chats.js (retry): the last reply, unless what it answers was compacted or is a command.
+  function canRetry(m) {
+    if (!chat || inTerminal() || running() || m.archived || !lastReply(m)) return false;
+    for (let i = messages.indexOf(m) - 1; i >= 0; i--) {
+      const x = messages[i];
+      if (x.role === 'user') return !x.archived && !(isCode() && (/^\//.test(x.content || '') || messages.slice(i).some((y) => y.role === 'info' && (y.compacted || /^Conversation compacted/.test(y.content)))));
+      if (x.role === 'assistant') return false;
+    }
+    return false;
+  }
+  let retrying = false;
+  async function tryAgain(m, model) {
+    if (!chat || retrying || running()) return;
+    const id = chat.id;
+    retrying = true;
+    try {
+      if (model && isCode()) {
+        const r = await apiJson(`/api/chats/${id}/model`, { method: 'POST', body: JSON.stringify({ model }) });
+        chat.model = r.model || undefined;
+        refreshStatus();
+        refreshCodeBar();
+        if (r.compacting) return;
+      } else if (model && !(await useModel(model))) return;
+      if (!chat || chat.id !== id) return;
+      await apiJson(`/api/chats/${id}/retry`, { method: 'POST', body: JSON.stringify({ messageId: m.id, ...howToAnswer() }) });
+      tell('');
+      scrollDown(true);
+    } catch (e) {
+      tell(e.message);
+    } finally {
+      retrying = false;
+    }
+  }
+  async function showVersion(m, version) {
+    try {
+      await apiJson(`/api/chats/${chat.id}/retry`, { method: 'POST', body: JSON.stringify({ messageId: m.id, version }) });
+    } catch (e) {
+      tell(e.message);
+    }
+  }
+  let retryBtn = null; // what the menu belongs to
+  function openRetryMenu(btn, m) {
+    const menu = $('retryMenu');
+    retryBtn = btn;
+    menu.textContent = '';
+    for (const x of allModels().filter((x) => x.id !== currentModel())) {
+      const b = Object.assign(document.createElement('button'), { type: 'button' });
+      b.setAttribute('role', 'menuitem');
+      const small = needsCompact(x.id);
+      const mm = Object.assign(document.createElement('span'), { className: 'mm' });
+      mm.append(
+        Object.assign(document.createElement('b'), { textContent: `Try again with ${x.id}` }),
+        Object.assign(document.createElement('small'), {
+          className: small ? 'fit' : '',
+          textContent: small ? 'This chat is too long for it' : x.second ? 'Secondary model, for your chats on this device' : `${x.loaded ? '' : 'Loads first, about 30 seconds. '}All conversations use it from then on`,
+        })
+      );
+      if (small) b.setAttribute('aria-disabled', 'true');
+      b.append(mm);
+      b.onclick = () => { if (!small) { closeRetryMenu(); tryAgain(m, x.id); } };
+      menu.append(b);
+    }
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    placeRetryMenu();
+    menu.querySelector('button')?.focus({ preventScroll: true });
+  }
+  function placeRetryMenu() {
+    const r = retryBtn.getBoundingClientRect();
+    const view = box.getBoundingClientRect();
+    if (!retryBtn.isConnected || r.bottom < view.top || r.top > view.bottom) return closeRetryMenu(); // scrolled away, or gone
+    placeMenu(retryBtn, $('retryMenu'));
+    const h = $('retryMenu').offsetHeight;
+    if (r.bottom + h + 14 > innerHeight) $('retryMenu').style.top = Math.max(8, r.top - h - 6) + 'px';
+  }
+  function closeRetryMenu(focusButton) {
+    if ($('retryMenu').hidden) return;
+    $('retryMenu').hidden = true;
+    retryBtn.setAttribute('aria-expanded', 'false');
+    if (focusButton) retryBtn.focus({ preventScroll: true });
   }
 
   let refilled = null; // what a rewind put in the message box, and the draft it replaced
@@ -3705,13 +3987,26 @@ void main(){
       tray.appendChild(t);
       if (!p.shown) { p.shown = true; anim(t, [{ opacity: 0, transform: 'scale(.85)' }, { opacity: 1, transform: 'none' }]); }
     }
+    updateBtw();
   }
 
   let flashTimer = 0;
+  const boxHint = () => (isCode() ? `Tell ${chat.origin === 'terminal' ? 'Note' : 'Codepad'} what to do…` : 'Message your local model…');
+  // A short remark: in the empty message box, or above it when there's text in it.
   function flashTray(msg) {
+    if ($('input').value) return tell(msg, 6000);
     $('input').placeholder = msg;
     clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => { $('input').placeholder = 'Message your local model…'; }, 4000);
+    flashTimer = setTimeout(() => { $('input').placeholder = boxHint(); }, 4000);
+  }
+  // The line above the message box. Without `ms` it stays until it's closed or a message goes out.
+  let tellTimer = 0;
+  function tell(text, ms) {
+    clearTimeout(tellTimer);
+    $('saying').hidden = !text;
+    if (!text) return; // while it closes it keeps its last words
+    $('saying').firstElementChild.textContent = text;
+    if (ms) tellTimer = setTimeout(() => tell(''), ms);
   }
 
   function visionAvailable() {
@@ -3741,7 +4036,7 @@ void main(){
     if ($('send').dataset.state !== state) {
       $('send').dataset.state = state;
       $('send').innerHTML = {
-        send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+        send: ICON.up,
         sending: '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
         stop: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>',
       }[state];
@@ -3751,6 +4046,7 @@ void main(){
     }
     $('send').disabled = sending && !running();
     updateBtw();
+    renderQueue();
     updateMeter();
   }
 
@@ -3883,24 +4179,13 @@ void main(){
     if (!c.args) send();
   }
 
-  async function send(textOverride, byEnter) {
+  function stopReply() {
+    apiJson(`/api/chats/${chat.id}/stop`, { method: 'POST' }).catch((e) => tell(e.message));
+  }
+
+  // Sends what's in the box. While a reply is running, the message waits for it (the queue).
+  async function send(textOverride) {
     hideSlash();
-    if (running() && typeof textOverride !== 'string' && /^\/(stop|help|mode|btw)\b/i.test($('input').value.trim()) && !pending.length) {
-      // These work while something is running (the Send button is Stop then).
-      const text = $('input').value.trim();
-      if ((await runCommand(text)) === true) { $('input').value = ''; autosize(); }
-      updateBtw();
-      return;
-    }
-    if (running() && byEnter && $('input').value.trim()) {
-      // Typing during a reply and pressing Enter shouldn't stop it: the button beside Stop asks it.
-      if (!$('btwBtn').hidden) anim($('btwBtn'), [{ transform: 'scale(1)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }], { duration: 320 });
-      return;
-    }
-    if (running()) {
-      apiJson(`/api/chats/${chat.id}/stop`, { method: 'POST' }).catch((e) => flashTray(e.message));
-      return;
-    }
     if (sending) return;
     const fromInput = typeof textOverride !== 'string';
     const text = (fromInput ? $('input').value : textOverride).trim();
@@ -3909,7 +4194,7 @@ void main(){
     if (!text && !atts.length) return;
     if (fromInput && !atts.length && text.startsWith('/')) {
       const did = await runCommand(text);
-      if (did === true) { $('input').value = ''; autosize(); }
+      if (did === true) { $('input').value = ''; autosize(); updateBtw(); }
       if (did) return;
     }
     if (!settings.bridgeUrl || !settings.token) { openSettings(); return; }
@@ -3925,43 +4210,110 @@ void main(){
         showChat(c);
         follow(c.id);
       }
-      if (isCode()) {
-        if (!messages.length) $('list').querySelector('.empty')?.remove();
-        await apiJson(`/api/chats/${chat.id}/messages`, {
-          method: 'POST',
-          body: JSON.stringify({
-            content: text,
-            attachments: atts.map((a) => (a.kind === 'file' ? { kind: 'file', name: a.name, data: a.data } : { kind: a.kind, name: a.name, thumb: a.thumb, note: a.note, images: a.images })),
-          }),
-        });
-        askToNotify();
-        return;
-      }
-      await apiJson(`/api/chats/${chat.id}/messages`, {
+      if (isCode() && !messages.length) $('list').querySelector('.empty')?.remove();
+      await apiJson(`/api/chats/${chat.id}/${running() ? 'queue' : 'messages'}`, {
         method: 'POST',
         body: JSON.stringify({
           content: text,
-          attachments: atts.map((a) => ({ kind: a.kind, name: a.name, thumb: a.thumb, note: a.note, images: a.images })),
-          model: plainModel || undefined,
-          allowEdits: $('allowEdits').checked,
-          system: settings.system || undefined,
+          attachments: atts.map((a) => (a.kind === 'file' ? { kind: 'file', name: a.name, data: a.data } : { kind: a.kind, name: a.name, thumb: a.thumb, note: a.note, images: a.images })),
+          ...howToAnswer(),
         }),
       });
+      tell('');
       askToNotify();
     } catch (e) {
-      if (fromInput) { $('input').value = keepText; autosize(); pending = keepPending; renderTray(); }
-      flashTray(/Failed to fetch|NetworkError|Load failed/i.test(e.message) ? 'Could not reach your PC. Is the bridge running?' : e.message);
+      if (fromInput) {
+        // Back in the box, before anything typed meanwhile.
+        $('input').value = [keepText, $('input').value].filter(Boolean).join('\n\n');
+        autosize();
+        pending = [...keepPending, ...pending];
+        renderTray();
+      }
+      tell(e.message);
     } finally {
       sending = false;
       updateSend();
     }
+  }
+  // A chat's reply uses this page's settings; a Codepad session has its own.
+  const howToAnswer = () => (isCode() ? {} : { model: plainModel || undefined, allowEdits: $('allowEdits').checked, system: settings.system || undefined });
+
+  // The messages that wait. They're kept on the PC, which sends each one when the reply before it is done.
+  const queueRows = new Map(); // id -> its row
+  function renderQueue() {
+    const el = $('queue');
+    const list = (chat && chat.queued) || [];
+    el.hidden = !list.length;
+    if (!list.length) { queueRows.clear(); return; }
+    const held = !running() && !list[0].now;
+    el.classList.toggle('held', held);
+    if (!queueRows.size) el.replaceChildren(div('qhead')); // while it closed it kept its last rows
+    const head = el.firstElementChild;
+    const says = held ? 'Not sent, because the reply before didn\'t finish' : list.length > 1 ? `${list.length} messages, sent one after the other` : running() && chat.run.kind === 'compact' ? 'Sent when compacting is done' : 'Sent when this reply is done';
+    if (head.textContent !== says) head.textContent = says;
+    for (const [id, row] of queueRows) if (!list.some((q) => q.id === id)) { row.remove(); queueRows.delete(id); }
+    let n = 0;
+    for (const q of list) {
+      let row = queueRows.get(q.id);
+      const key = JSON.stringify([q.now, q.error]);
+      if (!row || row.dataset.key !== key || !row.isConnected) {
+        const fresh = queueRow(q);
+        fresh.dataset.key = key;
+        if (row && row.isConnected) row.replaceWith(fresh);
+        else if (queueRows.size) anim(fresh, RISE);
+        queueRows.set(q.id, (row = fresh));
+      }
+      const at = el.children[++n];
+      if (at !== row) el.insertBefore(row, at || null); // in the queue's order
+    }
+  }
+  function queueRow(q) {
+    const row = div('qitem');
+    const atts = q.attachments || [];
+    for (const a of atts.slice(0, 3)) if (a.thumb) row.append(Object.assign(document.createElement('img'), { src: a.thumb, alt: a.name }));
+    const t = div('qt');
+    t.textContent = q.content;
+    t.title = q.content;
+    const more = atts.filter((a, i) => !a.thumb || i > 2).map((a) => a.name);
+    if (more.length) t.append(Object.assign(document.createElement('small'), { textContent: `${q.content ? ' · ' : ''}${more.join(', ')}` }));
+    if (q.error) t.append(Object.assign(document.createElement('small'), { className: 'bad', textContent: q.error }));
+    const mk = (cls, html, title, fn) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: cls, innerHTML: html, title });
+      b.disabled = !!q.now;
+      b.onclick = async () => {
+        const id = chat && chat.id;
+        for (const x of row.querySelectorAll('button')) x.disabled = true;
+        try {
+          await fn(id);
+        } catch (e) {
+          tell(e.message);
+          for (const x of row.querySelectorAll('button')) x.disabled = false;
+        }
+      };
+      if (cls !== 'now') b.setAttribute('aria-label', title);
+      row.append(b);
+    };
+    const act = (id, body) => apiJson(`/api/chats/${id}/queue`, { method: 'POST', body: JSON.stringify(body) });
+    row.append(t);
+    mk('now', q.now ? 'Sending…' : 'Send now', 'Stop the reply in progress and send this right away', (id) => act(id, { now: q.id }));
+    mk('', ICON.pen, 'Edit (takes it out of the queue)', async (id) => {
+      const r = await act(id, { remove: q.id });
+      $('input').value = [r.content, $('input').value].filter(Boolean).join('\n\n');
+      pending = [...(r.attachments || []), ...pending];
+      autosize();
+      renderTray();
+      updateBtw();
+      $('input').focus();
+    });
+    mk('', ICON.close, 'Remove', (id) => act(id, { remove: q.id }));
+    return row;
   }
 
   // ------------------------------------------------------ Codepad --
   function updateMode() {
     const code = isCode();
     document.body.classList.toggle('code-mode', code);
-    $('input').placeholder = code ? `Tell ${chat.origin === 'terminal' ? 'Note' : 'Codepad'} what to do…` : 'Message your local model…';
+    $('input').placeholder = boxHint();
     // In a Codepad session the header shows its folder instead of the project menu.
     // The project menu stays available in a session, so you can switch to a project's chats
     // directly; the session's folder is shown next to it (and in the session's own bar).
@@ -4566,12 +4918,16 @@ void main(){
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) {
       e.preventDefault();
-      send(undefined, true);
+      send();
     }
   });
   $('btwBtn').innerHTML = ICON.aside + '<span>Ask aside</span>';
   $('btwBtn').addEventListener('click', askTyped);
-  $('send').addEventListener('click', () => send());
+  $('send').addEventListener('click', () => (running() ? stopReply() : send()));
+  $('queueBtn').innerHTML = ICON.up;
+  $('queueBtn').addEventListener('click', () => send());
+  $('saying').lastElementChild.innerHTML = ICON.close;
+  $('saying').lastElementChild.addEventListener('click', () => tell(''));
   $('btnSettings').addEventListener('click', openSettings);
   $('btnNew').addEventListener('click', () => { newChat(); $('input').focus(); });
   $('btnSide').addEventListener('click', openSide);
@@ -4643,7 +4999,7 @@ void main(){
       button.addEventListener('click', () => (menu.hidden ? open() : close()));
       button.addEventListener('keydown', (e) => { if (menu.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); open(); } });
     }
-    document.addEventListener('pointerdown', (e) => { const b = button || (pick && pick.btn); if (!menu.contains(e.target) && !(b && b.contains(e.target))) close(); });
+    document.addEventListener('pointerdown', (e) => { const b = button || (menu === $('retryMenu') ? retryBtn : pick && pick.btn); if (!menu.contains(e.target) && !(b && b.contains(e.target))) close(); });
     let typed = '', typedAt = 0;
     menu.addEventListener('keydown', (e) => {
       const items = [...menu.querySelectorAll('button')];
@@ -4664,6 +5020,8 @@ void main(){
   }
   wireMenu($('modelBtn'), $('modelMenu'), openModelMenu, closeModelMenu, placeModelMenu);
   wireMenu(null, $('pickMenu'), null, closePick, placePick);
+  wireMenu(null, $('retryMenu'), null, closeRetryMenu, placeRetryMenu);
+  box.addEventListener('scroll', () => { if (!$('retryMenu').hidden) placeRetryMenu(); }, { passive: true });
   for (const sel of document.querySelectorAll('select')) dress(sel);
   document.addEventListener('scroll', (e) => { if (pick && !pick.closing && !$('pickMenu').contains(e.target)) placePick(); }, true);
   for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => { if (pick && d.contains(pick.btn)) closePick(); });
@@ -4713,8 +5071,11 @@ void main(){
     watchList();
     if (chat) follow(chat.id);
   });
+  addEventListener('online', () => { if (settings.token) refreshStatus(); });
 
+  let wanted = ''; // the chat to open once the PC can be reached
   async function connect() {
+    wanted = chatFromHash() || wanted || store.get('chat', '');
     const s = await refreshStatus();
     await loadProjects();
     try {
@@ -4723,7 +5084,8 @@ void main(){
       chatList = [];
     }
     if (s) watchList();
-    const want = chatFromHash() || store.get('chat', '');
+    const want = wanted;
+    if (s) wanted = '';
     if (want && chatList.some((c) => c.id === want)) openChat(want);
     else {
       switchProject(project, { keepChat: true });

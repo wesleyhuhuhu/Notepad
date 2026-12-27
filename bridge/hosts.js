@@ -132,12 +132,14 @@ module.exports = function createHosts(d) {
     return { model: chat.ranOn, why: `This conversation (about ${Math.round(used / 1000)}k tokens) is too long for ${now}, which holds ${Math.round(ctx / 1000)}k, so it stays on ${chat.ranOn}. To switch, pick ${now} in the model menu: the conversation is compacted first.` };
   }
 
-  async function message(chat, body) {
+  // `from`: it comes from the queue (chats.js sendNext).
+  async function message(chat, body, from) {
     const { model, why } = await sessionModel(chat);
     if (chat.run) throw httpError(409, `${agentName(chat)} is still working in this session. Stop it first, or wait.`);
     const text = typeof body.content === 'string' ? body.content.trim().slice(0, 100000) : '';
     const att = attachments(body.attachments);
     if (!text && !att.shown.length) throw httpError(400, 'The message is empty.');
+    if (from) from.still(); // not taken out in the meantime
     // The message's id in Claude Code's own copy of the conversation, to find it again for a rewind.
     const uuid = crypto.randomUUID();
     command(chat.host, {
@@ -155,6 +157,7 @@ module.exports = function createHosts(d) {
       resumeAt: chat.resumeAt || undefined, // after a rewind
       uuid,
     });
+    if (from) from.taken();
     if (why) info(chat, why);
     chat.ranOn = model;
     const user = { id: chats.newId(), role: 'user', content: text, at: Date.now(), uuid };
@@ -165,6 +168,7 @@ module.exports = function createHosts(d) {
     chats.emit(chat, { type: 'message', message: user });
     chats.emit(chat, { type: 'message', message: turn });
     chats.setRun(chat, { kind: 'turn', state: 'running', messageId: turn.id });
+    await chats.keepSent(chat, user.id, att.shown.length ? body.attachments : null).catch((e) => log(`Attachments of ${chat.id} weren't kept: ${e.message}`));
     await chats.saveNow(chat);
     if (chat.origin !== 'terminal') showLoading(chat, turn, model, att.images.length > 0).catch(() => {});
     return { userId: user.id, assistantId: turn.id };
@@ -707,7 +711,7 @@ module.exports = function createHosts(d) {
     run();
   }
 
-  const api = { list, validateNew, adoptExisting, message, stop, permission, setMode, setModel, rewindPoint, aside, end, handle, startLocalHost };
+  const api = { list, validateNew, adoptExisting, attachments, message, stop, permission, setMode, setModel, rewindPoint, aside, end, handle, startLocalHost };
   chats.setCode(api);
   return api;
 };

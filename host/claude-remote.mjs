@@ -526,8 +526,14 @@ function saveUpload(cwd, f) {
   const ext = path.extname(clean);
   const stem = clean.slice(0, clean.length - ext.length);
   let name = clean;
-  for (let i = 1; fs.existsSync(path.join(dir, name)); i++) name = `${stem} (${i})${ext}`;
-  fs.writeFileSync(path.join(dir, name), Buffer.from(String(f.data || ''), 'base64'));
+  const data = Buffer.from(String(f.data || ''), 'base64');
+  for (let i = 1; fs.existsSync(path.join(dir, name)); i++) {
+    // The same file again, e.g. after "Try again": the one that's there will do.
+    const at = path.join(dir, name);
+    if (fs.statSync(at).size === data.length && fs.readFileSync(at).equals(data)) return 'uploads/' + name;
+    name = `${stem} (${i})${ext}`;
+  }
+  fs.writeFileSync(path.join(dir, name), data);
   return 'uploads/' + name;
 }
 
