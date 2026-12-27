@@ -10,7 +10,12 @@ import BackgroundTasks
     private static var hold: UIBackgroundTaskIdentifier = .invalid
     static let check = (Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String])?.first ?? ""
 
-    static func askOnce() { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+    static func askOnce() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["TEST_BRIDGE"] != nil { return } // the system's question would cover the tests
+        #endif
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
     static func finished(id: String, title: String, failed: Bool) { if away { post(id: id, title: title, body: failed ? "Ended with an error" : "Reply finished") } }
     static func waiting(id: String, title: String, agent: String) { if away { post(id: id + ":approve", title: title, body: "\(agent) is waiting for your approval", chat: id) } }
     private static func post(id: String, title: String, body: String, chat: String? = nil) {

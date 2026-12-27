@@ -43,7 +43,7 @@ struct HeaderView: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
-        .background { ZStack { Rectangle().fill(.ultraThinMaterial); C.panel.opacity(0.55) }.ignoresSafeArea(edges: .top) }
+        .background { ZStack { Rectangle().fill(.ultraThinMaterial); C.panel.opacity(0.75) }.ignoresSafeArea(edges: .top) }
         .overlay(alignment: .bottom) { Rectangle().fill(C.border).frame(height: 1) }
         .overlay(alignment: .bottom) { if !store.opening.isEmpty { Sweep() } }
         .zIndex(2)

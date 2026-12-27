@@ -252,7 +252,7 @@ struct CodeBlock: View {
             Rectangle().fill(C.preText.opacity(0.12)).frame(height: 1)
             ScrollView(.horizontal) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(chunks.enumerated()), id: \.offset) { _, c in Text(c).lineSpacing(4).fixedSize() }
+                    ForEach(Array(chunks.enumerated()), id: \.offset) { _, c in c.text.textRenderer(InkRenderer()).lineSpacing(4).fixedSize() }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 13)
             }
@@ -277,29 +277,34 @@ struct CodeBlock: View {
     }
 
     // Pieces of about 60 lines, so a long block doesn't lay out as one huge text.
-    private var chunks: [AttributedString] {
+    private struct Chunk {
+        var parts: [(AttributedString, slant: Bool)] = []
+        mutating func add(_ a: AttributedString, _ slant: Bool) { if parts.last?.slant == slant { parts[parts.count - 1].0 += a } else { parts.append((a, slant)) } }
+        var text: Text { parts.reduce(Text(verbatim: "")) { $0 + ($1.slant ? Text($1.0).customAttribute(SlantMark()) : Text($1.0)) } }
+    }
+    private var chunks: [Chunk] {
         var runs: [Paint]
         if let paint, code.hasPrefix(painted) {
             runs = paint
             if code.count > painted.count { runs.append(Paint(text: String(code.dropFirst(painted.count)), color: 0, style: 0)) }
         } else { runs = [Paint(text: code, color: 0, style: 0)] }
-        var out: [AttributedString] = [], cur = AttributedString(), lines = 0
+        var out: [Chunk] = [], cur = Chunk(), lines = 0
         func add(_ s: Substring, _ r: Paint) {
             var a = AttributedString(s)
-            a.font = .m(13, r.style & 2 != 0 ? 600 : 400, italic: r.style & 1 != 0)
+            a.font = .m(13, r.style & 2 != 0 ? 600 : 400)
             a.foregroundColor = C.code[r.color < C.code.count ? r.color : 0]
-            cur += a
+            cur.add(a, r.style & 1 != 0)
         }
         for r in runs {
             var rest = Substring(r.text)
             while let nl = rest.firstIndex(of: "\n") {
                 lines += 1
-                if lines % 60 == 0 { add(rest[..<nl], r); out.append(cur); cur = AttributedString() } else { add(rest[...nl], r) }
+                if lines % 60 == 0 { add(rest[..<nl], r); out.append(cur); cur = Chunk() } else { add(rest[...nl], r) }
                 rest = rest[rest.index(after: nl)...]
             }
             if !rest.isEmpty { add(rest, r) }
         }
-        if !cur.characters.isEmpty || out.isEmpty { out.append(cur) }
+        if !cur.parts.isEmpty || out.isEmpty { out.append(cur) }
         return out
     }
 }

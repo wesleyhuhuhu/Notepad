@@ -28,7 +28,7 @@ struct Orb: View {
     @State private var clock = OrbClock()
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        TimelineView(.animation(paused: Move.calm)) { t in
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: Move.calm)) { t in
             let _ = clock.step(to: phase, at: t.date)
             Rectangle().fill(.white).colorEffect(ShaderLibrary.orb(
                 .float2(size, size), .float(clock.clock), .float(clock.e), .float(scheme == .light ? 1 : 0),
@@ -75,17 +75,15 @@ struct Aurora: View {
 struct WorkRing: View {
     let phase: Phase
     let radius: CGFloat
+    var glow = false // the soft light around it, drawn behind the box
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
-            if phase == .wait { shape.strokeBorder(C.warn.opacity(0.6), lineWidth: 1.5).transition(.opacity) } else if phase != .idle {
+            if phase == .wait { if !glow { shape.strokeBorder(C.warn.opacity(0.6), lineWidth: 1.5).transition(.opacity) } } else if phase != .idle {
                 TimelineView(.animation(paused: Move.calm)) { t in
                     let a = Angle.degrees((t.date.timeIntervalSinceReferenceDate / 3.2).truncatingRemainder(dividingBy: 1) * 360)
                     let g = AngularGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.5), .init(color: C.accent3, location: 0.66), .init(color: C.accent, location: 0.78), .init(color: C.accent2, location: 0.9), .init(color: .clear, location: 1)], center: .center, angle: a)
-                    ZStack {
-                        shape.strokeBorder(g, lineWidth: 5).blur(radius: 7).opacity(0.55)
-                        shape.strokeBorder(g, lineWidth: 1.6)
-                    }
+                    if glow { shape.stroke(g, lineWidth: 9).blur(radius: 9).opacity(0.7) } else { shape.strokeBorder(g, lineWidth: 1.6) }
                 }
                 .transition(.opacity)
             }

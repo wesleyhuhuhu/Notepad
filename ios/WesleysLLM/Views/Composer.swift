@@ -75,7 +75,7 @@ struct Composer: View {
                 .accessibilityLabel(store.canAttach ? (store.isCode ? "Attach files or images" : "Attach images or a video") : "The selected model can't see images").accessibilityIdentifier("attach")
             ZStack(alignment: .topLeading) {
                 if store.input.isEmpty { Text(hint).font(.g(16)).foregroundStyle(C.faint).lineLimit(store.placeholder == nil ? 1 : 4).minimumScaleFactor(0.85).padding(.horizontal, 4).padding(.vertical, 9).allowsHitTesting(false).id(hint).transition(.opacity).accessibilityHidden(true) }
-                InputText(text: $store.input, focused: $focused, canPaste: store.canAttach) { store.send(byKey: true) } paste: { store.add(image: $0, name: "pasted image") }
+                InputText(store: store, text: store.input, focused: $focused, canPaste: store.canAttach) { store.send(byKey: true) } paste: { store.add(image: $0, name: "pasted image") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if store.showAside {
@@ -92,6 +92,7 @@ struct Composer: View {
         .background(C.panel, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(focused ? C.borderStrong.mixed(C.accent, 0.5) : C.borderStrong))
         .overlay(WorkRing(phase: phase, radius: 26))
+        .background(WorkRing(phase: phase, radius: 26, glow: true))
         .background(RoundedRectangle(cornerRadius: 29, style: .continuous).fill(C.accent.opacity(focused && phase == .idle ? 0.16 : 0)).padding(-3))
         .shadow(color: C.shadow.opacity(0.6), radius: 16, y: 8)
         .animation(Move.snap, value: store.showAside).animation(Move.fade, value: focused)
@@ -203,7 +204,8 @@ struct Commands: View {
 // The message box: grows with its text, takes pasted pictures, and with a keyboard attached sends
 // with Command-Return.
 struct InputText: UIViewRepresentable {
-    @Binding var text: String
+    let store: Store
+    let text: String // only so SwiftUI updates this view when it changes; what counts is store.input
     @Binding var focused: Bool
     let canPaste: Bool
     let submit: () -> Void
@@ -225,7 +227,13 @@ struct InputText: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: InputText
         init(_ p: InputText) { parent = p }
-        func textViewDidChange(_ v: UITextView) { withAnimation(Move.snap) { parent.text = v.text } }
+        func textViewDidChange(_ v: UITextView) {
+            let t = v.text ?? "", h = v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude)).height
+            // Animated only when something around the text changes: its height, or the first letter.
+            if h != height || t.isEmpty != parent.store.input.isEmpty { withAnimation(Move.snap) { parent.store.input = t } } else { parent.store.input = t }
+            height = h
+        }
+        private var height: CGFloat = 0
         func textViewDidBeginEditing(_ v: UITextView) { if !parent.focused { parent.focused = true } }
         func textViewDidEndEditing(_ v: UITextView) { if parent.focused { parent.focused = false } }
     }
@@ -248,7 +256,8 @@ struct InputText: UIViewRepresentable {
     func updateUIView(_ v: Box, context: Context) {
         context.coordinator.parent = self
         v.canPaste = canPaste; v.submit = submit; v.take = paste
-        if v.text != text, v.markedTextRange == nil { v.text = text; v.selectedRange = NSRange(location: (text as NSString).length, length: 0) }
+        let now = store.input // not `text`: that one can be a few letters behind fast typing
+        if v.text != now { v.text = now; v.selectedRange = NSRange(location: (now as NSString).length, length: 0) }
         if focused, !v.isFirstResponder { DispatchQueue.main.async { if v.window != nil { v.becomeFirstResponder() } } } else if !focused, v.isFirstResponder, context.transaction.animation != nil { v.resignFirstResponder() }
     }
     func sizeThatFits(_ p: ProposedViewSize, uiView v: Box, context: Context) -> CGSize? {

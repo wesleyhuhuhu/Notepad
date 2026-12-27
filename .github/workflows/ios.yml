@@ -61,13 +61,16 @@ jobs:
           for i in $(seq 90); do grep -q READY /tmp/rig.log && break; sleep 1; done; tail -3 /tmp/rig.log
           cd ios && set -o pipefail
           xcrun simctl boot '${{ matrix.device }}' || true; xcrun simctl bootstatus '${{ matrix.device }}' | tail -1
-          mkdir -p /tmp/shots; (xcrun simctl io '${{ matrix.device }}' recordVideo --codec=h264 --force /tmp/shots/video.mp4 & echo $! > /tmp/rec.pid) || true
+          mkdir -p /tmp/shots; (xcrun simctl io '${{ matrix.device }}' recordVideo --codec=h264 --force /tmp/video.mp4 > /tmp/rec.log 2>&1 & echo $! > /tmp/rec.pid)
+          for i in $(seq 40); do grep -q "Recording started" /tmp/rec.log && break; sleep 0.25; done; python3 -c "import time;print(time.time())" > /tmp/rec.start
           xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult ${{ matrix.name == 'phone' && '-skip-testing:UITests/PadTests' || '-only-testing:UITests/PadTests' }} test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
       - name: Collect screenshots
         if: always()
         run: |
           kill -INT $(cat /tmp/rec.pid) || true; sleep 4
-          mkdir -p /tmp/shots && xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/shots || true
+          mkdir -p /tmp/shots; grep -hE "FILM [0-9]" /tmp/test.log | sed 's/.*FILM/FILM/' > /tmp/marks || true
+          swiftc -O ios/standin/strip.swift -o /tmp/strip && /tmp/strip /tmp/video.mp4 "$(cat /tmp/rec.start)" /tmp/marks /tmp/shots || true
+          xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/shots || true
           cp /tmp/rig.log /tmp/shots/ || true; grep -vE "^\s*$" /tmp/test.log | tail -400 > /tmp/shots/test.log || true
           cp ~/Library/Logs/DiagnosticReports/WesleysLLM* /tmp/shots/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4

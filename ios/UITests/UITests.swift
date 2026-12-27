@@ -15,11 +15,6 @@ class Base: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment = ["TEST_BRIDGE": "http://127.0.0.1:8899", "TEST_TOKEN": "test-login-only", "TEST_THEME": theme, "TEST_FRESH": "1"].merging(more) { $1 }
         app.launch()
-        addUIInterruptionMonitor(withDescription: "Notifications") { a in
-            let b = a.buttons["Allow"]
-            if b.exists { b.tap(); return true }
-            return false
-        }
     }
     func el(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     func label(_ part: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
@@ -36,10 +31,8 @@ class Base: XCTestCase {
     }
     func tap(_ e: XCUIElement, _ what: String) { if see(e, what) { e.tap() } }
     func pause(_ s: Double = 0.7) { Thread.sleep(forTimeInterval: s) }
-    func allowNotices() {
-        let b = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
-        if b.waitForExistence(timeout: 2) { b.tap(); pause(0.5) }
-    }
+    // Names a moment, so the frames after it can be cut from the screen recording (standin/strip.swift).
+    func film(_ name: String) { print("FILM \(Date().timeIntervalSince1970) \(name)") }
     func say(_ text: String) { tap(el("input"), "message box"); el("input").typeText(text); tap(el("send"), "send") }
     func idle(_ time: TimeInterval = 40) {
         let e = expectation(for: NSPredicate(format: "label == 'Send'"), evaluatedWith: el("send"))
@@ -53,12 +46,12 @@ final class PhoneTests: Base {
         see(label("Model: qwen4-35b"), "the loaded model")
         see(el("greeting"), "the greeting")
         pause(1.2); snap("01 welcome")
-        tap(el("project"), "project button"); see(label("New project…"), "project menu"); pause(); snap("02 project menu")
+        see(el("project"), "project button"); film("project-menu"); el("project").tap(); see(label("New project…"), "project menu"); pause(); snap("02 project menu")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Weather App'")).firstMatch, "Weather App")
         see(label("Explain the forecast page"), "the project's latest chat"); pause(); snap("03 project chat")
         tap(el("model"), "model button"); see(label("small-one"), "model menu"); pause(); snap("04 model menu")
         label("Close menu").tap(); pause()
-        tap(el("chats"), "chats button"); see(el("newChat"), "side list"); pause(); snap("05 side list")
+        see(el("chats"), "chats button"); film("side-list"); el("chats").tap(); see(el("newChat"), "side list"); pause(); snap("05 side list")
         tap(app.buttons["Everyone"], "Everyone"); pause(1.5); snap("06 everyone")
         tap(app.buttons["Mine"], "Mine"); pause()
         app.swipeLeft(); pause(); snap("07 side closed by swipe")
@@ -67,8 +60,8 @@ final class PhoneTests: Base {
     func test2Chat() {
         start(theme: "light")
         see(label("Model: qwen4-35b"), "the loaded model"); pause(1); snap("10 welcome light")
-        say("Please think, then write a rate limiter")
-        allowNotices()
+        say("Please think, then write a rate limiter"); film("sent")
+        see(label("Please think, then write a rate limiter"), "the message as typed")
         pause(1.2); snap("11 thinking"); pause(2.6); snap("12 writing")
         idle(); pause(1.2); snap("13 done")
         app.swipeDown(); pause(); snap("14 scrolled up")
@@ -91,10 +84,9 @@ final class PhoneTests: Base {
         tap(el("pick-Folder"), "Folder"); pause(); snap("31 folders open"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'demo'")).firstMatch, "demo"); pause()
         tap(el("start"), "Start"); see(label("Codepad on"), "session"); pause(1); snap("32 session")
         say("Add a rate limiter")
-        allowNotices()
         pause(2.5); snap("33 working")
         see(el("allow"), "approval card", 30); pause(); snap("34 approval")
-        tap(el("allow"), "Allow"); pause(2); snap("35 allowed")
+        film("allow"); tap(el("allow"), "Allow"); pause(2); snap("35 allowed")
         idle(60); pause(1); snap("36 done")
         app.swipeDown(); app.swipeDown(); pause()
         let step = app.buttons.matching(identifier: "step").allElementsBoundByIndex.first(where: \.isHittable)
@@ -139,7 +131,7 @@ final class PhoneTests: Base {
         see(label("Model: qwen4-35b"), "the loaded model")
         tap(el("chats"), "chats"); tap(el("chat-Rate limiter"), "Rate limiter"); see(label("write a rate limiter"), "the chat"); pause(1); snap("60 chat")
         tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'nano'")).firstMatch, "nano"); see(label("Model switched to nano"), "switch line"); pause(1); snap("61 switched")
-        say("And a short answer"); allowNotices(); pause(1.5); snap("62 loading"); idle(60); pause(); snap("63 answered")
+        say("And a short answer"); pause(1.5); snap("62 loading"); idle(60); pause(); snap("63 answered")
     }
 }
 

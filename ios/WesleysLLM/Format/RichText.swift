@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ChipMark: TextAttribute {}
+struct SlantMark: TextAttribute {} // Geist has no italic, so it's slanted while drawing, as browsers do
 
 // When each part of a growing text arrived, counted in glyphs.
 struct Arrival: Equatable { let from: Int; let at: TimeInterval }
@@ -16,17 +17,24 @@ struct InkRenderer: TextRenderer {
     var displayPadding: EdgeInsets { EdgeInsets(top: 4, leading: 6, bottom: 6, trailing: 14) }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        for line in layout { for run in line where run[ChipMark.self] != nil { chip(run.typographicBounds.rect, in: ctx) } }
+        for line in layout {
+            var box: CGRect? // a chip's padding and text are separate runs
+            for run in line {
+                if run[ChipMark.self] != nil { box = box?.union(run.typographicBounds.rect) ?? run.typographicBounds.rect } else if let b = box { chip(b, in: ctx); box = nil }
+            }
+            if let box { chip(box, in: ctx) }
+        }
         guard let first = arrivals.first?.from else {
-            for line in layout { ctx.draw(line) }
+            for line in layout { whole(line, in: ctx) }
             if caret { drawCaret(layout, in: ctx) }
             return
         }
         var pos = 0
         for line in layout {
             let count = line.reduce(0) { $0 + $1.count }
-            if pos + count <= first { ctx.draw(line); pos += count; continue }
+            if pos + count <= first { whole(line, in: ctx); pos += count; continue }
             for run in line {
+                let ctx = slanted(run, ctx)
                 if pos + run.count <= first { ctx.draw(run); pos += run.count; continue }
                 for glyph in run {
                     let p = progress(pos)
@@ -49,6 +57,15 @@ struct InkRenderer: TextRenderer {
             }
         }
         if caret { drawCaret(layout, in: ctx) }
+    }
+    private func whole(_ line: Text.Layout.Line, in ctx: GraphicsContext) {
+        if line.contains(where: { $0[SlantMark.self] != nil }) { for run in line { slanted(run, ctx).draw(run) } } else { ctx.draw(line) }
+    }
+    private func slanted(_ run: Text.Layout.Run, _ ctx: GraphicsContext) -> GraphicsContext {
+        guard run[SlantMark.self] != nil else { return ctx }
+        var c = ctx
+        c.concatenate(CGAffineTransform(a: 1, b: 0, c: -0.2, d: 1, tx: 0.2 * run.typographicBounds.origin.y, ty: 0))
+        return c
     }
     private func progress(_ i: Int) -> Double {
         var at: TimeInterval?
@@ -92,7 +109,7 @@ struct RichText: View {
                     let now = t.date.timeIntervalSinceReferenceDate
                     text.textRenderer(InkRenderer(arrivals: arrivals.filter { now - $0.at < InkRenderer.time }, now: now, caret: caret))
                 }
-            } else if chips { text.textRenderer(InkRenderer()) } else { text }
+            } else if marked { text.textRenderer(InkRenderer()) } else { text }
         }
         .lineSpacing(spacing)
         .fixedSize(horizontal: false, vertical: true)
@@ -108,7 +125,7 @@ struct RichText: View {
         arrivals = arrivals.filter { now - $0.at < InkRenderer.time && $0.from < n } + [Arrival(from: from, at: now)]
     }
 
-    private var chips: Bool { pieces.contains { if case .text(_, let f, _) = $0 { return f.contains(.code) || f.contains(.kbd) } else { return false } } }
+    private var marked: Bool { pieces.contains { if case .text(_, let f, _) = $0 { return f.contains(.code) || f.contains(.kbd) || f.contains(.italic) } else { return false } } }
     private var length: Int { pieces.reduce(0) { n, p in if case .text(let s, _, _) = p { return n + s.count } else { return n + 1 } } }
 
     private var text: Text {
@@ -132,21 +149,22 @@ struct RichText: View {
         let small = f.contains(.sub) || f.contains(.sup)
         let sz = small ? size * 0.76 : size
         if f.contains(.code) || f.contains(.kbd) {
-            // A thin space on both sides is the chip's padding.
-            var a = AttributedString("\u{2009}\u{2009}" + s + "\u{2009}\u{2009}")
+            // A small space on both sides is the chip's padding; it never ends up on another line.
+            var a = AttributedString(s), pad = AttributedString("\u{a0}")
             a.font = .m(sz * 0.88, bold ? 600 : 400)
+            pad.font = .m(sz * 0.42)
             if let link, let u = URL(string: link) { a.link = u; a.foregroundColor = C.accent }
-            return Text(a).customAttribute(ChipMark())
+            return Text(pad + a + pad).customAttribute(ChipMark())
         }
         var a = AttributedString(s)
-        a.font = .g(sz, bold ? max(650, weight) : weight, italic: f.contains(.italic))
+        a.font = .g(sz, bold ? max(650, weight) : weight)
         if f.contains(.strike) { a.strikethroughStyle = .single }
         if f.contains(.under) { a.underlineStyle = .single }
         if f.contains(.mark) { a.backgroundColor = C.warn.opacity(0.3) }
         if f.contains(.sup) { a.baselineOffset = size * 0.34 }
         if f.contains(.sub) { a.baselineOffset = -size * 0.16 }
         if let link, let u = URL(string: link) { a.link = u; a.foregroundColor = C.accent; a.underlineStyle = .single }
-        return Text(a)
+        return f.contains(.italic) ? Text(a).customAttribute(SlantMark()) : Text(a)
     }
 }
 

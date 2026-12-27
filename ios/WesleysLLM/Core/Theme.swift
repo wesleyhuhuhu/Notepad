@@ -67,7 +67,7 @@ enum Geist {
         min(UIFontMetrics(forTextStyle: .body).scaledValue(for: size), size * 1.4)
     }
 
-    static func ct(_ size: CGFloat, _ weight: CGFloat, mono isMono: Bool, italic: Bool) -> CTFont? {
+    static func ct(_ size: CGFloat, _ weight: CGFloat, mono isMono: Bool) -> CTFont? {
         guard var d = isMono ? mono : sans else { return nil }
         let wght = 0x77676874 as CFNumber // 'wght'
         d = CTFontDescriptorCreateCopyWithVariation(d, wght, weight)
@@ -76,36 +76,31 @@ enum Geist {
             let off = ["liga", "calt"].map { [kCTFontOpenTypeFeatureTag as String: $0, kCTFontOpenTypeFeatureValue as String: 0] as [String: Any] }
             d = CTFontDescriptorCreateCopyWithAttributes(d, [kCTFontFeatureSettingsAttribute as String: off] as CFDictionary)
         }
-        if italic {
-            var slant = CGAffineTransform(a: 1, b: 0, c: 0.21, d: 1, tx: 0, ty: 0) // Geist has no italic; browsers slant it too
-            return CTFontCreateWithFontDescriptor(d, size, &slant)
-        }
         return CTFontCreateWithFontDescriptor(d, size, nil)
     }
 
-    static func font(_ size: CGFloat, _ weight: CGFloat, mono: Bool, italic: Bool) -> Font {
+    static func font(_ size: CGFloat, _ weight: CGFloat, mono: Bool) -> Font {
         let s = scaled(size)
-        let key = "\(s)|\(weight)|\(mono)|\(italic)"
+        let key = "\(s)|\(weight)|\(mono)"
         lock.lock(); defer { lock.unlock() }
         if let f = made[key] { return f }
-        var f: Font
-        if let ct = ct(s, weight, mono: mono, italic: italic) { f = Font(ct) } else {
+        let f: Font
+        if let ct = ct(s, weight, mono: mono) { f = Font(ct) } else {
             f = .system(size: s, weight: weight >= 600 ? .semibold : weight >= 500 ? .medium : .regular, design: mono ? .monospaced : .default)
-            if italic { f = f.italic() }
         }
         made[key] = f
         return f
     }
 
     static func ui(_ size: CGFloat, _ weight: CGFloat = 400, mono: Bool = false) -> UIFont {
-        if let f = ct(scaled(size), weight, mono: mono, italic: false) { return f as UIFont }
+        if let f = ct(scaled(size), weight, mono: mono) { return f as UIFont }
         return mono ? .monospacedSystemFont(ofSize: scaled(size), weight: .regular) : .systemFont(ofSize: scaled(size))
     }
 }
 
 extension Font {
-    static func g(_ size: CGFloat, _ weight: CGFloat = 400, italic: Bool = false) -> Font { Geist.font(size, weight, mono: false, italic: italic) }
-    static func m(_ size: CGFloat, _ weight: CGFloat = 400, italic: Bool = false) -> Font { Geist.font(size, weight, mono: true, italic: italic) }
+    static func g(_ size: CGFloat, _ weight: CGFloat = 400) -> Font { Geist.font(size, weight, mono: false) }
+    static func m(_ size: CGFloat, _ weight: CGFloat = 400) -> Font { Geist.font(size, weight, mono: true) }
 }
 
 // Springs used across the app. With Reduce Motion on, things simply change.
