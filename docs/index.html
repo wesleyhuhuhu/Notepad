@@ -2144,7 +2144,7 @@ void main(){
     try {
       status.users = (await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ id: u.id, codepad: sel.value }) })).users;
       u.codepad = sel.value;
-      $('sPeopleHint').textContent = `${u.name}: ${ACCESS[sel.value][0].toLowerCase()}. ${PEOPLE_HINT}`;
+      $('sPeopleHint').textContent = `${u.name}: ${ACCESS[sel.value][0].replace(/^./, (c) => c.toLowerCase())}. ${PEOPLE_HINT}`;
     } catch (e) {
       sel.value = u.codepad;
       $('sPeopleHint').textContent = `That didn't work: ${e.message}`;
