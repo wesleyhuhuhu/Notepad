@@ -11,9 +11,10 @@
 // something else (website: Settings, Codepad access).
 //
 // People can also sign in with just a name (signIn), on a browser that has opened the owner's invite
-// link. A name is no secret: among those invited, whoever types it is that person. So they can't have "full", and can't take the name of someone with an access token. They
-// have "own" until the owner picks something else, or "off" when new people don't get Codepad.
-// "blocked" keeps a name from signing in.
+// link. The first to use a name has it: typing it again only works on a browser that has been that
+// person, or with their token (linkOf). Anyone else reads that it's in use, as with the names in
+// config.json. There is no password, so they can't have "full". They have "own" until the owner picks
+// something else, or "off" when new people don't get Codepad. "blocked" keeps a name from signing in.
 //
 // Kept in bridge/people.json: access, the projects each person made, and the people with just a name.
 const fs = require('fs');
@@ -113,7 +114,8 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     return false;
   }
   const recent = new Map(); // address -> { tries: [times], made: [times], wrong: [times] }
-  function signIn(given, code, addr) {
+  // keys: the tokens this browser got before, from signing in with a name.
+  function signIn(given, code, addr, keys) {
     const now = Date.now();
     const r = recent.get(addr) || { tries: [], made: [], wrong: [] };
     r.tries = [...r.tries.filter((t) => now - t < 15 * 60000), now].slice(-TRIES - 1);
@@ -124,14 +126,18 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     const name = String(given || '').slice(0, 200).normalize('NFKC').replace(/\s+/g, ' ').trim();
     if (!NAME.test(name)) throw httpError(400, 'Use 2 to 30 letters or numbers. Spaces, dots and dashes work too.');
     const known = users.find((u) => same(u.name.normalize('NFKC'), name));
-    if (known && !known.guest) return { needsToken: true, name: known.name };
-    if (!invited(code, r, now)) return { needsInvite: true };
-    if (known) {
+    // "needsToken": whoever it belongs to can go on with their token.
+    const inUse = () => ({ inUse: true, needsToken: true, name: known.name, error: `“${known.name}” is already in use. Try ${/\s/.test(known.name) ? 'a different name' : 'adding your last name'}.` });
+    if (known && !known.guest) return inUse();
+    const digest = (s) => crypto.createHash('sha256').update(String(s)).digest();
+    if (known && Array.isArray(keys) && keys.slice(0, 10).some((k) => crypto.timingSafeEqual(digest(k), digest(known.token)))) {
       if (level(known) === 'blocked') throw httpError(403, `${known.name} can't sign in here anymore.`);
       return { token: known.token, name: known.name, isNew: false };
     }
-    if (!newNames()) throw httpError(403, `Nobody called ${name} has signed in here before, and new names are turned off right now.`);
-    if (users.filter((u) => u.guest).length >= MAX_GUESTS || r.made.length >= NEW_PER_DAY) throw httpError(429, 'No new names can be added right now. If you have signed in before, use that name.');
+    if (!invited(code, r, now)) return { needsInvite: true };
+    if (known) return inUse();
+    if (!newNames()) throw httpError(403, "New people can't sign in right now.");
+    if (users.filter((u) => u.guest).length >= MAX_GUESTS || r.made.length >= NEW_PER_DAY) throw httpError(429, 'No new names can be added right now. Try again tomorrow.');
     r.made.push(now);
     const id = 'n' + crypto.randomBytes(6).toString('hex');
     saved[id] = { name, since: new Date(now).toISOString() };
@@ -139,6 +145,13 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     addGuest(id);
     log(`${name} signed in for the first time`);
     return { token: users[users.length - 1].token, name, isNew: true };
+  }
+
+  // What signs a browser in as this person: their sign-in link ends in it.
+  function linkOf(id) {
+    const u = users.find((x) => x.id === id);
+    if (!u || !u.guest) throw httpError(404, 'There is no such person.');
+    return u.token;
   }
 
   // By user or by user id. Someone who was removed from config.json has the least.
@@ -166,7 +179,7 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     const u = users.find((x) => x.id === id);
     if (!u) throw httpError(404, 'There is no such person.');
     const levels = u.guest ? GUEST_LEVELS : LEVELS;
-    if (u.guest && l === 'full') throw httpError(400, `${u.name} signs in with just a name, which anyone can type. Full access needs an access token.`);
+    if (u.guest && l === 'full') throw httpError(400, `${u.name} signs in with just a name. Full access needs an access token.`);
     if (!levels.includes(l)) throw httpError(400, `Pick one of: ${levels.join(', ')}.`);
     if (u.id === 'owner' || u.admin) throw httpError(400, `${u.name} is an admin and always has full access.`);
     saved[id] = { ...saved[id], codepad: l };
@@ -183,5 +196,5 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     const m = /^session-([a-z0-9]+)-([\w-]{43})$/.exec(token);
     return m && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(sign('session ' + m[1]))) ? m[1] : null;
   }
-  return { signIn, invite, replaceInvite, newNames, setNewNames, newCodepad, setNewCodepad, level, limited, mayUse, need, made, set, place, sessionToken, sessionOf };
+  return { signIn, linkOf, invite, replaceInvite, newNames, setNewNames, newCodepad, setNewCodepad, level, limited, mayUse, need, made, set, place, sessionToken, sessionOf };
 };

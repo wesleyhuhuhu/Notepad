@@ -2200,7 +2200,7 @@ const server = http.createServer(async (req, res) => {
     // With just a name (people.js). Gives this browser a token of its own to go on with.
     try {
       const body = await readJson(req, 4096);
-      return json(res, 200, people.signIn(body.name, body.invite || '', addr));
+      return json(res, 200, people.signIn(body.name, body.invite || '', addr, body.keys));
     } catch (e) {
       return json(res, e.status || 500, { error: e.message });
     }
@@ -2305,6 +2305,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof body.newNames === 'boolean') people.setNewNames(body.newNames);
         if (typeof body.newCodepad === 'boolean') for (const id of people.setNewCodepad(body.newCodepad)) hosts.accessChanged(id);
         if (body.newInvite === true) people.replaceInvite();
+        if (body.linkOf) return json(res, 200, { key: people.linkOf(String(body.linkOf)) });
         if (body.id) {
           people.set(String(body.id), String(body.codepad || ''));
           hosts.accessChanged(String(body.id));

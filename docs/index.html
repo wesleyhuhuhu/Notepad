@@ -942,7 +942,8 @@ dialog h2 { margin: 0 0 16px; font-size: 19px; font-weight: 650; letter-spacing:
 #sNamesBox label + label { margin-top: 8px; }
 .person { display: flex; align-items: center; gap: 10px; }
 .person .who { flex: 1; min-width: 0; font-size: 14px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.person .pickbox { flex: 0 0 min(200px, 55%); }
+.person .pickbox { flex: 0 0 min(200px, 50%); }
+.person .link { flex: none; padding: 5px 9px; font-size: 12.5px; }
 .person .pick { width: 100%; }
 .field .hint { font-size: 12.5px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
 .field .hint code, dialog code { font-family: var(--mono); font-size: .9em; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
@@ -1053,6 +1054,7 @@ dialog .row { margin-top: 22px; }
     </div>
     <div class="err" id="siError" role="alert"></div>
     <button class="primary" id="siGo">Continue</button>
+    <button type="button" class="ghost other" id="siMine" hidden>This is my name</button>
     <button type="button" class="ghost other" id="siSettings" hidden>Connection settings</button>
   </form>
 </div>
@@ -1243,6 +1245,11 @@ dialog .row { margin-top: 22px; }
       <label for="sInvite">Invite link</label>
       <div class="invite"><input type="text" id="sInvite" readonly><button type="button" id="sCopy">Copy</button><button type="button" id="sNewInvite">Replace</button></div>
       <div class="hint" id="sInviteHint" role="status"></div>
+    </div>
+    <div class="field" id="sMineField" hidden>
+      <label for="sMine">Your sign-in link</label>
+      <div class="invite"><input type="text" id="sMine" readonly><button type="button" id="sMineCopy">Copy</button></div>
+      <div class="hint">Open it on another device to get to your chats there. Keep one somewhere safe too, in case this browser forgets you. Anyone who has it can sign in as you, so don't share it.</div>
     </div>
     <div class="field" id="sPeopleField" hidden>
       <label id="sPeopleLabel">Codepad access</label>
@@ -2039,23 +2046,38 @@ void main(){
   const PEOPLE_HINT = 'Changes apply right away. Giving someone less stops a session of theirs that is working.';
   const myAccess = () => (status && status.user && status.user.codepad) || 'full';
   const INVITE_HINT = 'Whoever opens it signs in with just a name. Only send it to people you trust: with Codepad they can run programs on this PC.';
+  function siteLink(what, value) {
+    const other = settings.bridgeUrl.replace(/\/+$/, '') === DEFAULT_BRIDGE ? '' : `bridge=${encodeURIComponent(settings.bridgeUrl)}&`;
+    return `${location.origin}${location.pathname}#${other}${what}=${value}`;
+  }
   function renderInvite(note) {
     const code = isAdmin() && status.invite;
     $('sInviteField').hidden = !code;
     if (!code) return;
-    const other = settings.bridgeUrl.replace(/\/+$/, '') === DEFAULT_BRIDGE ? '' : `bridge=${encodeURIComponent(settings.bridgeUrl)}&`;
-    $('sInvite').value = `${location.origin}${location.pathname}#${other}invite=${code}`;
+    $('sInvite').value = siteLink('invite', code);
     $('sInviteHint').textContent = note || INVITE_HINT;
   }
-  $('sInvite').addEventListener('focus', () => $('sInvite').select());
-  $('sCopy').addEventListener('click', async () => {
-    const done = await copyText($('sInvite').value);
-    $('sCopy').textContent = done ? 'Copied' : 'Copy';
-    if (!done) $('sInvite').focus();
-    setTimeout(() => { $('sCopy').textContent = 'Copy'; }, 1600);
-  });
+  for (const [field, button] of [['sInvite', 'sCopy'], ['sMine', 'sMineCopy']]) {
+    $(field).addEventListener('focus', () => $(field).select());
+    $(button).addEventListener('click', async () => {
+      const done = await copyText($(field).value);
+      $(button).textContent = done ? 'Copied' : 'Copy';
+      if (!done) $(field).focus();
+      setTimeout(() => { $(button).textContent = 'Copy'; }, 1600);
+    });
+  }
+  // For someone who can't get back in: their name is taken, by themselves.
+  async function giveLink(u) {
+    try {
+      const { key } = await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ linkOf: u.id }) });
+      if (await ask({ title: `${u.name}’s sign-in link`, text: `For when ${u.name} has a new device or got signed out for good. Whoever opens it is signed in as ${u.name}, so only send it to them.`, value: siteLink('token', key), ok: 'Copy' }) === null) return;
+      renderPeople((await copyText(siteLink('token', key))) ? `Copied ${u.name}’s sign-in link.` : "The link couldn't be copied.");
+    } catch (e) {
+      $('sPeopleHint').textContent = `That didn't work: ${e.message}`;
+    }
+  }
   $('sNewInvite').addEventListener('click', async () => {
-    if (!(await ask({ title: 'Replace the invite link?', text: 'The current link stops working. People who are signed in stay signed in, but need the new link to sign in again.', ok: 'Replace' }))) return;
+    if (!(await ask({ title: 'Replace the invite link?', text: 'The current link stops working. People who have signed in before keep their access.', ok: 'Replace' }))) return;
     try {
       status.invite = (await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ newInvite: true }) })).invite;
       renderInvite('This is the new link. The old one no longer works.');
@@ -2086,7 +2108,13 @@ void main(){
       sel.disabled = u.admin;
       sel.title = u.admin ? `${u.name} is an admin, so it's always full access.` : '';
       sel.onchange = () => setAccess(u, sel);
-      row.append(face, Object.assign(document.createElement('span'), { className: 'who', textContent: u.name, title: u.guest ? `${u.name} signs in with just a name` : `${u.name} has an access token` }), dress(sel));
+      row.append(face, Object.assign(document.createElement('span'), { className: 'who', textContent: u.name, title: u.guest ? `${u.name} signs in with just a name` : `${u.name} has an access token` }));
+      if (u.guest) {
+        const link = Object.assign(document.createElement('button'), { type: 'button', className: 'link', textContent: 'Link', title: `${u.name}’s sign-in link, if they can't get back in`, onclick: () => giveLink(u) });
+        link.setAttribute('aria-label', `Sign-in link for ${u.name}`);
+        row.append(link);
+      }
+      row.append(dress(sel));
       return row;
     }));
   }
@@ -2546,7 +2574,7 @@ void main(){
   // ---------------------------------------------------------- sign in --
   // A name is enough (bridge/people.js). The owner, and others with an access token, type that too.
   const signedOut = () => !$('signIn').hidden;
-  const HINT_NAME = '<b>Your name is your login.</b> Next time, type the same name to get back to your chats. Others with an invite can type it too, so leave out anything private.';
+  const HINT_NAME = '<b>Your name is your login.</b> After signing out, type it again in this browser to get back to your chats. On another device, open your sign-in link (you\'ll find it in Settings).';
   const HINT_INVITE = '<b>You need an invite link to sign in.</b> Open the one you were sent, then type your name here.';
   function signInHint() { $('siHint').innerHTML = store.get('invite', '') ? HINT_NAME : HINT_INVITE; }
   function showSignIn(why = '') {
@@ -2570,16 +2598,26 @@ void main(){
     document.body.classList.remove('out');
     anim(document.querySelector('.layout'), FADE, { duration: 380 });
   }
+  // Someone has this name already. If it's theirs, they can go on with their token.
+  let mine = '';
+  function nameInUse(j) {
+    mine = j.name;
+    $('siError').textContent = j.error || `“${j.name}” is already in use. Try adding your last name.`;
+    $('siMine').hidden = false;
+    $('siName').focus();
+    $('siName').setSelectionRange($('siName').value.length, $('siName').value.length); // ready for a last name
+  }
   function askToken(name) {
     $('siTokenField').hidden = false;
-    $('siHint').hidden = true;
+    $('siHint').hidden = $('siMine').hidden = true;
     $('siError').textContent = '';
-    $('siAbout').textContent = `${name} signs in with an access token.`;
+    $('siAbout').textContent = `Welcome back. Enter the access token for ${name}, or paste your sign-in link.`;
     $('siToken').focus();
     anim($('siTokenField'), RISE);
   }
   // Another name after all: back to only the name.
   function askName() {
+    $('siMine').hidden = true;
     if ($('siTokenField').hidden) return;
     $('siTokenField').hidden = true;
     $('siToken').value = '';
@@ -2589,7 +2627,7 @@ void main(){
   const SI_ABOUT = $('siAbout').textContent;
   async function signIn() {
     const name = $('siName').value.trim();
-    let token = $('siTokenField').hidden ? '' : $('siToken').value.trim();
+    let token = $('siTokenField').hidden ? '' : $('siToken').value.trim().replace(/^.*[#&]token=([^&]+).*$/, '$1');
     $('siError').textContent = '';
     $('siGo').disabled = true;
     try {
@@ -2600,11 +2638,11 @@ void main(){
         const r = await go('/api/status', { headers: { Authorization: 'Bearer ' + token } });
         if (!r.ok) throw new Error(r.status === 401 ? 'That access token is wrong.' : (await r.json().catch(() => ({}))).error || 'Error ' + r.status);
       } else {
-        const r = await go('/api/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, invite: store.get('invite', '') }) });
+        const r = await go('/api/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, invite: store.get('invite', ''), keys: store.get('keys', []) }) });
         const j = await r.json().catch(() => ({}));
         if (r.status === 401) throw new Error('Signing in with a name isn\'t available yet.');
         if (!r.ok) throw new Error(j.error || 'Error ' + r.status);
-        if (j.needsToken) return askToken(j.name);
+        if (j.needsToken) return nameInUse(j);
         if (j.needsInvite) {
           const had = store.get('invite', '');
           store.set('invite', '');
@@ -2618,21 +2656,24 @@ void main(){
       store.set('token', token);
       store.set('bridgeUrl', settings.bridgeUrl);
       if (!(await connect())) throw new Error('Can\'t connect right now. Try again in a moment.');
-      if (isNew && status && status.user) tell(`You're signed in as ${status.user.name}. That name is your login: type it next time to get back to your chats.`, 0, true);
+      if (isNew && status && status.user) tell(`You're signed in as ${status.user.name}. For another device, copy your sign-in link in Settings.`, 0, true);
     } catch (e) {
       $('siError').textContent = e.message;
     } finally {
       $('siGo').disabled = false;
     }
   }
-  // Starts the page from scratch, so nothing of this person stays on it. Their chats are on the PC.
+  // Starts the page from scratch. Their chats are on the PC; only what lets this browser sign in with
+  // the same name again is kept.
   function signOut() {
-    for (const k of Object.keys(localStorage)) if (k.startsWith('llm.') && !['llm.bridgeUrl', 'llm.theme', 'llm.invite'].includes(k)) localStorage.removeItem(k);
+    if (/^name-/.test(settings.token)) store.set('keys', [...store.get('keys', []).filter((k) => k !== settings.token), settings.token].slice(-10));
+    for (const k of Object.keys(localStorage)) if (k.startsWith('llm.') && !['llm.bridgeUrl', 'llm.theme', 'llm.invite', 'llm.keys'].includes(k)) localStorage.removeItem(k);
     history.replaceState(null, '', location.pathname + location.search);
     location.reload();
   }
   $('siForm').addEventListener('submit', (e) => { e.preventDefault(); signIn(); });
-  $('siName').addEventListener('input', askName);
+  $('siName').addEventListener('input', () => { if (!$('siMine').hidden) $('siError').textContent = ''; askName(); });
+  $('siMine').onclick = () => askToken(mine);
   $('siSettings').onclick = () => openSettings();
   $('btnOut').onclick = signOut;
   // Signed out in another tab.
@@ -5206,6 +5247,8 @@ void main(){
     const guest = !signedOut() && !!(status && status.user && status.user.guest);
     for (const id of ['sUrl', 'sToken', 'sTest']) (id === 'sTest' ? $(id) : $(id).closest('.field')).hidden = guest;
     $('sResult').textContent = '';
+    $('sMineField').hidden = !guest;
+    $('sMine').value = guest ? siteLink('token', settings.token) : '';
     renderInvite();
     renderPeople();
     $('settings').showModal();
