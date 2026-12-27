@@ -72,6 +72,8 @@ struct Api: Sendable {
             return j
         } catch is CancellationError {
             throw CancellationError()
+        } catch let e as URLError where e.code == .cancelled {
+            throw CancellationError() // the app gave up on it itself; the PC may well be there
         } catch { throw Self.friendly(error) }
     }
 

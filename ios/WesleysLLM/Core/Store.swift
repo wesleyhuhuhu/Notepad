@@ -95,6 +95,8 @@ enum Phase: String { case idle, read, think, write, wait }
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var flashing: Task<Void, Never>?
     @ObservationIgnored private var loadingAgain: Task<Void, Never>?
+    @ObservationIgnored private var lookAgain: Task<Void, Never>? // while the PC can't be reached
+    @ObservationIgnored private var tries = 0
     @ObservationIgnored private var plainSwitch: (chat: String, from: String, to: String)?
     @ObservationIgnored private var refilled: (id: String, text: String, draft: String)?
     @ObservationIgnored private var openingChat = ""
@@ -241,13 +243,19 @@ enum Phase: String { case idle, read, think, write, wait }
         watchList()
         if let chat { follow(chat.id) }
     }
-    func pause() { following?.cancel(); watching?.cancel(); following = nil; watching = nil }
+    func pause() { following?.cancel(); watching?.cancel(); lookAgain?.cancel(); following = nil; watching = nil; lookAgain = nil }
 
     @discardableResult func refreshStatus() async -> Bool {
         guard ready else { problem = ("warn", "Enter your access token in Settings"); return false }
         do {
             let s = Status(try await api.json("/api/status", timeout: 20))
             status = s
+            if tries > 0 {
+                // It's back: catch up right away instead of at the next try.
+                lookAgain?.cancel(); lookAgain = nil; tries = 0
+                if watching != nil { watchList() }
+                if following != nil, let chat { follow(chat.id) }
+            }
             if saying == Api.gone { tell(input.trimmed.isEmpty && pending.isEmpty ? nil : "Your PC is back. Your message hasn't been sent yet.") }
             if s.reachable {
                 problem = nil
@@ -263,6 +271,13 @@ enum Phase: String { case idle, read, think, write, wait }
             return true
         } catch let e as ApiError {
             problem = e.status == 401 ? ("bad", "Wrong access token") : e.unreachable ? ("bad", "PC unreachable") : ("bad", e.status > 0 ? "Bridge error \(e.status)" : e.message)
+            if e.status != 401 {
+                // Keep trying until it's back, also when only this one request got lost.
+                lookAgain?.cancel()
+                let wait = min(3 * pow(1.4, Double(tries)), 15)
+                tries += 1
+                lookAgain = Task { try? await Task.sleep(for: .seconds(wait)); if !Task.isCancelled { await refreshStatus() } }
+            }
         } catch {}
         return false
     }

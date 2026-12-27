@@ -387,7 +387,7 @@ struct Flow: Layout {
         var out: [(Range<Int>, [CGSize], CGFloat, CGFloat)] = [], start = 0, sizes: [CGSize] = [], x: CGFloat = 0, h: CGFloat = 0
         for i in s.indices {
             var z = s[i].sizeThatFits(.unspecified)
-            if z.width > w { z = s[i].sizeThatFits(ProposedViewSize(width: w, height: nil)) }
+            if z.width > w { z = CGSize(width: w, height: s[i].sizeThatFits(ProposedViewSize(width: w, height: nil)).height) } // more than a line: nothing beside it
             if !sizes.isEmpty, x + spacing + z.width > w { out.append((start..<i, sizes, x, h)); start = i; sizes = []; x = 0; h = 0 }
             x += (sizes.isEmpty ? 0 : spacing) + z.width; h = max(h, z.height); sizes.append(z)
         }

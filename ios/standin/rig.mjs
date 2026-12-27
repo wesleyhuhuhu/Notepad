@@ -83,6 +83,8 @@ async function job(c) {
     await seen(90000);
     return end();
   }
+  // One that goes on until it's stopped, or for five minutes.
+  if (c.content.includes('patiently')) { for (let i = 1; i <= 300 && !off(); i++) { await say(`Step ${i} is done. `); await sleep(900); } return end(); }
   await sleep(500);
   if (c.content.includes('short')) { await say('Nothing to change here.'); await seen(21000); return end(); }
   await send(id, { type: 'gen', phase: 'thinking', tokens: 60, tps: 101 });

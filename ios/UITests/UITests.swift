@@ -324,7 +324,7 @@ final class PadTests: Base {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")
         tap(el("chat-Many steps"), "Many steps"); see(label("All 240 parts are done"), "the session"); pause(1)
-        say("Change the limiter"); see(el("live"), "the live line"); pause(1)
+        say("Work patiently"); see(el("live"), "the live line"); pause(1)
         type("Then a short one"); pause(); snap("74 pad writing during a turn"); tap(el("queue"), "the button beside Stop"); see(words("Sent when this reply is done"), "the queue"); pause(); snap("75 pad queue")
         tap(el("sendNow"), "Send now"); see(words("Stopped"), "the first turn was stopped"); see(words("Nothing to change here"), "the answer", 60); idle(); pause(1); snap("76 pad sent now")
         tap(el("again"), "Try again"); pause(1.5); idle(); pause(1); snap("77 pad tried again")
