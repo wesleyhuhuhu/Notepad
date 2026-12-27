@@ -259,8 +259,10 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
 - `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`, `"max-running": 2` (for side questions). Nano (several entries, some with images): `"kv": "fp8"`, 720,896 context, `"vision": "off"` (`"dynamic"` for the ones with images). The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
 - `C:\basalt\start-basalt.ps1` runs it by hand (stop the bridge first). The bridge doesn't use it.
 
-**How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for its models to it on port 8090. A model name the bridge does not know, such as one that has been deleted, gets the default model, and saved sessions set to one follow the default from the next start.
-- the chip at the top of the website shows this chat's model (green once it's loaded). Click or tap it for a menu of every model, with its context size and whether it's loaded; `/model` alone opens the same menu;
+**How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for its models to it on port 8090. A model name the bridge does not know, such as one that has been deleted, gets the model in use.
+- **One model for everything (since 2026-12-27):** Basalt holds one model at a time, so chats and Codepad sessions don't have one each. They all use the model in use: the one picked last, on any device and by anyone. Picking one in the menu loads it right away (`POST /api/model`). It is remembered in `bridge/model-in-use.json` and loaded again after a restart; `"model"` in `config.json` only matters the very first time. The secondary model has its own GPU, so a session or a device's chats can stay on it.
+- a reply that is running when the model is switched finishes first. A Codepad task goes on with the new model from its next step instead of loading the old one back, unless its conversation is too long for the new one: then it stays on its own, and the session says so. Claude Code in a terminal keeps the model it asks for, which is then the one in use;
+- the chip at the top of the website shows the model in use (green once it's loaded). Click or tap it for a menu of every model, with its context size and whether it's loaded; `/model` alone opens the same menu;
 - switches are shown as they happen: a line in the session says which model it was switched to, and while a model loads, the status at the top and the line above the message box say **Loading <model>…**;
 - a conversation too long for the new model (its context minus the room kept for compacting) is compacted on the current model before the switch, in Claude Code sessions and ordinary chats alike. The menu says so beforehand, and if compacting fails or is stopped the model stays as it was. It works even when the new model isn't loaded: the bridge remembers each model's context from the last time it was loaded (`bridge/model-contexts.json`);
 - while Qwen4 is the one in use, the bridge starts Basalt again if it stops. Basalt left running by an earlier bridge is reused.
@@ -302,7 +304,7 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
     | 34 GB limit | 39-44 tok/s | 10 GB |
     | 41 GB limit, picture in a 499k-token conversation | 43-45 tok/s, read in 174 s, 3 of 3 codes and the picture right | 4 GB |
 
-  - **Back to full speed:** it answers text too, so nothing is swapped until 10 minutes (`"imagesMinutes"`) after the last picture; then the full Nano comes back, once nobody has used it for a minute, or between two steps of a long task.
+  - **Back to full speed:** it answers text too and stays loaded for as long as the chat with pictures is the one being used. The full Nano comes back once chats without pictures use it: at the earliest 10 minutes (`"imagesMinutes"`) after the last picture, when nobody has used it for a minute, or between two steps of a long task.
   - Beside a game Nano has images on all the time: that costs 2 GB there and no speed.
 - **Making room:** Basalt only takes RAM that is already free, and apps such as Chrome hold more than they need while there is plenty. So when less than `"freeRamGB"` (in the `"basalt"` block) is free, the bridge first runs `bridge/squeeze-ram.ps1`: other apps' idle memory goes to Windows' compressed store or the page file. Nothing is closed. The PC is short of RAM for up to about 25 s meanwhile, so the heavy part is skipped while CS2 runs. The bridge log says `made room for mistral-5-nano-heretic: 50.6 -> 55.3 GB`.
 - **Beside a game (since 2026-12-26):** the full model leaves too little RAM: with CS2 open, free RAM fell under the 2 GB where Basalt refuses requests (`RAM low`). So while CS2 runs, the bridge loads the same model with a limit on the RAM its experts take; the rest is read from the SSD.
@@ -411,7 +413,7 @@ The RTX 5070 Ti runs the main models in Basalt; the RX 6800 XT (which drives the
 - **Using it:**
   - **Website:** pick `qwen3.8-9b-heretic` in **Model**. Chats on the two models run at the same time; chats on the same model take turns.
   - **Note:** `note setup` (version 0.28.5 or newer) adds a second model, **Lite**; switch with `/model`. Note calls it `note-lite` and never sees the real name.
-  - **Codepad sessions on the website:** pick the model in the session bar, next to the permission mode, or type `/model 9b` (`/model default` goes back). Claude Code fixes its model and context size when it starts, so the switch restarts the session's Claude Code on the new model with your next message and resumes the same conversation. If the conversation is past the point where Claude Code would compact on the new model (its context − ~23k), it's compacted first on the current model, shown as a `/compact` turn, and the switch happens when that finishes. For the 9B that point is ~42k tokens. To know the conversation's real size, each session tags its model calls (an `x-local-llm-chat` header) and the bridge records the size of the last one. `claude-local` in a terminal keeps using the 27B.
+  - **Codepad sessions on the website:** pick the model in the session bar, next to the permission mode, or type `/model 9b` (picking one of Basalt's models goes back). Claude Code fixes its model and context size when it starts, so the switch restarts the session's Claude Code on the new model with your next message and resumes the same conversation. If the conversation is past the point where Claude Code would compact on the new model (its context − ~23k), it's compacted first on the current model, shown as a `/compact` turn, and the switch happens when that finishes. For the 9B that point is ~42k tokens. To know the conversation's real size, each session tags its model calls (an `x-local-llm-chat` header) and the bridge records the size of the last one. `claude-local` in a terminal keeps using the 27B.
   - It can't see images (no vision file).
 - **Measured on the 6800 XT:**
   - **Q6_K vs Q4_K_M** (measured 2026-11-26 with the game closed; the same 9 checks: math, a fact, JSON, a bug, logic, working code, a tool call, a code word hidden in ~20k tokens):
@@ -477,7 +479,7 @@ In `bridge/config.json`, change `"allowedOrigins": ["*"]` to `["https://<your-us
 
 It prints your **public bridge URL** and **access token**. Open the GitHub Pages site, click **Settings**, paste both, and **Test connection**. The browser remembers them. (If `siteUrl` is set, just open the printed one-click link instead.)
 
-Option: `-NoFunnel` keeps it local-only. The model is `"model"` in `bridge/config.json`.
+Option: `-NoFunnel` keeps it local-only. The first model is `"model"` in `bridge/config.json`; after that, the one picked last.
 
 To stop public access entirely: `tailscale funnel --https=443 off`.
 

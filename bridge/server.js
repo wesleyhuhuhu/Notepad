@@ -96,10 +96,12 @@ const { loopWatcher, LOOP_NOTE } = require('./loops');
 // Where requests for `model` go: the second model's llama-server or Basalt.
 // A request to a model (its "model" field says which). Basalt's go through its gate, so a model
 // isn't swapped while it answers; read or drop the reply's body.
-const modelFetch = (route, body, { headers, signal } = {}) =>
-  second.has(body.model)
+const modelFetch = async (route, body, { headers, signal, explicit } = {}) => {
+  if (!explicit) body = { ...body, model: await follow(body.model, () => (route === '/v1/messages' ? anthropicTokens(body) : estimate(body.messages || [], body.tools).tokens) + (body.max_tokens || 0)) };
+  return second.has(body.model)
     ? fetch(second.url + route, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal })
     : basalt.send(route, body, { headers, signal });
+};
 
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -1578,9 +1580,12 @@ function contextOverflow(status, text) {
 async function handleAnthropic(req, res, route) {
   const body = await readJson(req, 64 * 1024 * 1024);
   const known = (await listModels().catch(() => [])).map((m) => m.id);
-  const model = known.includes(body.model) ? body.model : await resolveModel(null);
-  body.model = model;
+  let model = known.includes(body.model) ? body.model : await resolveModel(null);
   body.messages = foldSystemMessages(body.messages);
+  // A website session names the model it was started on. In a terminal it's the user's own choice.
+  const ofSession = !!String(req.headers['x-local-llm-chat'] || '');
+  if (ofSession) model = await follow(model, () => anthropicTokens(body) + (body.max_tokens || 0));
+  body.model = model;
 
   if (route.endsWith('/count_tokens')) {
     // Estimate (there is no exact count endpoint for every model), using the bridge's calibrated ratio.
@@ -1626,7 +1631,7 @@ async function handleAnthropic(req, res, route) {
   });
   let upstream;
   try {
-    upstream = await modelFetch('/v1/messages', body, { headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal });
+    upstream = await modelFetch('/v1/messages', body, { headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal, explicit: !ofSession });
   } catch (e) {
     return json(res, e.status || 502, { type: 'error', error: { type: 'api_error', message: friendlyError(e) } });
   }
@@ -1921,7 +1926,7 @@ async function handleStatus(res, user) {
     ok: true,
     modelServer,
     lmStudio: modelServer, // its name on pages opened before 2026-12-26
-    defaultModel: cfg.model || null,
+    defaultModel: (await resolveModel(null)) || null, // the model in use
     allowModelEdits: cfg.allowModelEdits,
     allowCodeReading: cfg.allowCodeReading,
     autoCompact: cfg.autoCompact,
@@ -1939,12 +1944,44 @@ async function handleStatus(res, user) {
   });
 }
 
-// The model a request gets: the one it asks for, or the default. Chats and sessions can still name
-// a model that has since been removed or replaced: they carry on with the default.
+// One of Basalt's models is loaded at a time, so chats and sessions don't have one each: they all use
+// the one in use, which is the one picked last (also after a restart). "model" in config.json is only
+// the first one ever. The secondary model is different: it has its own GPU, so a chat can stay on it.
+const IN_USE_FILE = path.join(__dirname, 'model-in-use.json');
+let inUse = '';
+try {
+  inUse = JSON.parse(fs.readFileSync(IN_USE_FILE, 'utf8')).model || '';
+} catch {}
+if (!basalt.has(inUse)) inUse = '';
+basalt.onUse = (model) => {
+  if (inUse === model) return;
+  inUse = model;
+  fs.writeFile(IN_USE_FILE, JSON.stringify({ model }), () => {});
+};
+// Picked in the model menu: loads it now, for every conversation.
+async function useModel(model) {
+  if (!basalt.has(model)) throw httpError(400, `Unknown model "${String(model).slice(0, 80)}".`);
+  basalt.use(model);
+  basalt.onUse(model);
+  const ready = await isLoaded(model);
+  if (!ready) prepareModel(model).catch((e) => log(e.message));
+  return { ok: true, model, loading: !ready };
+}
+// A reply or a task that began on another model goes on with the one in use, instead of loading its
+// own again between two steps, unless it is too long for it.
+async function follow(model, tokens) {
+  const now = basalt.current();
+  if (now === model || !basalt.has(model) || !basalt.has(now)) return model;
+  const ctx = await knownContext(now);
+  return !ctx || tokens() <= ctx ? now : model;
+}
+
+// The model a request gets: the one it asks for, or the one in use. Chats and sessions can still name
+// a model that has since been removed or replaced: they carry on with the one in use.
 const retired = new Set();
 async function resolveModel(requested) {
   if (requested && (second.has(requested) || basalt.has(requested))) return requested;
-  const model = (second.has(cfg.model) || basalt.has(cfg.model) ? cfg.model : basalt.id) || undefined;
+  const model = (inUse ? basalt.current() : second.has(cfg.model) || basalt.has(cfg.model) ? cfg.model : basalt.id) || undefined;
   if (requested && !retired.has(requested)) {
     retired.add(requested);
     log(`${String(requested).slice(0, 80)} is not on this PC: using ${model}`);
@@ -2107,7 +2144,7 @@ async function ensureProjectMd(name) {
 }
 const hosts = require('./hosts')({
   log, httpError, readJson, json, openEventStream, chats, projectForFolder, ensureProjectMd, getProjectDir,
-  listModels, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), defaultName: cfg.model || '',
+  listModels, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), useModel, ownGpu: (model) => second.has(model),
 });
 
 const server = http.createServer(async (req, res) => {
@@ -2140,6 +2177,9 @@ const server = http.createServer(async (req, res) => {
     switch (route) {
       case 'GET /api/status':
         return await handleStatus(res, req.user);
+      // The model every chat and session uses, picked in the model menu.
+      case 'POST /api/model':
+        return json(res, 200, await useModel((await readJson(req)).model));
       // The second model (bridge/second-model.js): its state, and loading / unloading it.
       case 'GET /api/second-model':
         return json(res, 200, (await second.status()) || { error: 'No second model is set up.' });
@@ -2229,12 +2269,13 @@ const server = http.createServer(async (req, res) => {
 
 module.exports = { listProjectFiles, readProjectFile, searchProject, getProjectDir, validProjectName, saveProgress, imageSize, foldSystemMessages, fetchPage, privateAddress, htmlToText, chatSetup, summarize, summarizeInPlace, sanitizeHistory, estimate };
 
-// Sessions set to a model that has been removed or replaced follow the default from now on, so the
-// website shows the model they really use.
+// Sessions set to a model that has been removed or replaced follow the one in use from now on, so the
+// website shows the model they really use. So do those set to one of Basalt's before 2026-12-27.
 function forgetRemovedModels() {
   for (const chat of chats.chats.values()) {
-    if (!chat.model || second.has(chat.model) || basalt.has(chat.model)) continue;
-    log(`Session ${chat.id}: ${chat.model} is not on this PC any more, so it uses the default model`);
+    if (!chat.model || second.has(chat.model)) continue;
+    if (basalt.has(chat.model)) chat.ranOn = chat.ranOn || chat.model;
+    else log(`Session ${chat.id}: ${chat.model} is not on this PC any more, so it uses the model in use`);
     chat.model = undefined;
     chats.saveSoon(chat);
   }
@@ -2252,5 +2293,5 @@ if (require.main === module) chats.init().then(forgetRemovedModels).then(() => h
   second.start();
   if (basalt.enabled) log(`Basalt:           ${basalt.ids.join(', ')} at ${basalt.url}`);
   if (gaming.enabled) log(`Low memory:       while ${cfg.gaming.processes.join(', ')} runs, and ${cfg.gaming.backAfterMinutes ?? 10} minutes after`);
-  basalt.start(basalt.has(cfg.model), cfg.model);
+  basalt.start(!!inUse || basalt.has(cfg.model), inUse || cfg.model);
 }));

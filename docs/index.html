@@ -1392,7 +1392,9 @@ void main(){
     theme: store.get('theme', ''),
   };
   let project = store.get('project', '');
-  let plainModel = store.get('model', ''); // the model ordinary chats use ('' = the default), picked in the model menu
+  // Everything uses the model in use (status.defaultModel). Only the secondary model, which has its own
+  // GPU, can be set for this device's ordinary chats.
+  let plainModel = store.get('model', '');
   let projects = [];
   let status = null;
   // Chats live on the PC (bridge/chats). This page shows one and follows its changes live.
@@ -1476,7 +1478,7 @@ void main(){
     const loading = loadingNow();
     const pending = isCode() ? pendingModel() : undefined;
     if (loading) paintChip('warn busy', `Loading ${loading}…`, 'This usually takes 10 to 30 seconds.');
-    else if (pending !== undefined) paintChip('warn busy', `Switching to ${pending || status.defaultModel || 'the default model'}…`, 'The conversation is compacted first, then the model is switched.');
+    else if (pending !== undefined) paintChip('warn busy', `Switching to ${pending || status.defaultModel || 'another model'}…`, 'The conversation is compacted first, then the model is switched.');
     else if (inTerminal()) {
       const loaded = allModels().filter((m) => m.loaded);
       paintChip('ok', loaded.length ? loaded.map((m) => m.id).join(', ') : 'Connected (no model loaded)', 'Loaded models');
@@ -1666,7 +1668,6 @@ void main(){
         Object.assign(document.createElement('b'), { textContent: m.id }),
         Object.assign(document.createElement('small'), {
           textContent: [
-            m.id === status.defaultModel ? 'Default' : '',
             m.second && m.gpu ? `Secondary model on the ${m.gpu}` : '',
             ctx ? `${kTok(ctx)} context` : '',
             loading ? 'loading…' : m.loaded ? 'loaded' : m.loaded === false ? 'not loaded' : '',
@@ -1719,14 +1720,14 @@ void main(){
     if (focusChip) $('modelBtn').focus({ preventScroll: true });
   }
 
-  // Switches this chat to a model. One too long for the new model is compacted first, on the current one.
+  // Switches to a model, for all conversations (the secondary one: only for this device's chats, or this
+  // session). A chat too long for the new model is compacted first, on the current one.
   let plainSwitch = null; // an ordinary chat being compacted for a switch: { chatId, from, to }
   async function pickModel(id) {
     if (id === currentModel()) return;
     const m = modelById(id);
     if (m && m.second === 'off') await toggleSecond('load'); // unloaded by hand: picking it loads it again
-    const value = status && id === status.defaultModel ? '' : id;
-    if (isCode()) return setSessionModel(value);
+    if (isCode()) return setSessionModel(id);
     const from = plainModel;
     const compact = needsCompact(id) && sendable(messages).live.length > 0;
     const used = meterInfo().used;
@@ -1744,12 +1745,32 @@ void main(){
         return;
       }
     }
-    setPlainModel(value);
-    if (!compact && chat && messages.length) localInfo(`Model switched to ${id}. It takes over with your next message${m && m.loaded === false ? '; it has to load first, which adds about 30 seconds' : ''}.`);
+    if (compact) return setPlainModel(id); // compactEnded() does the rest
+    const text = await useModel(id);
+    if (text && chat && messages.length) localInfo(text);
+  }
+  // Makes it the model in use. Returns what to say about it.
+  async function useModel(id) {
+    const m = modelById(id);
+    if (m && m.second) {
+      setPlainModel(id);
+      return `Model switched to ${id}, for your chats on this device.`;
+    }
+    try {
+      const r = await apiJson('/api/model', { method: 'POST', body: JSON.stringify({ model: id }) });
+      if (status) status.defaultModel = id;
+      setPlainModel('');
+      refreshStatus();
+      return `Model switched to ${id}, for all conversations.${r.loading ? " It's loading now, which takes about 30 seconds." : ''}`;
+    } catch (e) {
+      localInfo(`The model wasn't switched: ${e.message}`);
+      return '';
+    }
   }
   function setPlainModel(value) {
     plainModel = value;
-    store.set('model', value);
+    const m = modelById(value);
+    store.set('model', m && m.second ? value : '');
     updateAttach();
     updateMeter();
   }
@@ -1769,9 +1790,9 @@ void main(){
         clearTimeout(loadingTimer);
         if (loadingNow()) loadingTimer = setTimeout(refreshStatus, 3000); // in case the "loaded" event is missed
       }
-      // A model that's no longer on the PC: the default, until it's back.
+      // Only the secondary model stays picked on this device; while a chat is compacted for a switch, the new one.
       const saved = store.get('model', '');
-      plainModel = allModels().some((m) => m.id === saved) ? saved : '';
+      plainModel = plainSwitch ? plainSwitch.to : allModels().some((m) => m.id === saved && m.second) ? saved : '';
       renderUser();
       renderSecond();
       updateAttach();
@@ -3479,7 +3500,7 @@ void main(){
       if (ev.state !== 'done') {
         setPlainModel(from);
         localInfo(`Compacting didn't finish, so the model wasn't switched to ${to}.`);
-      } else localInfo(`Model switched to ${to}. It takes over with your next message.`);
+      } else useModel(to).then((text) => { if (text) localInfo(text); });
     }
     if (!$('compactDlg').open) return;
     if (ev.state === 'done') {
@@ -3706,7 +3727,7 @@ void main(){
     { name: 'compact', args: '[focus]', help: 'Summarize the conversation so far to free up context', where: 'both' },
     { name: 'btw', args: '[question]', help: 'Ask something on the side, without interrupting', where: 'aside' },
     { name: 'mode', args: '[ask|edits|auto|plan]', help: 'Set the session\'s permission mode', where: 'code' },
-    { name: 'model', args: '[name|default]', help: 'Switch this Codepad session\'s model (compacts first if needed)', where: 'codepad' },
+    { name: 'model', args: '[name]', help: 'Switch the model, for all conversations (compacts first if needed)', where: 'codepad' },
     { name: 'new', args: '', help: 'Start a new chat (in a session: a new session)', where: 'both' },
     { name: 'stop', args: '', help: 'Stop the reply or turn in progress', where: 'both' },
     { name: 'help', args: '', help: 'Show these commands', where: 'both' },
@@ -3756,7 +3777,7 @@ void main(){
           return true;
         }
         const want = arg.toLowerCase();
-        let hits = want === 'default' ? [''] : ids.filter((id) => id.toLowerCase() === want).concat(ids.filter((id) => id.toLowerCase() !== want && id.toLowerCase().includes(want)));
+        let hits = ids.filter((id) => id.toLowerCase() === want).concat(ids.filter((id) => id.toLowerCase() !== want && id.toLowerCase().includes(want)));
         if (!hits.length) { localInfo(`No model matches "${arg}". Models: ${ids.join(', ')}`); return true; }
         if (hits.length > 1 && hits[0].toLowerCase() !== want) {
           // "heretic" fits the big model and the small one on the other card: the big one is meant.
@@ -3994,11 +4015,8 @@ void main(){
     const sel = document.createElement('select');
     sel.className = 'modelsel';
     sel.setAttribute('aria-label', 'Model');
-    const cur = chat.model || '';
-    const def = status && status.defaultModel;
-    sel.appendChild(new Option(def ? `Default (${def})` : 'Default model', '', !cur, !cur));
+    const cur = chat.model || (status && status.defaultModel) || '';
     const models = sessionModels();
-    sel.options[0].dataset.sub = 'Follows the default if it changes';
     for (const m of models) {
       const o = new Option(m.id, m.id, m.id === cur, m.id === cur);
       const ctx = m.context || m.maxContext;
@@ -4009,8 +4027,8 @@ void main(){
     const pending = pendingModel();
     if (pending !== undefined) {
       sel.disabled = true;
-      sel.title = `Compacting, then switching to ${pending || 'the default model'}…`;
-    } else sel.title = "This session's model. Switching restarts Codepad on it with your next message and keeps the conversation; if the conversation is too long for it, it's compacted first.";
+      sel.title = `Compacting, then switching to ${pending || 'another model'}…`;
+    } else sel.title = "The model in use, for all conversations. Switching restarts Codepad on it with your next message and keeps the conversation; if the conversation is too long for it, it's compacted first.";
     sel.onchange = () => setSessionModel(sel.value);
     return dress(sel);
   }
@@ -4021,13 +4039,16 @@ void main(){
   }
   async function setSessionModel(model) {
     if (!isCode() || chat.origin === 'terminal') return;
-    if ((chat.model || '') === model) { localInfo(`This session is already set to ${model || 'the default model'}.`); return; }
+    if (currentModel() === model) { localInfo(`${model} is already in use.`); return; }
     if (running()) { localInfo('Wait for Codepad to finish (or stop it), then switch models.'); refreshCodeBar(); return; }
     const before = chat.model;
     try {
       const r = await apiJson(`/api/chats/${chat.id}/model`, { method: 'POST', body: JSON.stringify({ model }) });
       // The bridge adds a line about it to the conversation, on every device.
-      if (!r.compacting) chat.model = model || undefined;
+      if (!r.compacting) {
+        chat.model = r.model || undefined;
+        refreshStatus();
+      }
     } catch (e) {
       chat.model = before;
       localInfo(`The model wasn't switched: ${e.message}`);

@@ -32,8 +32,9 @@
 // A model whose image encoder takes too much RAM to keep around can load it only when needed:
 //   "imageSettings": { "mistral-5-nano-heretic": [{ "id": "mistral-5-nano-heretic-images-ssd-41gb", "freeGB": 52, "engine": "ssdamn" }, ...] }
 // A request with pictures in it (also earlier in the conversation, or in one being compacted) loads
-// the first of these that fits. It answers text too, so nothing is swapped back until "imagesMinutes"
-// (10) after the last picture. Low-memory settings that take pictures say "images": true.
+// the first of these that fits. It answers text too and stays loaded: the model itself comes back once
+// requests without pictures use it, at the earliest "imagesMinutes" (10) after the last picture.
+// Low-memory settings that take pictures say "images": true.
 //
 // Every request goes through send(), a gate with one rule: the model is only swapped when no reply
 // is running, and requests that come in meanwhile wait for the swap. So a swap never cuts off a
@@ -46,7 +47,7 @@ const { spawn, execFile } = require('child_process');
 const { hasImages } = require('./images');
 
 const OFF = {
-  enabled: false, id: '', ids: [], url: '', has: () => false, parallel: () => false, models: async () => [], context: async () => null,
+  enabled: false, id: '', ids: [], url: '', current: () => '', use() {}, ready: async () => false, has: () => false, parallel: () => false, models: async () => [], context: async () => null,
   status: async () => null, ensureReady: async () => { throw new Error('No model is set up: see "basalt" in bridge/config.example.json.'); },
   send: async () => { throw new Error('No model is set up: see "basalt" in bridge/config.example.json.'); }, start() {},
 };
@@ -96,7 +97,12 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   let engine = 'basalt'; // which build it is, or was
   let health = null; // last /health answer, null if it didn't answer
   let wanted = false;
-  let target = c.id; // the model the last request was for
+  let target = c.id; // the model in use: the one picked last, or the last request was for
+  function aim(id) {
+    if (target === id) return;
+    target = id;
+    api.onUse(id);
+  }
   let running = 0; // replies in progress
   let swap = null; // the load or swap in progress (a promise); requests wait for it
   let swapId = '';
@@ -113,10 +119,12 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     for (const e of Object.values(engines)) e.exits = 0;
   }
   // Pictures: which model had them last, and whether what is loaded was loaded for them.
-  const pictures = {}; // id -> { at, running }, waiting ones included
+  const pictures = {}; // id -> { at, running, text }: the last one, how many run or wait, the first request without any since
   let forImages = false;
   const imagesMs = (c.imagesMinutes === undefined ? 10 : Math.max(0, Number(c.imagesMinutes) || 0)) * 60000;
   const picturing = (id) => !!pictures[id] && (pictures[id].running > 0 || Date.now() - pictures[id].at < imagesMs);
+  // Long tasks never pause: after that long without a picture the model itself comes back between two steps.
+  const textOnly = (id) => !!pictures[id] && pictures[id].text > 0 && Date.now() - pictures[id].text >= imagesMs;
   let lastError = '';
   let quickExits = 0;
   let pausedUntil = 0;
@@ -153,12 +161,12 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   }
   // Can this request be answered by what is loaded? Beside a game a model with low-memory settings
   // has to be in one of them. Afterwards either will do: settle() brings the full one back. One that
-  // was loaded for pictures answers text too, until the last picture is a while ago.
+  // was loaded for pictures answers text too.
   function fits(h, id, images = false) {
     const alias = aliasIn(h);
     if (!alias || baseOf[alias] !== id) return false;
     if (images && pics[id] && !seeing.has(alias)) return false;
-    if (!tiers[id] || !gaming.active()) return images || !forImages || picturing(id);
+    if (!tiers[id] || !gaming.active()) return images || !forImages || picturing(id) || !textOnly(id);
     const list = [...settings(id, images), ...(picturing(id) ? settings(id, true) : [])];
     return !list.length || list.some((x) => x.id === alias);
   }
@@ -426,8 +434,13 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
 
   // Waits until `id` can answer, then counts one reply as running until leave() is called. Nothing between the check and the count can wait, so no swap can slip in.
   async function enter(id, onLoading, images = false) {
-    if (!images || !pics[id]) return admit(id, onLoading, false);
-    const seen = (pictures[id] = pictures[id] || { at: 0, running: 0 });
+    if (!images || !pics[id]) {
+      const p = pictures[id];
+      if (p && !p.running && !p.text) p.text = Date.now();
+      return admit(id, onLoading, false);
+    }
+    const seen = (pictures[id] = pictures[id] || { at: 0, running: 0, text: 0 });
+    seen.text = 0;
     const over = () => {
       seen.running--;
       seen.at = Date.now();
@@ -452,7 +465,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       }
       const h = await probe();
       if (swap) continue;
-      target = id;
+      aim(id);
       if (fits(h, id, images)) {
         alias = aliasIn(h);
         break;
@@ -490,8 +503,8 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   }
 
   // A game started: swap to low memory now, not at the next request, so the game gets the RAM.
-  // It is over, or the last picture is a while ago: the full model again, once nobody has used it
-  // for a minute.
+  // It is over, or requests without pictures use the model again: the full one, once nobody has used
+  // it for a minute.
   let settling = false;
   async function settle() {
     if (settling || swap || !health) return;
@@ -503,7 +516,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       if (!id || (!tiers[id] && !pics[id]) || swap) return;
       const quiet = !running && Date.now() - lastUse > (Number(c.quietMs) || 60000);
       const low = !!tiers[id] && gaming.active();
-      const swapNeeded = low ? !fits(h, id) : alias !== id && quiet && !picturing(id);
+      const swapNeeded = low ? !fits(h, id) : alias !== id && quiet && !picturing(id) && !(forImages && pictures[id] && !pictures[id].text);
       if (!swapNeeded) return;
       log(low ? `Basalt: ${id} gives memory back (${gaming.reason()})` : `Basalt: ${id} goes back to full speed`);
       forced = !low;
@@ -541,7 +554,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     const h = await probe();
     if (swap) return;
     if (h) {
-      target = baseOf[aliasIn(h)] || target; // the one to load again if Basalt stops
+      if (baseOf[aliasIn(h)]) aim(baseOf[aliasIn(h)]); // loaded by something else, or the one to load again if Basalt stops
       return;
     }
     log('Basalt is not answering: starting it again.');
@@ -683,9 +696,16 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
         return new Response(watched(r.body, id, pass, signal), { status: r.status, headers: r.headers });
       }
     },
+    // The model in use. use() makes it another one; the next request, or ensureReady, loads it.
+    current: () => target,
+    use(id) {
+      if (ids.includes(id)) aim(id);
+    },
+    onUse() {}, // set by the bridge: another model is in use (id)
     onSwap() {}, // set by the bridge: a swap nobody asked for began (id, promise)
-    // At bridge start: load Basalt if it's the default model (or adopt one already running).
+    // At bridge start: load the model that was in use (or adopt one already running).
     start(isDefault, defaultId = c.id) {
+      if (isDefault && ids.includes(defaultId)) target = defaultId;
       gaming.start((on) => {
         if (!on) fresh();
         settle();
