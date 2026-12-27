@@ -1522,13 +1522,32 @@ void main(){
     if (location.hash.length <= 1) return false;
     const p = new URLSearchParams(location.hash.slice(1));
     if (!p.get('bridge') && !p.get('token') && !p.get('invite')) return false;
-    if (p.get('invite')) store.set('invite', p.get('invite'));
-    if (p.get('bridge')) store.set('bridgeUrl', p.get('bridge'));
-    if (p.get('token')) store.set('token', p.get('token'));
     history.replaceState(null, '', location.pathname + location.search);
+    const real = (u) => { const b = String(u || '').trim().replace(/\/+$/, ''); return !b || OLD_BRIDGES.includes(b) ? DEFAULT_BRIDGE : b; };
+    const now = real(store.get('bridgeUrl', '')), to = p.get('bridge') ? real(p.get('bridge')) : now;
+    const take = () => {
+      // What signs you in here is never sent to another bridge.
+      if (to !== now) { store.set('bridgeUrl', to); store.set('token', ''); store.set('invite', ''); }
+      if (p.get('invite')) store.set('invite', p.get('invite'));
+      if (p.get('token')) store.set('token', p.get('token'));
+    };
+    if (to !== now && to !== DEFAULT_BRIDGE) {
+      elsewhere = { to, take }; // asked about first (goElsewhere)
+      return false;
+    }
+    take();
     return true;
   }
+  let elsewhere = null;
   consumeHash();
+  // A link to someone else's bridge looks like this site, but everything typed goes to them.
+  async function goElsewhere() {
+    const { to, take } = elsewhere;
+    elsewhere = null;
+    if (!(await ask({ title: 'Connect to a different PC?', text: `This link leads to ${to} instead of the PC this page is set up for. Everything you type would go there. Only go on if you know whose it is.`, ok: 'Connect', danger: true }))) return;
+    take();
+    location.reload();
+  }
 
   let settings = {
     bridgeUrl: (() => {
@@ -1565,7 +1584,9 @@ void main(){
   };
 
   window.addEventListener('hashchange', () => {
-    if (consumeHash()) {
+    const taken = consumeHash();
+    if (elsewhere) return void goElsewhere();
+    if (taken) {
       settings.bridgeUrl = store.get('bridgeUrl', '') || settings.bridgeUrl;
       settings.token = store.get('token', '');
       signInHint();
@@ -2638,7 +2659,7 @@ void main(){
         const r = await go('/api/status', { headers: { Authorization: 'Bearer ' + token } });
         if (!r.ok) throw new Error(r.status === 401 ? 'That access token is wrong.' : (await r.json().catch(() => ({}))).error || 'Error ' + r.status);
       } else {
-        const r = await go('/api/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, invite: store.get('invite', ''), keys: store.get('keys', []) }) });
+        const r = await go('/api/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, invite: store.get('invite', ''), keys: store.get('keys', []).filter((k) => k.at === base()).map((k) => k.key) }) });
         const j = await r.json().catch(() => ({}));
         if (r.status === 401) throw new Error('Signing in with a name isn\'t available yet.');
         if (!r.ok) throw new Error(j.error || 'Error ' + r.status);
@@ -2666,7 +2687,7 @@ void main(){
   // Starts the page from scratch. Their chats are on the PC; only what lets this browser sign in with
   // the same name again is kept.
   function signOut() {
-    if (/^name-/.test(settings.token)) store.set('keys', [...store.get('keys', []).filter((k) => k !== settings.token), settings.token].slice(-10));
+    if (/^name-/.test(settings.token)) store.set('keys', [...store.get('keys', []).filter((k) => k.key !== settings.token), { key: settings.token, at: base() }].slice(-10));
     for (const k of Object.keys(localStorage)) if (k.startsWith('llm.') && !['llm.bridgeUrl', 'llm.theme', 'llm.invite', 'llm.keys'].includes(k)) localStorage.removeItem(k);
     history.replaceState(null, '', location.pathname + location.search);
     location.reload();
@@ -5490,7 +5511,7 @@ void main(){
 
   render();
   updateMdControls();
-  connect();
+  if (elsewhere) goElsewhere().then(connect); else connect();
 })();
 </script>
 </body>
