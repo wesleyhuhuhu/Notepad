@@ -247,10 +247,11 @@ struct InputText: UIViewRepresentable {
             return true
         }
         #endif
-        // Whether both sides agreed on last that the keyboard is open, for the same reason as `known`.
-        var isOpen = false
-        func textViewDidBeginEditing(_ v: UITextView) { isOpen = true; if !parent.focused { parent.focused = true } }
-        func textViewDidEndEditing(_ v: UITextView) { isOpen = false; if parent.focused { parent.focused = false } }
+        // What the last update asked for. `focused` can be a moment old too, so only a change in it counts:
+        // an old value must not close a keyboard that just opened, or open one that just closed.
+        var asked = false
+        func textViewDidBeginEditing(_ v: UITextView) { parent.focused = true }
+        func textViewDidEndEditing(_ v: UITextView) { parent.focused = false }
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> Box {
@@ -274,9 +275,10 @@ struct InputText: UIViewRepresentable {
         let now = store.input // not `text`: that one can be a few letters behind fast typing
         if now != context.coordinator.known { context.coordinator.known = now; v.text = now; v.selectedRange = NSRange(location: (now as NSString).length, length: 0) }
         let c = context.coordinator
-        guard focused != c.isOpen else { return }
-        c.isOpen = focused
-        if focused { DispatchQueue.main.async { if !v.isFirstResponder, v.window == nil || !v.becomeFirstResponder() { c.isOpen = false; c.parent.focused = false } } } else if v.isFirstResponder { v.resignFirstResponder() }
+        guard focused != c.asked else { return }
+        c.asked = focused
+        // Nothing in the app closes the keyboard through `focused`; UIKit does that and reports it.
+        if focused { DispatchQueue.main.async { if !v.isFirstResponder, v.window == nil || !v.becomeFirstResponder() { c.parent.focused = false } } }
     }
     func sizeThatFits(_ p: ProposedViewSize, uiView v: Box, context: Context) -> CGSize? {
         guard let w = p.width, w.isFinite, w > 0 else { return nil }
