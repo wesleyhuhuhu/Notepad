@@ -185,6 +185,20 @@ final class PhoneTests: Base {
         if XCTWaiter().wait(for: [e], timeout: 60) != .completed { XCTFail("the chat that was open last didn't come back") }
         pause(1.5); snap("86 same chat again")
     }
+    // Letters typed while a reply is being written all stay, from the first one on.
+    func test8Typing() {
+        start()
+        say("Now write slowly"); see(el("live"), "the live line")
+        for i in 0..<8 {
+            let t = i % 2 == 0 ? "How fast does it refill?" : "What about bursts?"
+            type(t)
+            el("input").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: t.count))
+            for _ in 0..<12 where !((el("input").value as? String) ?? "").isEmpty { pause(0.4) }
+            XCTAssertEqual(el("input").value as? String ?? "", "", "the text is deleted (round \(i + 1))")
+            print("TYPED round \(i + 1), still writing: \(el("live").exists)")
+        }
+        snap("90 typed")
+    }
 }
 
 final class PadTests: Base {

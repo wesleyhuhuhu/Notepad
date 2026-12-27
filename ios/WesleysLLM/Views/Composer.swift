@@ -235,6 +235,7 @@ struct InputText: UIViewRepresentable {
         init(_ p: InputText) { parent = p }
         func textViewDidChange(_ v: UITextView) {
             let t = v.text ?? ""
+            typing = true; defer { typing = false }
             known = t
             let h = v.sizeThatFits(CGSize(width: v.bounds.width, height: .greatestFiniteMagnitude)).height
             // Animated only when something around the text changes: its height, or the first letter.
@@ -245,6 +246,9 @@ struct InputText: UIViewRepresentable {
         // The text both sides agreed on last. An update can land between a key press and the change it
         // reports; the store's text is older than the view's then, and must not replace it.
         var known = ""
+        // Between the two lines that note a typed letter here and in the store, an update (the animation
+        // starts one, and a reply being written brings many) would see the store's older text.
+        var typing = false
         #if DEBUG
         private var typed = ""
         func textView(_ v: UITextView, shouldChangeTextIn r: NSRange, replacementText t: String) -> Bool {
@@ -278,7 +282,10 @@ struct InputText: UIViewRepresentable {
         context.coordinator.parent = self
         v.canPaste = canPaste; v.submit = submit; v.take = paste
         let now = store.input // not `text`: that one can be a few letters behind fast typing
-        if now != context.coordinator.known { context.coordinator.known = now; v.text = now; v.selectedRange = NSRange(location: (now as NSString).length, length: 0) }
+        if !context.coordinator.typing, now != context.coordinator.known {
+            context.coordinator.known = now
+            if v.text != now { v.text = now; v.selectedRange = NSRange(location: (now as NSString).length, length: 0) }
+        }
         let c = context.coordinator
         guard focused != c.asked else { return }
         c.asked = focused
