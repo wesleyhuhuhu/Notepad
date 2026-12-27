@@ -248,9 +248,9 @@ struct InputText: UIViewRepresentable {
         }
         #endif
         // Whether both sides agreed on last that the keyboard is open, for the same reason as `known`.
-        var open = false
-        func textViewDidBeginEditing(_ v: UITextView) { open = true; if !parent.focused { parent.focused = true } }
-        func textViewDidEndEditing(_ v: UITextView) { open = false; if parent.focused { parent.focused = false } }
+        var isOpen = false
+        func textViewDidBeginEditing(_ v: UITextView) { isOpen = true; if !parent.focused { parent.focused = true } }
+        func textViewDidEndEditing(_ v: UITextView) { isOpen = false; if parent.focused { parent.focused = false } }
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> Box {
@@ -273,9 +273,10 @@ struct InputText: UIViewRepresentable {
         v.canPaste = canPaste; v.submit = submit; v.take = paste
         let now = store.input // not `text`: that one can be a few letters behind fast typing
         if now != context.coordinator.known { context.coordinator.known = now; v.text = now; v.selectedRange = NSRange(location: (now as NSString).length, length: 0) }
-        guard focused != context.coordinator.open else { return }
-        context.coordinator.open = focused
-        if focused { DispatchQueue.main.async { if v.window != nil, !v.isFirstResponder { v.becomeFirstResponder() } } } else if v.isFirstResponder { v.resignFirstResponder() }
+        let c = context.coordinator
+        guard focused != c.isOpen else { return }
+        c.isOpen = focused
+        if focused { DispatchQueue.main.async { if !v.isFirstResponder, v.window == nil || !v.becomeFirstResponder() { c.isOpen = false; c.parent.focused = false } } } else if v.isFirstResponder { v.resignFirstResponder() }
     }
     func sizeThatFits(_ p: ProposedViewSize, uiView v: Box, context: Context) -> CGSize? {
         guard let w = p.width, w.isFinite, w > 0 else { return nil }
