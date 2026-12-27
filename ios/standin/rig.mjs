@@ -56,11 +56,11 @@ async function job(c) {
   const say = async (text, kind = 'text', wait = 14) => { await send(id, { type: 'block_start', kind }); for (const t of text.match(/[\s\S]{1,14}/g)) { if (stopped.has(id)) return; await send(id, { type: 'delta', text: t }); await sleep(wait); } };
   const tool = async (toolId, name, input, result, ok = true) => { await send(id, { type: 'tool_use', toolId, name, input }); await sleep(260); await send(id, { type: 'tool_result', toolId, ok, result }); };
   const end = (text = '') => send(id, { type: 'result', subtype: 'success', turns: 6, durationMs: Date.now() - t0, isError: false, text, stats: { output: 512, tps: 104.2, genSeconds: 4.9 } });
-  await send(id, { type: 'session', sessionId: 's-' + id }, { type: 'gen', phase: 'read', waited: 1 });
+  await send(id, { type: 'session', sessionId: 's-' + id }, { type: 'gen', phase: 'reading', prompt: 21000, waited: 1 });
   if (c.content.startsWith('/compact')) { await sleep(700); await send(id, { type: 'compacted', before: 42000, after: 3000, context: 524288 }); return end(); }
   await sleep(500);
   if (c.content.includes('short')) { await say('Nothing to change here.'); await seen(21000); return end(); }
-  await send(id, { type: 'gen', phase: 'write', tokens: 60, thinking: true, tps: 101 });
+  await send(id, { type: 'gen', phase: 'thinking', tokens: 60, tps: 101 });
   await say('The limiter should sit in front of the routes. First find where requests come in, then check what the tests expect.', 'thinking', 8);
   await say("I'll look at how requests come in first.");
   await tool('t1', 'Glob', { pattern: '**/*.js' }, 'server.js\nlimits.js\ntest/limits.test.js');
