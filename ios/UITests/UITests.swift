@@ -51,6 +51,17 @@ class Base: XCTestCase {
         }
         snap("not reached " + what); XCTFail("not reached: \(what)"); return false
     }
+    // Scrolls in short, exact moves until one of several alike is between the bar at the top and the message box.
+    func reach(_ q: XCUIElementQuery, _ what: String) -> XCUIElement? {
+        for _ in 0..<20 {
+            let bottom = el("input").frame.minY - 75, all = q.allElementsBoundByIndex
+            if let e = all.first(where: { let y = still($0)?.midY ?? 0; return y > 170 && y < bottom }) { return e }
+            let below = all.first.map { $0.exists && $0.frame.midY >= bottom } ?? false
+            let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)), b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            (below ? b : a).press(forDuration: 0.05, thenDragTo: below ? a : b, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        snap("not reached " + what); XCTFail("not reached: \(what)"); return nil
+    }
     // Names a moment, so the frames after it can be cut from the screen recording (standin/strip.swift).
     private static var films = 0
     func film(_ name: String) { Self.films += 1; print("FILM \(Date().timeIntervalSince1970) \(Self.films)-\(name)") }
@@ -129,7 +140,7 @@ final class PhoneTests: Base {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")
         tap(el("chats"), "chats"); tap(el("newCodepad"), "Codepad"); see(el("pick-Folder"), "session sheet"); pause(1); snap("30 new session")
-        tap(el("pick-Folder"), "Folder"); pause(); snap("31 folders open"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'demo'")).firstMatch, "demo"); pause()
+        tap(el("pick-Folder"), "Folder"); pause(); snap("31 folders open"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'demo' AND NOT (identifier BEGINSWITH 'chat-')")).firstMatch, "demo"); pause()
         tap(el("start"), "Start"); see(label("Codepad on"), "session"); pause(1); snap("32 session")
         say("Add a rate limiter")
         pause(2.5); snap("33 working")
@@ -137,8 +148,7 @@ final class PhoneTests: Base {
         film("allow"); tap(el("allow"), "Allow"); pause(2); snap("35 allowed")
         idle(120); pause(1); snap("36 done")
         app.swipeDown(); app.swipeDown(); pause(2)
-        let step = app.buttons.matching(identifier: "step").allElementsBoundByIndex.first(where: \.isHittable)
-        step?.tap(); see(el("longText"), "the step's output"); pause(); snap("37 step open")
+        reach(app.buttons.matching(identifier: "step"), "a step")?.tap(); see(el("longText"), "the step's output"); pause(); snap("37 step open")
         tap(el("latest"), "Latest"); pause(1)
         for _ in 0..<6 where !inside(still(el("mode"))) { app.swipeDown(velocity: .fast) }
         tap(el("mode"), "mode"); pause(); snap("38 mode menu")
