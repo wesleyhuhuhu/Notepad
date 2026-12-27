@@ -75,7 +75,14 @@ enum Phase: String { case idle, read, think, write, wait }
     var asking = false
     var opening = ""
     var sideOpen = false
-    var menu: Menu?
+    // What was tapped in the open menu. Kept here and not in the menu: iOS can bring a menu that is still
+    // closing back as it was, and one that had its tap already would ignore the next.
+    var menu: Menu? { didSet { if menu != nil, menu != oldValue { menuPick = nil; menuTurn += 1 } } }
+    var menuPick: String?
+    @ObservationIgnored var menuTurn = 0
+    #if DEBUG
+    @ObservationIgnored var menusKept = 0 // for the tests: how often it brought one back
+    #endif
     var sheet: Sheet?
     var ask: Ask?
     var showAllCommands = false

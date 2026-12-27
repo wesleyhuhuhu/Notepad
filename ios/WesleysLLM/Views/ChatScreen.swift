@@ -66,6 +66,9 @@ struct HeaderView: View {
         }
         .buttonStyle(Press(scale: 0.98)).modifier(Anchor(menu: .project, frames: $frames)).accessibilityIdentifier("project")
         .accessibilityLabel(store.project.isEmpty ? Store.general : "Project: \(store.project)")
+        #if DEBUG
+        .accessibilityValue("\(store.menusKept)")
+        #endif
     }
     private var model: some View {
         let c = store.chip

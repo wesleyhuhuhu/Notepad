@@ -38,7 +38,7 @@ struct RootView: View {
                         .accessibilityHidden(open < 0.5)
                 }
                 MenuLayer(frames: frames, screen: g.size)
-                if let a = store.ask { AskCard(ask: a).transition(.opacity) }
+                if let a = store.ask { AskCard(ask: a).id(a.id).transition(.opacity) }
             }
             .gesture(SidePan(enabled: !wide && store.ask == nil && store.menu == nil, isOpen: store.sideOpen) { x, v, ended in
                 if !ended {

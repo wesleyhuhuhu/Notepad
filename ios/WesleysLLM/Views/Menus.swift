@@ -76,19 +76,22 @@ struct MenuRow<Lead: View>: View {
 }
 
 // Shows the choice for a moment, then closes.
-@MainActor private func choose(_ set: @escaping () -> Void, _ close: @escaping () -> Void) {
+@MainActor private func choose(_ id: String, _ store: Store, _ close: @escaping () -> Void) {
     Haptic.pick()
-    withAnimation(Move.snap, set)
-    Task { try? await Task.sleep(for: .milliseconds(Move.calm ? 0 : 210)); close() }
+    withAnimation(Move.snap) { store.menuPick = id }
+    let turn = store.menuTurn
+    Task { try? await Task.sleep(for: .milliseconds(Move.calm ? 0 : 210)); if store.menuTurn == turn { close() } }
 }
 
 struct ProjectMenu: View {
     @Environment(Store.self) private var store
     let close: () -> Void
-    @State private var picked: String?
+    #if DEBUG
+    @State private var used = 0 // the opening this same menu was last used in
+    #endif
     @Namespace private var ns
     var body: some View {
-        let on = picked ?? store.project
+        let on = store.menuPick ?? store.project
         VStack(spacing: 0) {
             row("", 0, on).padding(6)
             Rectangle().fill(C.border).frame(height: 1)
@@ -114,8 +117,12 @@ struct ProjectMenu: View {
         return MenuRow(title: name.isEmpty ? Store.general : name, sub: sub, on: on == name, index: i, ns: ns, lead: {
             Image(systemName: name.isEmpty ? "bubble.left" : "folder").font(.system(size: 15, weight: .medium)).foregroundStyle(on == name ? C.accent : C.muted).frame(width: 20)
         }) {
-            guard picked == nil else { return }
-            choose({ picked = name }, close)
+            guard store.menuPick == nil else { return }
+            #if DEBUG
+            if used != 0, used != store.menuTurn { store.menusKept += 1 }
+            used = store.menuTurn
+            #endif
+            choose(name, store, close)
             store.switchProject(name) // at once: the chats change while the menu closes
         }
     }
@@ -124,17 +131,16 @@ struct ProjectMenu: View {
 struct ModelMenu: View {
     @Environment(Store.self) private var store
     let close: () -> Void
-    @State private var picked: String?
     @Namespace private var ns
     var body: some View {
-        let on = picked ?? (store.inTerminal ? "" : store.currentModel), why = store.switchBlocked
+        let on = store.menuPick ?? (store.inTerminal ? "" : store.currentModel), why = store.switchBlocked
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array(store.models.enumerated()), id: \.element.id) { i, m in
                     let loading = store.loadingNow == m.id
                     MenuRow(title: m.id, sub: sub(m, loading), warn: m.id != on && why.isEmpty && store.needsCompact(m.id) ? "This chat (\(kTok(store.usage.used))) is compacted first to fit" : "", on: m.id == on, off: !why.isEmpty, index: i, ns: ns, lead: { Dot(kind: loading ? "busy" : m.loaded == true ? "ok" : "").frame(width: 16) }) {
-                        guard picked == nil else { return }
-                        choose({ picked = m.id }, close)
+                        guard store.menuPick == nil else { return }
+                        choose(m.id, store, close)
                         Task { await store.pick(model: m.id) }
                     }
                 }
@@ -156,16 +162,15 @@ struct ModelMenu: View {
 struct ModeMenu: View {
     @Environment(Store.self) private var store
     let close: () -> Void
-    @State private var picked: String?
     @Namespace private var ns
     var body: some View {
-        let cur = store.chat?.mode ?? "default", on = picked ?? cur
+        let cur = store.chat?.mode ?? "default", on = store.menuPick ?? cur
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array((["default", "acceptEdits", "allowAll", "plan"] + (cur == "yolo" ? ["yolo"] : [])).enumerated()), id: \.element) { i, m in
                     MenuRow(title: Mode.label[m] ?? m, sub: Mode.help(m, note: store.inTerminal), on: on == m, off: m == "yolo", index: i, ns: ns, lead: { EmptyView() }) {
-                        guard picked == nil else { return }
-                        choose({ picked = m }, close)
+                        guard store.menuPick == nil else { return }
+                        choose(m, store, close)
                         if m != cur { Task { await store.setSessionMode(m) } }
                     }
                 }
@@ -179,10 +184,9 @@ struct ModeMenu: View {
 struct SessionModelMenu: View {
     @Environment(Store.self) private var store
     let close: () -> Void
-    @State private var picked: String?
     @Namespace private var ns
     var body: some View {
-        let cur = store.currentModel, on = picked ?? cur
+        let cur = store.currentModel, on = store.menuPick ?? cur
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array(store.models.enumerated()), id: \.element.id) { i, m in
@@ -196,8 +200,8 @@ struct SessionModelMenu: View {
     }
     private func row(_ id: String, _ title: String, _ sub: String, _ i: Int, _ on: String, _ cur: String) -> some View {
         MenuRow(title: title, sub: sub, on: on == id, index: i, ns: ns, lead: { EmptyView() }) {
-            guard picked == nil else { return }
-            choose({ picked = id }, close)
+            guard store.menuPick == nil else { return }
+            choose(id, store, close)
             if id != cur { Task { await store.setSessionModel(id) } }
         }
     }

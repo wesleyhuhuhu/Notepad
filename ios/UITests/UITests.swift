@@ -326,6 +326,33 @@ final class PhoneTests: Base {
     private func pickModel(_ id: String) {
         tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", id)).firstMatch, id)
     }
+    // The folder menu takes every tap, also when it's opened again while the last one is still closing.
+    func testDFolderMenuAgain() {
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        let menu = label("New project…")
+        func press(_ f: CGRect) { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY)).tap() }
+        func row(_ s: String) -> CGRect { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != 'project' AND NOT (identifier BEGINSWITH 'chat-')", s)).firstMatch.frame }
+        func now(_ s: String, _ when: String) {
+            let e = expectation(for: NSPredicate(format: "label == %@", s), evaluatedWith: el("project"))
+            if XCTWaiter().wait(for: [e], timeout: 6) == .completed { return }
+            snap("not switched " + when); XCTFail("\(s) wasn't opened \(when), it's \(el("project").label)")
+            if menu.exists { label("Close menu").tap(); pause(1) }
+        }
+        guard let at = still(el("project")) else { return XCTFail("no folder button") }
+        press(at); see(menu, "the folder menu"); pause(1); snap("90 folders")
+        let demo = row("demo"), weather = row("Weather App"), general = row("General Chats"), beside = CGRect(x: at.midX, y: menu.frame.maxY + 90, width: 1, height: 1)
+        press(beside); pause(1); XCTAssertFalse(menu.exists, "a tap beside it closes it")
+        func reopen() { pause(0.6); if !menu.exists { press(at); see(menu, "the folder menu"); pause(0.4) } } // the tap came before it was closing
+        for (i, wait) in [0, 0, 0, 0, 0.2, 0.4, 0.8, 1.5].enumerated() {
+            press(at); reopen(); if i == 0 { film("folders") }
+            press(demo); if wait > 0 { pause(wait) }
+            press(at); reopen(); press(weather); now("Project: Weather App", "right after another (\(i))")
+            press(at); reopen(); press(beside); if wait > 0 { pause(wait) }
+            press(at); reopen(); press(general); now("General Chats", "after closing the menu (\(i))")
+        }
+        print("KEPT \(el("project").value as? String ?? "?")"); snap("91 folders after")
+    }
     // A chat opens even when the page that draws its formulas doesn't start (here for 100 s).
     func test9SlowFormulas() {
         start(["TEST_SLOWMATH": "1"])
