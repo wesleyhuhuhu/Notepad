@@ -98,15 +98,17 @@ struct ProjectMenu: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Text("PROJECTS").font(.g(11, 650)).tracking(0.8).foregroundStyle(C.faint).padding(.horizontal, 12).padding(.top, 11).padding(.bottom, 5)
-                    if store.projects.isEmpty { Text("No projects yet.").font(.g(13)).foregroundStyle(C.muted).padding(.horizontal, 12).padding(.bottom, 10) }
+                    if store.projects.isEmpty { Text(store.access == "off" ? "Projects are for Codepad, which is turned off for you." : "No projects yet.").font(.g(13)).foregroundStyle(C.muted).padding(.horizontal, 12).padding(.bottom, 10) }
                     ForEach(Array(store.projects.enumerated()), id: \.element.id) { i, p in row(p.name, i + 1, on) }
                 }
                 .padding(.horizontal, 6).padding(.bottom, 6)
             }
             .scrollBounceBehavior(.basedOnSize)
-            Rectangle().fill(C.border).frame(height: 1)
-            MenuRow(title: "New project…", tint: C.accent, index: min(store.projects.count, 8) + 2, lead: { Image(systemName: "plus").font(.system(size: 14, weight: .bold)).foregroundStyle(C.accent).frame(width: 20) }) { close(); store.sheet = .project }
-                .padding(6)
+            if store.access != "off" {
+                Rectangle().fill(C.border).frame(height: 1)
+                MenuRow(title: "New project…", tint: C.accent, index: min(store.projects.count, 8) + 2, lead: { Image(systemName: "plus").font(.system(size: 14, weight: .bold)).foregroundStyle(C.accent).frame(width: 20) }) { close(); store.sheet = .project }
+                    .padding(6)
+            }
         }
     }
     private func row(_ name: String, _ i: Int, _ on: String) -> some View {
@@ -168,7 +170,7 @@ struct ModeMenu: View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array((["default", "acceptEdits", "allowAll", "plan"] + (cur == "yolo" ? ["yolo"] : [])).enumerated()), id: \.element) { i, m in
-                    MenuRow(title: Mode.label[m] ?? m, sub: Mode.help(m, note: store.inTerminal), on: on == m, off: m == "yolo", index: i, ns: ns, lead: { EmptyView() }) {
+                    MenuRow(title: Mode.label[m] ?? m, sub: Mode.help(m, note: store.inTerminal, own: store.access == "own"), on: on == m, off: m == "yolo", index: i, ns: ns, lead: { EmptyView() }) {
                         guard store.menuPick == nil else { return }
                         choose(m, store, close)
                         if m != cur { Task { await store.setSessionMode(m) } }

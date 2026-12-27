@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 struct Command: Identifiable, Equatable {
     var id: String { name }
@@ -17,7 +18,8 @@ struct Command: Identifiable, Equatable {
 enum Mode {
     static let label = ["default": "Ask permissions", "acceptEdits": "Auto-accept edits", "allowAll": "Auto", "plan": "Plan", "yolo": "YOLO (set in the terminal)"]
     static let words = ["ask": "default", "default": "default", "edits": "acceptEdits", "accept-edits": "acceptEdits", "acceptedits": "acceptEdits", "auto-edit": "acceptEdits", "auto": "allowAll", "all": "allowAll", "allowall": "allowAll", "plan": "plan"]
-    static func help(_ m: String, note: Bool) -> String {
+    static func help(_ m: String, note: Bool, own: Bool = false) -> String {
+        if own, m == "allowAll" { return "File changes and commands in the folder run without asking. Anything outside it is refused." }
         switch m {
         case "default": return "Asks before every file change and command."
         case "acceptEdits": return "File changes in the folder are made without asking; commands still ask."
@@ -45,6 +47,7 @@ enum Phase: String { case idle, read, think, write, wait }
     static let defaultBridge = "https://wesley.cloudforest-mackarel.ts.net"
     static let oldBridges = ["https://wesley.tail67fd7a.ts.net"]
     static let general = "General Chats"
+    static let site = "https://wesleyhuhuhu.github.io/Notepad/" // where invite and sign-in links open
 
     // settings
     var bridgeUrl: String
@@ -96,6 +99,10 @@ enum Phase: String { case idle, read, think, write, wait }
     var notesFlash = 0
     var notesTick = 0
     var saying: String? // why something didn't work, until it's closed or a message goes out
+    var sayingGood = false // or good news
+    var signedOut = false // shows the sign-in screen
+    var signInWhy = ""
+    var invite: String { didSet { Saved.invite = invite } }
     var leaving: Set<String> = []
     @ObservationIgnored var lastSeq = 0
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -111,18 +118,19 @@ enum Phase: String { case idle, read, think, write, wait }
 
     init() {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["TEST_FRESH"] == "1", let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
+        if ProcessInfo.processInfo.environment["TEST_FRESH"] == "1", let id = Bundle.main.bundleIdentifier { Saved.token = ""; Saved.invite = ""; Saved.keys = []; UserDefaults.standard.removePersistentDomain(forName: id) }
         #endif
         let saved = Saved.str("bridgeUrl").trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         bridgeUrl = saved.isEmpty || Self.oldBridges.contains(saved) ? Self.defaultBridge : saved
-        token = Saved.token; system = Saved.str("system"); theme = Saved.str("theme"); allowEdits = Saved.bool("allowEdits", true)
+        token = Saved.token; invite = Saved.invite; system = Saved.str("system"); theme = Saved.str("theme"); allowEdits = Saved.bool("allowEdits", true)
         project = Saved.str("project"); plainModel = Saved.str("model"); viewAs = Saved.str("viewAs"); seen = Saved.seen
         #if DEBUG
         // The automatic tests talk to a stand-in bridge on the same Mac.
         let env = ProcessInfo.processInfo.environment
-        if let u = env["TEST_BRIDGE"] { bridgeUrl = u; token = env["TEST_TOKEN"] ?? "" }
+        if let u = env["TEST_BRIDGE"] { bridgeUrl = u; if env["TEST_TOKEN"] != "saved" { token = env["TEST_TOKEN"] ?? "" } }
         if let t = env["TEST_THEME"] { theme = t }
         #endif
+        signedOut = token.isEmpty
     }
 
     var api: Api { Api(base: bridgeUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")), token: token) }
@@ -150,6 +158,8 @@ enum Phase: String { case idle, read, think, write, wait }
         return status?.loading ?? ""
     }
     var isAdmin: Bool { status?.user?.admin ?? false }
+    var isGuest: Bool { status?.user?.guest ?? false }
+    var access: String { status?.user.map { $0.codepad.isEmpty ? "full" : $0.codepad } ?? "full" } // to Codepad
     private var listQuery: String { !viewAs.isEmpty && isAdmin ? "?as=" + Self.q(viewAs) : "" }
     func personName(_ id: String) -> String { status?.users.first { $0.id == id }?.name ?? id }
     func message(_ id: String?) -> Message? { id.flatMap { i in messages.last { $0.id == i } } }
@@ -208,7 +218,7 @@ enum Phase: String { case idle, read, think, write, wait }
         flashing?.cancel()
         flashing = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { withAnimation(Move.fade) { placeholder = nil } } }
     }
-    func tell(_ t: String?) { withAnimation(Move.snap) { saying = t } }
+    func tell(_ t: String?, good: Bool = false) { withAnimation(Move.snap) { saying = t; sayingGood = good } }
     func info(_ t: String) {
         withAnimation(Move.soft) { messages.append(.info(t)) }
         scrollTick += 1
@@ -224,7 +234,7 @@ enum Phase: String { case idle, read, think, write, wait }
             newChat()
             Saved.set("chat", want)
             missed = true
-            if !ready { sheet = .settings } else if problem?.text.contains("access token") != true { watchList() }
+            if ready { watchList() }
             return
         }
         await loadProjects()
@@ -253,17 +263,18 @@ enum Phase: String { case idle, read, think, write, wait }
     func pause() { following?.cancel(); watching?.cancel(); lookAgain?.cancel(); following = nil; watching = nil; lookAgain = nil }
 
     @discardableResult func refreshStatus() async -> Bool {
-        guard ready else { problem = ("warn", "Enter your access token in Settings"); return false }
+        guard ready else { problem = ("warn", "Not signed in"); askSignIn(); return false }
         do {
             let s = Status(try await api.json("/api/status", timeout: 20))
             status = s
+            if signedOut { withAnimation(Move.soft) { signedOut = false; signInWhy = "" } }
             if tries > 0 {
                 // It's back: catch up right away instead of at the next try.
                 lookAgain?.cancel(); lookAgain = nil; tries = 0
                 if watching != nil { watchList() }
                 if following != nil, let chat { follow(chat.id) }
             }
-            if saying == Api.gone { tell(input.trimmed.isEmpty && pending.isEmpty ? nil : "Your PC is back. Your message hasn't been sent yet.") }
+            if saying == Api.gone { tell(input.trimmed.isEmpty && pending.isEmpty ? nil : "Your PC is back. Your message hasn't been sent yet.", good: true) }
             if s.reachable {
                 problem = nil
                 loadingAgain?.cancel()
@@ -277,24 +288,117 @@ enum Phase: String { case idle, read, think, write, wait }
             if !s.allowModelEdits { allowEdits = false }
             return true
         } catch let e as ApiError {
-            problem = e.status == 401 ? ("bad", "Wrong access token") : e.unreachable ? ("bad", "PC unreachable") : ("bad", e.status > 0 ? "Bridge error \(e.status)" : e.message)
-            if e.status != 401 {
-                // Keep trying until it's back, also when only this one request got lost.
-                lookAgain?.cancel()
-                let wait = min(3 * pow(1.4, Double(tries)), 15)
-                tries += 1
-                lookAgain = Task { try? await Task.sleep(for: .seconds(wait)); if !Task.isCancelled { await refreshStatus() } }
+            if e.status == 401 {
+                // Saved until someone signs in, so nothing is lost if the PC was only mistaken for a moment.
+                problem = ("bad", "Not signed in"); token = ""
+                pause(); newChat(); list = []; projects = []
+                askSignIn("That sign-in doesn't work anymore. Please sign in again.")
+                return false
             }
+            problem = e.unreachable ? ("bad", "PC unreachable") : ("bad", e.status > 0 ? "Bridge error \(e.status)" : e.message)
+            // Keep trying until it's back, also when only this one request got lost.
+            lookAgain?.cancel()
+            let wait = min(3 * pow(1.4, Double(tries)), 15)
+            tries += 1
+            lookAgain = Task { try? await Task.sleep(for: .seconds(wait)); if !Task.isCancelled { await refreshStatus() } }
         } catch {}
         return false
     }
 
-    // Takes a setup link: wesleysllm://setup?bridge=…&token=…, or wesleysllm://chat?id=…
+    // ------------------------------------------------------------- sign in
+    // A name is enough (bridge/people.js). The owner, and others with an access token, use that too.
+    enum SignIn { case done, inUse(name: String, text: String), needsInvite(String), failed(String, trouble: Bool = false) }
+    func askSignIn(_ why: String = "") {
+        if signedOut { if !why.isEmpty { signInWhy = why }; return }
+        signInWhy = why
+        sheet = nil; menu = nil; ask = nil
+        withAnimation(Move.soft) { signedOut = true; sideOpen = false }
+    }
+    // "typed" is the access token or sign-in link of someone whose name is in use already.
+    func signIn(name: String, invite given: String, token typed: String?) async -> SignIn {
+        if let to = Self.part("bridge", of: typed ?? given) { bridgeUrl = to }
+        do {
+            var to = "", new = false
+            if let typed {
+                to = Self.part("token", of: typed) ?? typed.trimmed
+                guard !to.isEmpty else { return .failed("Enter the access token, or use another name.") }
+                try await Api(base: api.base, token: to).json("/api/status", timeout: 20)
+            } else {
+                var code = Self.part("invite", of: given) ?? given.trimmed
+                if code.count == 4 { code = code.lowercased() }
+                if code.isEmpty { code = invite }
+                let to0 = api.base, keys = Saved.keys.compactMap { $0.hasSuffix(" " + to0) ? String($0.dropLast(to0.count + 1)) : nil }
+                let j = try await Api(base: to0, token: "").json("/api/sign-in", method: "POST", body: ["name": name.trimmed, "invite": code, "keys": keys], timeout: 20)
+                if j.flag("needsToken") == true {
+                    let who = j.str("name") ?? name.trimmed
+                    return .inUse(name: who, text: j.str("error") ?? "“\(who)” is already in use. Try adding your last name.")
+                }
+                if j.flag("needsInvite") == true {
+                    invite = ""
+                    return .needsInvite(code.isEmpty ? "Paste your invite link to sign in with this name." : "That invite link doesn't work. Ask for a new one.")
+                }
+                to = j.str("token") ?? ""; new = j.flag("isNew") ?? false
+                if !code.isEmpty { invite = code }
+            }
+            token = to; Saved.token = to; Saved.set("bridgeUrl", bridgeUrl)
+            await connect()
+            guard !signedOut else { return .failed("Can't connect right now. Try again in a moment.", trouble: true) }
+            if new, let u = status?.user { tell("You're signed in as \(u.name). For another device, copy your sign-in link in Settings.", good: true) }
+            return .done
+        } catch let e as ApiError {
+            if e.unreachable { return .failed("Can't connect right now. Try again in a moment.", trouble: true) }
+            return .failed(e.status == 401 && typed != nil ? "That access token is wrong." : e.message)
+        } catch { return .failed("") }
+    }
+    // Nothing of this person stays on the phone, except what lets it sign in with the same name again.
+    func signOut() {
+        // Each key goes with the bridge that gave it, so no other bridge ever gets it.
+        if token.hasPrefix("name-") { Saved.keys = Saved.keys.filter { !$0.hasPrefix(token) } + [token + " " + api.base] }
+        pause()
+        newChat()
+        Saved.forgetPerson()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        token = ""; system = ""; project = ""; plainModel = ""; viewAs = ""; seen = [:]
+        input = ""; pending = []; saying = nil; placeholder = nil
+        list = []; projects = []; hosts = []; status = nil
+        problem = ("warn", "Not signed in")
+        allowEdits = true
+        askSignIn()
+    }
+    // What follows "invite=", "token=" or "bridge=" in a link of the website.
+    static func part(_ key: String, of link: String) -> String? {
+        guard let i = link.firstIndex(where: { $0 == "#" || $0 == "?" }) else { return nil }
+        let found = link[link.index(after: i)...].split(separator: "&").first { $0.hasPrefix(key + "=") }
+        guard let v = found.flatMap({ String($0.dropFirst(key.count + 1)).removingPercentEncoding })?.trimmed, !v.isEmpty else { return nil }
+        return v
+    }
+    func siteLink(_ what: String, _ value: String) -> String {
+        Self.site + "#" + (api.base == Self.defaultBridge ? "" : "bridge=\(Self.q(api.base))&") + "\(what)=\(value)"
+    }
+
+    // --------------------------------------------- other people (the owner's settings)
+    // Returns why it didn't work, or nil.
+    func change(people body: J) async -> String? {
+        do {
+            let j = try await api.json("/api/people", method: "POST", body: body)
+            withAnimation(Move.soft) { status?.take(people: j) }
+            return nil
+        } catch { return "That didn't work: \(error.localizedDescription)" }
+    }
+    // For someone who can't get back in: their name is taken, by themselves.
+    func signInLink(of person: Person) async throws -> String {
+        guard let key = try await api.json("/api/people", method: "POST", body: ["linkOf": person.id]).str("key") else { throw ApiError(message: "The bridge gave no link.") }
+        return siteLink("token", key)
+    }
+
+    // Takes a setup link: wesleysllm://setup?bridge=…&token=…&invite=…, or wesleysllm://chat?id=…
     func take(link: URL) {
         let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func v(_ k: String) -> String? { items.first { $0.name == k }?.value.flatMap { $0.isEmpty ? nil : $0 } }
         if link.host() == "chat", let id = v("id") { Task { await open(id) }; return }
-        guard link.host() == "setup", v("bridge") != nil || v("token") != nil else { return }
+        guard link.host() == "setup" else { return }
+        if let code = v("invite") { invite = code }
+        guard v("bridge") != nil || v("token") != nil else { return }
         let to = v("bridge") ?? bridgeUrl
         ask = Ask(title: "Connect to this bridge?", text: to, ok: "Connect") { r in
             guard r != nil else { return }
@@ -340,8 +444,23 @@ enum Phase: String { case idle, read, think, write, wait }
     // ---------------------------------------------------------------- chats
     var viewOptions: [(id: String, label: String)] {
         guard let u = status?.user else { return [("", "Mine")] }
-        let others = (status?.users ?? []).filter { $0.id != u.id }
-        return others.isEmpty ? [("", "Mine")] : [("", "Mine")] + others.map { ($0.id, $0.name) } + [("all", "Everyone")]
+        let others = (status?.users ?? []).filter { $0.id != u.id }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if others.isEmpty { return [("", "Mine")] }
+        if others.count == 1 { return [("", "Mine"), (others[0].id, others[0].name), ("all", "Everyone")] }
+        return [("", "My chats"), ("all", "Everyone’s chats")] + others.map { ($0.id, $0.name + "’s chats") } // a menu: too many to stand side by side
+    }
+    // Everyone's conversations by person: you first, then the others by name. Each shows the newest few, and
+    // whatever is open, running or waiting; the rest is behind "Show more".
+    struct Theirs: Identifiable { let id: String, name: String, face: String, all: [Summary], shown: [Summary], open: Bool }
+    static let few = 5
+    func byPerson(whole: Set<String>) -> [Theirs] {
+        let me = status?.user?.id ?? "", chats = Dictionary(grouping: list) { $0.owner ?? me }
+        return chats.map { id, theirs in
+            let all = theirs.sorted { $0.updatedAt > $1.updatedAt }, isOpen = whole.contains(id)
+            let shown = isOpen ? all : all.enumerated().filter { $0.offset < Self.few || $0.element.state != "idle" || $0.element.waiting > 0 || $0.element.id == chat?.id }.map { $0.element }
+            return Theirs(id: id, name: id == me ? "You" : personName(id), face: String(personName(id).prefix(1)).uppercased(), all: all, shown: shown, open: isOpen)
+        }
+        .sorted { a, b in a.id == me ? b.id != me : b.id == me ? false : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending }
     }
     func setView(_ id: String) {
         guard id != viewAs else { return }
@@ -707,7 +826,7 @@ enum Phase: String { case idle, read, think, write, wait }
     }
     func openModelMenu() {
         if problem != nil || status == nil {
-            if problem?.text.contains("access token") == true { sheet = .settings } else { Task { await refreshStatus() } }
+            Task { await refreshStatus() }
             return
         }
         withAnimation(Move.pop) { menu = menu == .model ? nil : .model }
@@ -769,7 +888,7 @@ enum Phase: String { case idle, read, think, write, wait }
         withAnimation(Move.snap) { chat.mode = mode }
         do {
             try await api.json("/api/chats/\(chat.id)/mode", method: "POST", body: ["mode": mode])
-            flash("Mode: \(Mode.label[mode] ?? mode). \(Mode.help(mode, note: chat.isTerminal))")
+            flash("Mode: \(Mode.label[mode] ?? mode). \(Mode.help(mode, note: chat.isTerminal, own: access == "own"))")
         } catch { chat.mode = before; flash(error.localizedDescription) }
     }
     func toggleSecond(load: Bool) async {
@@ -1016,7 +1135,7 @@ enum Phase: String { case idle, read, think, write, wait }
         guard commands.contains(where: { $0.name == name }) else { return .no }
         switch name {
         case "help": withAnimation(Move.pop) { showAllCommands = true }
-        case "new": if isCode { sheet = .codepad } else { newChat(); focusInput += 1 }
+        case "new": if isCode { newSession() } else { newChat(); focusInput += 1 }
         case "btw": return await askAside(arg) ? .yes : .keep // the question stays in the box if it couldn't be asked
         case "stop": if running { stop() } else { flash("Nothing is running.") }
         case "mode":
@@ -1074,7 +1193,7 @@ enum Phase: String { case idle, read, think, write, wait }
         if typed, atts.isEmpty, text.hasPrefix("/") {
             switch await command(text) { case .yes: input = ""; return; case .keep: return; case .no: break }
         }
-        guard ready else { sheet = .settings; return }
+        guard ready else { askSignIn(); return }
         let keepText = input, keepPending = pending
         if typed { withAnimation(Move.snap) { input = ""; pending = [] } }
         sending = true
@@ -1117,6 +1236,9 @@ enum Phase: String { case idle, read, think, write, wait }
     func alwaysWhat(_ b: Block) -> String? {
         guard !inTerminal, b.blockedPath == nil else { return nil }
         return ["Bash": "all commands", "Write": "all file changes", "Edit": "all file changes"][b.name]
+    }
+    func newSession() {
+        if access == "off" { flash("Codepad is turned off for you. The owner of this PC can turn it on.") } else { sheet = .codepad }
     }
     func loadHosts() async -> String? {
         do { hosts = try await api.json("/api/hosts").list("hosts").map(Host.init); return nil } catch { return error.localizedDescription }

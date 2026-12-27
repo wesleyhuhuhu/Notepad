@@ -33,6 +33,7 @@ if (process.platform !== 'win32') {
   cfg.secondModel = { enabled: true, id: 'small-9b', gpu: '6800 XT', port: 8896, server: sh, model: path.join(D, 'm/c.json'), context: 65536 };
 }
 fs.writeFileSync(path.join(D, 'bridge/config.json'), JSON.stringify(cfg));
+fs.writeFileSync(path.join(D, 'bridge/people.json'), JSON.stringify({ invite: 'test' })); // new people sign in with ...#invite=test
 const bridge = spawn(process.execPath, [path.join(D, 'bridge/server.js')], { stdio: 'inherit' });
 process.on('exit', () => bridge.kill());
 bridge.on('exit', (c) => { console.log('bridge exit', c); process.exit(1); });

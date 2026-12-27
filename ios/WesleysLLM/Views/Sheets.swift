@@ -103,14 +103,23 @@ struct SettingsSheet: View {
     @State private var theme = ""
     @State private var result = ""
     var body: some View {
+        let guest = !store.signedOut && store.isGuest // with just a name there's no address or token to look after
         SheetFrame(title: "Settings") {
-            Labeled(label: "Bridge URL", hint: "Your PC's address is filled in already. Change it only if that address changes.") { Entry(hint: "https://your-pc.your-tailnet.ts.net", text: $url, url: true, id: "url") }
-            Labeled(label: "Access token", hint: "From bridge/config.json on your PC. Stored only on this phone.") { Entry(hint: "", text: $token, secret: true, id: "token") }
+            if !guest {
+                Labeled(label: "Bridge URL", hint: "Your PC's address is filled in already. Change it only if that address changes.") { Entry(hint: "https://your-pc.your-tailnet.ts.net", text: $url, url: true, id: "url") }
+                Labeled(label: "Access token", hint: "From bridge/config.json on your PC. Stored only on this phone.") { Entry(hint: "", text: $token, secret: true, id: "token") }
+            }
             Labeled(label: "Extra system prompt (optional)", hint: "Added after the project and global notes. Use those for anything you want kept on the PC.") { Entry(hint: "", text: $system, lines: 2...8) }
+            if guest {
+                Labeled(label: "Your sign-in link", hint: "Open it on another device to get to your chats there. Keep one somewhere safe too, in case you lose this phone. Anyone who has it can sign in as you, so don't share it.") {
+                    LinkRow(link: store.siteLink("token", store.token), id: "myLink") { EmptyView() }
+                }
+            }
             if let s = store.status?.second { second(s) }
+            if !store.signedOut { PeopleSettings() }
             Labeled(label: "Theme") { Dropdown(choices: [Choice(id: "", title: "Match system"), Choice(id: "light", title: "Light"), Choice(id: "dark", title: "Dark")], value: theme, name: "Theme") { theme = $0 } }
             VStack(alignment: .leading, spacing: 8) {
-                Button("Test connection") { test() }.buttonStyle(Plain()).accessibilityIdentifier("test")
+                if !guest { Button("Test connection") { test() }.buttonStyle(Plain()).accessibilityIdentifier("test") }
                 if !result.isEmpty { Text(result).font(.g(13)).foregroundStyle(C.muted).transition(.opacity).accessibilityIdentifier("testResult") }
             }
             Text("Wesley's Local LLM \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.g(12)).foregroundStyle(C.faint)
@@ -209,12 +218,12 @@ struct CodepadSheet: View {
     @State private var extra: String?
     private static let new = "__new_project__"
     var body: some View {
-        let able = store.hosts.filter { !$0.terminal }
-        SheetFrame(title: "New Codepad session", note: "Codepad runs on the computer you pick, with your local model, and keeps working if you close this app. Web searches never need approval; file changes outside the session's folder always do.") {
-            Labeled(label: "Computer", hint: able.isEmpty ? "No computers are connected. The PC starts one with the bridge; on others, start a Codepad host (see the README)." : "To add another computer, start a Codepad host on it (see the README).") {
+        let able = store.hosts.filter { !$0.terminal }, own = store.access == "own"
+        SheetFrame(title: "New Codepad session", note: own ? "Codepad runs on the PC with the local model, and keeps working if you close this app. It works in projects you made, and can use the files in the folder you pick and nothing else on the PC." : "Codepad runs on the computer you pick, with your local model, and keeps working if you close this app. Web searches never need approval; file changes outside the session's folder always do.") {
+            Labeled(label: "Computer", hint: own && !able.isEmpty ? "" : able.isEmpty ? "No computers are connected. The PC starts one with the bridge; on others, start a Codepad host (see the README)." : "To add another computer, start a Codepad host on it (see the README).") {
                 Dropdown(choices: able.map { Choice(id: $0.id, title: $0.name + ($0.managed ? " (this PC)" : "") + ($0.online ? "" : " (offline)"), off: !$0.online) }, value: host, name: "Computer", disabled: able.isEmpty) { host = $0; pickDir() }
             }
-            Labeled(label: "Folder") { Dropdown(choices: folders, value: dir, name: "Folder", disabled: folders.isEmpty) { if $0 == Self.new { newProject = true } else { dir = $0 } } }
+            Labeled(label: "Folder", hint: dir.isEmpty && canMake ? "There is no project yet. Make one to start in." : "") { Dropdown(choices: folders, value: dir, name: "Folder", disabled: folders.isEmpty) { if $0 == Self.new { newProject = true } else { dir = $0 } } }
             Labeled(label: "Approvals", hint: "You can change this at any time in the session, or with /mode.") {
                 Dropdown(choices: [Choice(id: "default", title: "Ask before every file change and command"), Choice(id: "acceptEdits", title: "Allow file changes; ask before commands"), Choice(id: "allowAll", title: "Allow file changes and commands (no approvals)"), Choice(id: "plan", title: "Plan only: no changes until you approve a plan")], value: mode, name: "Approvals") { mode = $0 }
             }
@@ -222,18 +231,19 @@ struct CodepadSheet: View {
         } buttons: {
             Spacer()
             Button("Cancel") { dismiss() }.buttonStyle(Plain())
-            Button("Start") { busy = true; problem = ""; Haptic.firm(); Task { if let e = await store.startSession(host: host, dir: dir, mode: mode) { problem = e; Haptic.warn() }; busy = false } }
-                .buttonStyle(Primary()).disabled(busy || dir.isEmpty || store.host(host)?.online != true).accessibilityIdentifier("start")
+            Button(dir.isEmpty && canMake ? "New project…" : "Start") { if dir.isEmpty { newProject = true; return }; busy = true; problem = ""; Haptic.firm(); Task { if let e = await store.startSession(host: host, dir: dir, mode: mode) { problem = e; Haptic.warn() }; busy = false } }
+                .buttonStyle(Primary()).disabled(busy || (dir.isEmpty && !canMake) || store.host(host)?.online != true).accessibilityIdentifier("start")
         }
         .task { problem = await store.loadHosts() ?? ""; fill() }
         .onChange(of: store.hosts) { fill() }
         .sheet(isPresented: $newProject) { ProjectSheet(forCode: true) { n in extra = store.projectFolder(n); dir = extra ?? dir }.environment(store) }
     }
+    private var canMake: Bool { store.host(host)?.managed == true && !(store.status?.projectsRoot ?? "").isEmpty }
     private var folders: [Choice] {
         guard let h = store.host(host) else { return [] }
         var c = h.folders.map { Choice(id: $0, title: h.roots.contains($0) ? $0 : $0.baseName) }
         if let extra, !h.folders.contains(extra) { c.append(Choice(id: extra, title: extra.baseName)) } // just created
-        if h.managed, !(store.status?.projectsRoot ?? "").isEmpty { c.append(Choice(id: Self.new, title: "+ New project…", action: true)) }
+        if canMake { c.append(Choice(id: Self.new, title: "+ New project…", action: true)) }
         return c
     }
     private func fill() {

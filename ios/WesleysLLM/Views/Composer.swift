@@ -52,7 +52,7 @@ struct Composer: View {
                         .buttonStyle(Press()).accessibilityLabel("Close")
                 }
                 .padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 4)
-                .background(C.panel.mixed(C.bad, 0.1), in: RoundedRectangle(cornerRadius: 15, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(C.border.mixed(C.bad, 0.35)))
+                .background(C.panel.mixed(store.sayingGood ? C.accent : C.bad, 0.1), in: RoundedRectangle(cornerRadius: 15, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(C.border.mixed(store.sayingGood ? C.accent : C.bad, 0.35)))
                 .padding(.bottom, 8).transition(.move(edge: .bottom).combined(with: .opacity)).accessibilityElement(children: .contain).accessibilityIdentifier("notice")
             }
             if store.chat?.queue.isEmpty == false { QueueList().padding(.bottom, 8).transition(.move(edge: .bottom).combined(with: .opacity)) }

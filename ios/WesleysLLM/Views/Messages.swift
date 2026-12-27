@@ -21,7 +21,7 @@ struct Welcome: View {
             if store.project.isEmpty {
                 (Text(g.hello + (g.name.isEmpty ? "" : ", ")).foregroundColor(C.text) + Text(g.name).foregroundStyle(C.name))
                     .font(.g(30, 600)).tracking(-1).multilineTextAlignment(.center).modifier(Rise(step: 1)).accessibilityIdentifier("greeting")
-                Text("What are we working on? Pick a project at the top to share its notes and code.").modifier(Sub()).modifier(Rise(step: 2))
+                Text(store.access == "off" ? "What are we working on?" : "What are we working on? Pick a project at the top to share its notes and code.").modifier(Sub()).modifier(Rise(step: 2))
             } else {
                 Text(store.project).font(.g(30, 600)).tracking(-1).foregroundStyle(C.text).multilineTextAlignment(.center).modifier(Rise(step: 1))
                 Text(p?.hasNotes == false ? "This project doesn't have notes yet. The model can read the code and write them." : "The model reads this project's notes and the global notes on every message, and can look at the project's files.").modifier(Sub()).modifier(Rise(step: 2))
@@ -35,7 +35,7 @@ struct Welcome: View {
                 ForEach(starts) { s in
                     Button {
                         Haptic.tap()
-                        if let t = s.text { store.input = t; store.focusInput += 1 } else { store.sheet = .codepad }
+                        if let t = s.text { store.input = t; store.focusInput += 1 } else { store.newSession() }
                     } label: {
                         HStack(spacing: 9) {
                             Image(systemName: s.icon).font(.system(size: 15, weight: .medium)).foregroundStyle(C.accent).frame(width: 20)
@@ -58,14 +58,15 @@ struct Welcome: View {
             Start(name: "Explain something", sub: "From the basics up", icon: "lightbulb", text: "Explain this to me, starting from the basics: "),
             Start(name: "Write some code", sub: "A script, a page, a fix", icon: "chevron.left.forwardslash.chevron.right", text: "Write code that "),
             Start(name: "Search the web", sub: "With links to the sources", icon: "globe", text: "Search the web and tell me, with sources: "),
-            Start(name: "Work in a folder", sub: "Start a Codepad session", icon: "terminal", text: nil),
+            store.access == "off" ? better : Start(name: "Work in a folder", sub: "Start a Codepad session", icon: "terminal", text: nil),
         ] : [
             Start(name: "Explain the code", sub: "How the parts fit together", icon: "rectangle.split.2x1", text: "Explain how this project is put together: the main parts, and how they work with each other."),
             Start(name: "Find a bug", sub: "Describe what goes wrong", icon: "ladybug", text: "Help me find a bug in this project. What happens: "),
             Start(name: "Plan a change", sub: "Steps before any code", icon: "list.bullet", text: "Plan this change to the project, step by step, before writing any code: "),
-            Start(name: "Work in the folder", sub: "Start a Codepad session", icon: "terminal", text: nil),
+            store.access == "off" ? better : Start(name: "Work in the folder", sub: "Start a Codepad session", icon: "terminal", text: nil),
         ]
     }
+    private var better: Start { Start(name: "Improve my writing", sub: "Clearer, with the same meaning", icon: "pencil.line", text: "Make this text clearer and shorter without changing what it says: ") }
 }
 struct Sub: ViewModifier { func body(content: Content) -> some View { content.font(.g(15)).foregroundStyle(C.muted).lineSpacing(4).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 10).padding(.horizontal, 8) } }
 

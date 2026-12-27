@@ -15,18 +15,21 @@ struct RootView: View {
             let open = wide ? 0 : max(0, min(1, (store.sideOpen ? 1 : 0) + drag / side))
             ZStack(alignment: .topLeading) {
                 Aurora(working: store.running)
-                HStack(spacing: 0) {
-                    if wide {
-                        SideView(wide: true).frame(width: 276).background(C.side.ignoresSafeArea())
-                        Rectangle().fill(C.border).frame(width: 1).ignoresSafeArea()
+                if store.signedOut { SignInView().disabled(store.ask != nil).transition(.opacity) } else {
+                    HStack(spacing: 0) {
+                        if wide {
+                            SideView(wide: true).frame(width: 276).background(C.side.ignoresSafeArea())
+                            Rectangle().fill(C.border).frame(width: 1).ignoresSafeArea()
+                        }
+                        ChatScreen(wide: wide, frames: $frames)
+                            .frame(maxWidth: .infinity)
                     }
-                    ChatScreen(wide: wide, frames: $frames)
-                        .frame(maxWidth: .infinity)
+                    .scaleEffect(1 - 0.035 * open, anchor: .trailing)
+                    .blur(radius: 1.5 * open)
+                    .disabled(store.ask != nil)
+                    .transition(.opacity)
                 }
-                .scaleEffect(1 - 0.035 * open, anchor: .trailing)
-                .blur(radius: 1.5 * open)
-                .disabled(store.ask != nil)
-                if !wide {
+                if !wide, !store.signedOut {
                     C.scrim.opacity(open).ignoresSafeArea().allowsHitTesting(open > 0.5)
                         .onTapGesture { close() }.accessibilityHidden(true)
                     SideView(wide: false)
@@ -38,9 +41,9 @@ struct RootView: View {
                         .accessibilityHidden(open < 0.5)
                 }
                 MenuLayer(frames: frames, screen: g.size)
-                if let a = store.ask { AskCard(ask: a).id(a.id).transition(.opacity) }
+                if let a = store.ask, store.sheet == nil { AskCard(ask: a).id(a.id).transition(.opacity) }
             }
-            .gesture(SidePan(enabled: !wide && store.ask == nil && store.menu == nil, isOpen: store.sideOpen) { x, v, ended in
+            .gesture(SidePan(enabled: !wide && !store.signedOut && store.ask == nil && store.menu == nil, isOpen: store.sideOpen) { x, v, ended in
                 if !ended {
                     if drag == 0 { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
                     drag = store.sideOpen ? min(0, x) : max(0, x)
@@ -62,6 +65,8 @@ struct RootView: View {
                 case .notes: NotesSheet()
                 }
             }
+            .overlay { if let a = store.ask { AskCard(ask: a).id(a.id).transition(.opacity) } } // asked from a sheet: on top of it
+            .animation(Move.snap, value: store.ask?.id)
             .environment(store)
             .presentationCornerRadius(26)
             .presentationBackground(C.panel)

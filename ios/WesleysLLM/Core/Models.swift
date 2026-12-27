@@ -29,14 +29,17 @@ struct SecondModel: Equatable {
     }
 }
 
+// "guest" signs in with just a name. "codepad" is what they may do with it: full, own, off or blocked
+// (bridge/people.js); empty from a bridge that doesn't know about it.
 struct Person: Identifiable, Equatable {
-    let id: String, name: String, admin: Bool
-    init(_ j: J) { id = j.str("id") ?? ""; name = j.str("name") ?? ""; admin = j.flag("admin") ?? false }
+    let id: String, name: String, admin: Bool, guest: Bool, codepad: String
+    init(_ j: J) { id = j.str("id") ?? ""; name = j.str("name") ?? ""; admin = j.flag("admin") ?? false; guest = j.flag("guest") ?? false; codepad = j.str("codepad") ?? "" }
 }
 
 struct Status {
     var reachable = false, models: [ModelInfo] = [], defaultModel = "", allowModelEdits = true, allowCodeReading = true, autoCompact = true, compactAt = 0.0
     var projectsRoot = "", second: SecondModel?, loading = "", user: Person?, users: [Person] = []
+    var newNames: Bool?, newCodepad: Bool?, invite = "" // only the owner gets these
     init(_ j: J) {
         let server = j.obj("modelServer") ?? j.obj("lmStudio") ?? [:]
         reachable = server.flag("reachable") ?? false
@@ -51,7 +54,13 @@ struct Status {
         let basalt = j.obj("basalt")
         loading = j.str("loading") ?? (basalt?.str("state") == "loading" ? basalt?.str("id") ?? "" : "")
         user = j.obj("user").map(Person.init)
-        users = j.list("users").map(Person.init)
+        take(people: j)
+    }
+    mutating func take(people j: J) {
+        if j.has("users") { users = j.list("users").map(Person.init) }
+        newNames = j.flag("newNames") ?? newNames
+        newCodepad = j.flag("newCodepad") ?? newCodepad
+        invite = j.str("invite") ?? invite
     }
 }
 

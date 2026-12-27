@@ -1,7 +1,7 @@
 # Wesley's Local LLM for iPhone and iPad
 
 The website as a native app: SwiftUI screens, UIKit gestures and text input, and a Metal shader for
-the orb. It talks to the same bridge with the same access token, and changes nothing on the PC.
+the orb. It talks to the same bridge, with the same ways to sign in, and changes nothing on the PC.
 
 ## Install it (free Apple ID)
 
@@ -14,8 +14,8 @@ You need a Mac or a Windows PC, a cable for the first install, and iOS 18 or lat
    and press Start. Sideloadly signs the app with your Apple ID; the .ipa itself isn't signed.
 4. On the iPhone: Settings, General, VPN & Device Management: trust your Apple ID. Then Settings,
    Privacy & Security, Developer Mode: turn it on and restart.
-5. Open the app, enter your access token (`accessToken` in `bridge/config.json`), tap Test
-   connection, then Save.
+5. Open the app and type your name. With an access token (`accessToken` in `bridge/config.json`): press
+   Continue, then **This is my name**, and enter it. Everyone else pastes the invite link they were sent.
 
 On a Mac with Xcode 26 you can leave Sideloadly out: open `WesleysLLM.xcodeproj`, choose your Apple ID as
 the team under Signing & Capabilities, pick the iPhone at the top and press Run. Your Apple ID then only
@@ -33,6 +33,7 @@ settings stay on the phone, so nothing is lost. A free Apple ID allows 3 sideloa
 - Notifications: iOS pauses apps about 30 seconds after they leave the screen. The app keeps listening
   that long, then iOS wakes it now and then to check. Real push needs a paid Apple developer account.
   Replies are written on the PC and never depend on the app staying open.
+- An invite or sign-in link opens the website, not the app: paste it on the app's first screen.
 - A setup link looks like `wesleysllm://setup?bridge=https://your-pc.your-tailnet.ts.net`.
 
 ## Build and test

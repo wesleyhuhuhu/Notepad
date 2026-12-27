@@ -96,6 +96,41 @@ class Base: XCTestCase {
         c.receive(minimumIncompleteLength: 1, maximumLength: 9) { _, _, _, _ in done.fulfill() }
         wait(for: [done], timeout: 20); c.cancel()
     }
+    // Asks the stand-in bridge something itself, as its owner.
+    func ask(_ path: String, _ body: String? = nil) -> [String: Any] {
+        let c = NWConnection(host: "127.0.0.1", port: 8899, using: .tcp), done = expectation(description: path)
+        var got = Data()
+        func more() { c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { d, _, end, e in if let d { got.append(d) }; if end || e != nil { done.fulfill() } else { more() } } }
+        let b = body ?? ""
+        c.start(queue: .global())
+        c.send(content: Data("\(body == nil ? "GET" : "POST") \(path) HTTP/1.0\r\nAuthorization: Bearer test-login-only\r\nContent-Type: application/json\r\nContent-Length: \(b.utf8.count)\r\n\r\n\(b)".utf8), completion: .contentProcessed { _ in })
+        more()
+        wait(for: [done], timeout: 20); c.cancel()
+        let text = String(decoding: got, as: UTF8.self)
+        guard let a = text.range(of: "\r\n\r\n") else { XCTFail("no answer to \(path)"); return [:] }
+        return (try? JSONSerialization.jsonObject(with: Data(text[a.upperBound...].utf8))) as? [String: Any] ?? [:]
+    }
+    // Types into a field after emptying it.
+    func fill(_ id: String, _ text: String) {
+        guard see(el(id), id) else { return }
+        el(id).coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap(); pause(0.4) // behind its text
+        if let old = el(id).value as? String, !old.isEmpty, old != "Paste it here" { el(id).typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 1)) }
+        el(id).typeText(text)
+    }
+    // Presses Continue on the sign-in screen, which the keyboard may cover.
+    func goOn() {
+        let b = el("signIn"), k = app.keyboards.firstMatch
+        for _ in 0..<4 where k.exists && b.exists && b.frame.maxY > k.frame.minY - 6 { app.swipeUp(velocity: .slow); pause(0.5) }
+        tap(b, "Continue")
+    }
+    // Scrolls a sheet until something in it can be tapped.
+    func down(to e: XCUIElement, _ what: String) {
+        for _ in 0..<9 { pause(0.6); if e.exists, e.frame.midY > 120, e.frame.midY < app.frame.height - 150 { return }; app.swipeUp(velocity: .slow) }
+        snap("not reached " + what); XCTFail("not reached: \(what)")
+    }
+    func signedIn(as name: String) {
+        see(el("project"), "the app, signed in as \(name)"); tap(el("chats"), "chats"); see(label("Signed in as \(name)"), "who is signed in"); pause()
+    }
     func gone(_ e: XCUIElement, _ what: String, _ time: TimeInterval) {
         let x = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: e)
         if XCTWaiter().wait(for: [x], timeout: time) != .completed { snap("still there " + what); XCTFail("still there: \(what)") }
@@ -171,8 +206,9 @@ final class PhoneTests: Base {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")
         tap(el("settings"), "settings"); see(el("url"), "settings sheet"); pause(1); snap("40 settings")
-        app.swipeUp(); pause(); tap(el("test"), "Test connection"); see(label("Connected as Sam"), "test result"); snap("41 settings end")
-        if el("pick-Secondary model").exists { el("pick-Secondary model").tap(); pause(); snap("42 secondary model") } else { XCTFail("no secondary model") }
+        let second = el("pick-Secondary model")
+        down(to: second, "the secondary model"); second.tap(); pause(); snap("42 secondary model"); second.tap(); pause()
+        down(to: el("test"), "Test connection"); el("test").tap(); see(label("Connected as Sam"), "test result"); pause(); snap("41 settings end")
         app.buttons["Cancel"].firstMatch.tap(); pause()
         tap(el("notes"), "notes"); see(el("notesText"), "notes sheet"); pause(1); snap("43 notes")
         el("notesText").tap(); el("notesText").typeText("- Written by the test\n"); tap(el("saveNotes"), "Save"); see(label("Saved."), "saved"); snap("44 notes saved")
@@ -353,6 +389,63 @@ final class PhoneTests: Base {
         }
         print("KEPT \(el("project").value as? String ?? "?")"); snap("91 folders after")
     }
+    // The sign-in screen: a name that's in use, the owner's token, and a new person with the invite link, who
+    // uses Codepad in a project of their own, signs out and comes back with just the name.
+    func testESignIn() {
+        let mia = "Mia\(Int.random(in: 1000...9999))", link = "https://wesleyhuhuhu.github.io/Notepad/#invite=\(ask("/api/status")["invite"] as? String ?? "?")"
+        start(["TEST_TOKEN": ""])
+        see(el("name"), "the sign-in screen"); pause(1.5); snap("a0 sign in"); XCTAssertFalse(el("project").exists, "nothing else is there")
+        fill("name", "Sam"); film("in-use"); goOn()
+        see(words("“Sam” is already in use. Try adding your last name."), "the name is in use"); pause(); snap("a1 in use")
+        tap(el("myName"), "This is my name"); see(el("signInToken"), "the token field"); pause(); snap("a2 token")
+        fill("signInToken", "test-login-only"); goOn(); signedIn(as: "Sam"); snap("a3 signed in with the token")
+        XCTAssertFalse(el("signOut").exists, "only people with just a name have Sign out")
+
+        start(["TEST_TOKEN": "", "TEST_THEME": "light"])
+        fill("name", mia); goOn(); see(words("Paste your invite link"), "it takes an invite")
+        fill("invite", "zzzz"); goOn(); see(words("That invite link doesn't work"), "a wrong one"); pause(); snap("a4 wrong invite")
+        fill("invite", link); film("sign-in"); goOn()
+        see(label("You're signed in as \(mia)"), "the welcome"); pause(1); snap("a5 signed in with a name")
+        signedIn(as: mia); see(el("signOut"), "Sign out"); XCTAssertFalse(el("viewAs").exists, "no one else's chats"); snap("a6 a guest's list")
+        tap(el("newCodepad"), "Codepad"); see(words("It works in projects you made"), "what a guest can do"); see(label("There is no project yet"), "no projects of others"); pause(1); snap("a7 a guest's Codepad")
+        tap(el("start"), "New project"); fill("projectName", mia + " App"); tap(el("create"), "Create"); pause(1.5)
+        tap(el("start"), "Start"); see(label("Codepad on"), "the session"); say("Something short"); see(words("Nothing to change here"), "the answer", 60); idle(); snap("a8 a guest's session")
+        tap(el("settings"), "settings"); see(el("copy-myLink"), "their sign-in link"); XCTAssertFalse(el("url").exists, "no address or token to look after"); XCTAssertFalse(el("copy-inviteLink").exists, "no invite link"); pause(); snap("a9 a guest's settings")
+        tap(el("copy-myLink"), "Copy"); see(label("Copied"), "Copied", 5); app.buttons["Cancel"].firstMatch.tap(); pause()
+
+        tap(el("chats"), "chats"); tap(el("signOut"), "Sign out"); see(el("name"), "the sign-in screen again"); XCTAssertFalse(el("invite").exists, "the invite is remembered"); pause(); snap("b0 signed out")
+        fill("name", mia.lowercased()); goOn(); signedIn(as: mia); see(label(mia + " App"), "their session is still there"); snap("b1 back again")
+        app.terminate(); start(["TEST_TOKEN": "saved", "TEST_FRESH": "0"]); signedIn(as: mia)
+
+        // The same name on another phone.
+        start(["TEST_TOKEN": ""]); fill("name", mia); fill("invite", link); goOn(); see(words("“\(mia)” is already in use"), "someone else's name"); pause(); snap("b2 taken")
+        fill("name", mia + " Chen"); goOn(); signedIn(as: mia + " Chen")
+    }
+    // The owner's side: everyone's conversations by person, the invite link, and what each person may do.
+    func testFPeople() {
+        let zoe = "Zoe\(Int.random(in: 1000...9999))", code = ask("/api/status")["invite"] as? String ?? "?"
+        XCTAssertNotNil(ask("/api/sign-in", #"{"name":"Yan\#(Int.random(in: 1000...9999))","invite":"\#(code)"}"#)["token"], "someone new")
+        guard let key = ask("/api/sign-in", #"{"name":"\#(zoe)","invite":"\#(code)"}"#)["token"] as? String else { return XCTFail("no token for \(zoe)") }
+        start(); see(label("Model: qwen4-35b"), "the loaded model"); tap(el("chats"), "chats")
+        tap(el("pick-Whose chats"), "whose chats"); pause(); snap("c0 whose chats"); film("everyone")
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Everyone'")).firstMatch, "Everyone")
+        see(el("person-You"), "your group"); see(el("person-Alex"), "Alex's group"); pause(1); snap("c1 everyone by person")
+        XCTAssertLessThan(el("person-You").frame.minY, el("person-Alex").frame.minY, "you come first")
+        app.swipeLeft(); pause(); tap(el("settings"), "settings")
+        down(to: el("copy-inviteLink"), "the invite link"); XCTAssertTrue(el("inviteLink").label.hasSuffix("#bridge=http%3A%2F%2F127.0.0.1%3A8899&invite=\(code)"), "the link: \(el("inviteLink").label)"); snap("c2 invite link")
+        tap(el("replaceInvite"), "Replace"); see(label("Replace the invite link?"), "the question"); pause(); snap("c3 replace"); app.buttons.matching(NSPredicate(format: "label == 'Cancel'")).allElementsBoundByIndex.last { $0.isHittable }?.tap(); pause()
+        XCTAssertEqual(ask("/api/status")["invite"] as? String, code, "not replaced after Cancel")
+        let access = el("pick-Codepad access for " + zoe)
+        down(to: access, "Codepad access"); snap("c4 people")
+        tap(el("linkOf-" + zoe), "their sign-in link"); see(label("\(zoe)’s sign-in link"), "the card"); pause(); snap("c5 their link"); tap(el("askOK"), "Copy"); pause()
+        access.tap(); pause(); snap("c6 levels"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'No Codepad'")).allElementsBoundByIndex.last ?? access, "No Codepad"); see(words("\(zoe): no codepad"), "it's changed"); pause(); snap("c7 changed")
+        // What that person has then.
+        start(["TEST_TOKEN": key]); see(label("What are we working on?"), "the welcome"); pause(1); snap("c8 without Codepad")
+        XCTAssertFalse(label("Work in a folder").exists, "no Codepad to start"); see(label("Improve my writing"), "another start")
+        tap(el("chats"), "chats"); see(el("newChat"), "the list"); XCTAssertFalse(el("newCodepad").exists, "no Codepad button"); snap("c9 their list")
+        _ = ask("/api/people", #"{"id":"\#(key.split(separator: "-")[1])","codepad":"blocked"}"#)
+        start(["TEST_TOKEN": key]); see(words("That sign-in doesn't work anymore"), "blocked: back to signing in"); see(el("name"), "the sign-in screen"); snap("d0 blocked")
+    }
     // A chat opens even when the page that draws its formulas doesn't start (here for 100 s).
     func test9SlowFormulas() {
         start(["TEST_SLOWMATH": "1"])
@@ -369,6 +462,12 @@ final class PadTests: Base {
         tap(el("chat-Rate limiter"), "Rate limiter"); see(label("Want me to add it"), "the chat"); pause(1); snap("71 pad chat")
         tap(el("project"), "project"); pause(); snap("72 pad menu"); label("Close menu").tap()
         XCUIDevice.shared.orientation = .portrait; pause(1.5); snap("73 pad portrait")
+    }
+    func testPadSignIn() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        start(["TEST_TOKEN": ""]); see(el("name"), "the sign-in screen"); pause(1.5); snap("78 pad sign in")
+        fill("name", "Alex"); goOn(); see(words("“Alex” is already in use"), "in use"); pause(); snap("79 pad in use")
+        XCUIDevice.shared.orientation = .portrait
     }
     // "Send now" and "Try again" in a Codepad session.
     func testPadQueue() {

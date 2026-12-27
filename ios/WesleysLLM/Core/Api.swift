@@ -98,7 +98,8 @@ struct Api: Sendable {
     }
 }
 
-// What the website keeps in localStorage. The access token goes in the phone's Keychain.
+// What the website keeps in localStorage. What signs this phone in goes in its Keychain: the access token,
+// the invite code, and the keys of the names it was signed in with before.
 enum Saved {
     static let d = UserDefaults.standard
     static func str(_ k: String, _ fallback: String = "") -> String { d.string(forKey: "llm." + k) ?? fallback }
@@ -109,24 +110,34 @@ enum Saved {
         set { d.set(newValue, forKey: "llm.seen") }
     }
 
-    private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local-llm-bridge", kSecAttrAccount as String: "token"]
-    static var token: String {
-        get {
-            var q = query
-            q[kSecReturnData as String] = true
-            var out: AnyObject?
-            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return str("token") }
-            return String(decoding: data, as: UTF8.self)
-        }
-        set {
-            SecItemDelete(query as CFDictionary)
-            d.removeObject(forKey: "llm.token")
-            guard !newValue.isEmpty else { return }
-            var q = query
-            q[kSecValueData as String] = Data(newValue.utf8)
-            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            // Some ways of sideloading leave an app without a Keychain; then it stays in the app's own settings.
-            if SecItemAdd(q as CFDictionary, nil) != errSecSuccess { set("token", newValue) }
-        }
+    private static func query(_ name: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local-llm-bridge", kSecAttrAccount as String: name] }
+    private static func secret(_ name: String) -> String {
+        var q = query(name)
+        q[kSecReturnData as String] = true
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return str(name) }
+        return String(decoding: data, as: UTF8.self)
+    }
+    private static func keep(_ name: String, _ value: String) {
+        SecItemDelete(query(name) as CFDictionary)
+        d.removeObject(forKey: "llm." + name)
+        guard !value.isEmpty else { return }
+        var q = query(name)
+        q[kSecValueData as String] = Data(value.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        // Some ways of sideloading leave an app without a Keychain; then it stays in the app's own settings.
+        if SecItemAdd(q as CFDictionary, nil) != errSecSuccess { set(name, value) }
+    }
+    static var token: String { get { secret("token") } set { keep("token", newValue) } }
+    static var invite: String { get { secret("invite") } set { keep("invite", newValue) } }
+    static var keys: [String] {
+        get { secret("keys").split(separator: "\n").map(String.init) }
+        set { keep("keys", newValue.suffix(10).joined(separator: "\n")) }
+    }
+    // Everything about whoever was signed in, except what lets them sign in again with their name.
+    static func forgetPerson() {
+        let stay: Set<String> = ["llm.bridgeUrl", "llm.theme", "llm.invite", "llm.keys"]
+        for k in d.dictionaryRepresentation().keys where k.hasPrefix("llm.") && !stay.contains(k) { d.removeObject(forKey: k) }
+        token = ""
     }
 }
