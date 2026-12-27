@@ -11,6 +11,7 @@ import UIKit
     private var watching: [NSKeyValueObservation] = []
     private var link: CADisplayLink?
     private var stick = true, away = false, ours = false
+    private var goal: (() -> CGFloat?)? // gliding to another place than the end
     private var lastTop: CGFloat = 0, lastBounds = CGSize.zero
     private var last: CFTimeInterval = 0, atOnceUntil: CFTimeInterval = 0
 
@@ -25,11 +26,16 @@ import UIKit
     }
     // Another chat: straight to its end, and held there while its messages are being measured.
     func open() {
-        stick = true
+        stick = true; goal = nil
         atOnceUntil = CACurrentMediaTime() + 0.6
         run()
     }
-    func toEnd() { stick = true; run() }
+    func toEnd() { stick = true; goal = nil; run() }
+    // Glides to another place, counted from the top, and stays there.
+    func go(to place: @escaping () -> CGFloat?) {
+        stick = false; goal = place; atOnceUntil = 0
+        run()
+    }
     // Something above the screen turned out taller or shorter.
     func shift(_ y: CGFloat) {
         guard let v = view, !v.isScrollAnimating else { return }
@@ -56,7 +62,7 @@ import UIKit
             // The keyboard or a longer draft changes the space: the end moves along with it.
             if resized, below > 0 { put(v, end(v)) } else if below > 0.5 { run() }
         }
-        let far = end(v) - v.contentOffset.y > 200 && link == nil
+        let far = end(v) - v.contentOffset.y > 200 && (link == nil || goal != nil)
         if far != away { away = far; DispatchQueue.main.async { self.onAway(far) } }
     }
     private func put(_ v: UIScrollView, _ y: CGFloat) {
@@ -74,9 +80,10 @@ import UIKit
         l.add(to: .main, forMode: .common)
         link = l
     }
-    private func rest() { link?.invalidate(); link = nil; changed() }
+    private func rest() { link?.invalidate(); link = nil; goal = nil; changed() }
     @objc private func step(_ l: CADisplayLink) {
-        guard let v = view, stick, !touching(v), !v.isScrollAnimating else { return rest() }
+        guard let v = view, stick || goal != nil, !touching(v), !v.isScrollAnimating else { return rest() }
+        if let goal { return glide(v, l, goal()) }
         let to = end(v), y = v.contentOffset.y, gap = to - y, held = l.timestamp < atOnceUntil
         let dt = last == 0 ? 1 / 120 : min(0.05, l.timestamp - last)
         last = l.timestamp
@@ -88,6 +95,21 @@ import UIKit
         // From far away: the last stretch is enough to see where it's going.
         let from = max(y, to - v.bounds.height * 2.5)
         put(v, from + max(0.5, (to - from) * (1 - exp(-dt * 15))) * (gap > 0 ? 1 : 0) + (gap < 0 ? gap : 0))
+    }
+    // The same movement, to another place.
+    private func glide(_ v: UIScrollView, _ l: CADisplayLink, _ place: CGFloat?) {
+        guard let place else { return rest() }
+        let to = min(end(v), place - v.adjustedContentInset.top), y = v.contentOffset.y, gap = to - y
+        let dt = last == 0 ? 1 / 120 : min(0.05, l.timestamp - last)
+        last = l.timestamp
+        if Move.calm || abs(gap) < 0.6 {
+            put(v, to)
+            // Arrived, but a row there may only now get its real height: hold on for a moment.
+            if atOnceUntil == 0 { atOnceUntil = l.timestamp + 0.25 } else if l.timestamp > atOnceUntil { atOnceUntil = 0; rest() }
+            return
+        }
+        let far = v.bounds.height * 2.5, from = min(max(y, to - far), to + far), move = (to - from) * (1 - exp(-dt * 13))
+        put(v, abs(to - from) < 0.5 ? to : from + (abs(move) < 0.5 ? (gap > 0 ? 0.5 : -0.5) : move))
     }
 }
 

@@ -142,6 +142,7 @@ struct Conversation: View {
     @State private var follower = Follower()
     @State private var around = RowWindow()
     @State private var away = false // far from the end
+    @State private var long = false // the reply on screen started above it
     @State private var short = false // little room, with the keyboard open
 
     private var rows: [Row] {
@@ -181,6 +182,7 @@ struct Conversation: View {
             follower.onAway = { a in withAnimation(Move.snap) { away = a } }
             follower.onMove = { [around] v in around.fit(top: v.contentOffset.y + v.adjustedContentInset.top, screen: v.bounds.height, width: v.bounds.width) }
             around.move = { [follower] y in follower.shift(y) }
+            around.onLong = { l in withAnimation(Move.snap) { long = l } }
         }
         .onChange(of: store.scrollTick) { follower.toEnd() }
         .onChange(of: store.chat?.id) { follower.open() }
@@ -194,19 +196,32 @@ struct Conversation: View {
         .opacity(store.opening.isEmpty ? 1 : 0.5)
         .overlay(alignment: .bottom) {
             if away, !store.messages.isEmpty {
-                Button { Haptic.tap(); follower.toEnd() } label: {
-                    HStack(spacing: 7) {
-                        if store.running { Dot(kind: "running", size: 7) }
-                        Text("Latest"); Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold))
-                    }
-                    .font(.g(13, 550)).foregroundStyle(C.text).padding(.horizontal, 16).frame(minHeight: 36)
-                    .background(.regularMaterial, in: Capsule()).overlay(Capsule().strokeBorder(C.borderStrong)).shadow(color: C.shadow, radius: 14, y: 6)
-                }
-                .buttonStyle(Press()).padding(.bottom, 12).accessibilityIdentifier("latest")
-                .transition(.scale(scale: 0.7, anchor: .bottom).combined(with: .opacity))
+                jump("Latest", "arrow.down", dot: store.running) { follower.toEnd() }
+                    .padding(.bottom, 12).accessibilityIdentifier("latest")
+                    .transition(.scale(scale: 0.7, anchor: .bottom).combined(with: .opacity))
+            }
+        }
+        .overlay(alignment: .top) {
+            if long, !store.messages.isEmpty {
+                jump("Start of reply", "arrow.up") { if let place = around.startOfReply() { follower.go(to: place) } }
+                    .padding(.top, 12).accessibilityIdentifier("replyStart")
+                    .transition(.scale(scale: 0.7, anchor: .top).combined(with: .opacity))
             }
         }
         .contentShape(Rectangle())
+    }
+
+    // A button that floats over the conversation and scrolls it.
+    private func jump(_ text: String, _ icon: String, dot: Bool = false, _ go: @escaping () -> Void) -> some View {
+        Button { Haptic.tap(); go() } label: {
+            HStack(spacing: 7) {
+                if dot { Dot(kind: "running", size: 7) }
+                Text(text); Image(systemName: icon).font(.system(size: 11, weight: .bold))
+            }
+            .font(.g(13, 550)).foregroundStyle(C.text).padding(.horizontal, 16).frame(minHeight: 36)
+            .background(.regularMaterial, in: Capsule()).overlay(Capsule().strokeBorder(C.borderStrong)).shadow(color: C.shadow, radius: 14, y: 6)
+        }
+        .buttonStyle(Press())
     }
 
     @ViewBuilder private func row(_ r: Row, _ can: Set<String>) -> some View {

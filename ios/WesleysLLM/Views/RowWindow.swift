@@ -24,12 +24,16 @@ import UIKit
     @ObservationIgnored private var width: CGFloat = 390
     @ObservationIgnored private var openedAt: CFTimeInterval = 0 // until its end is on screen
     @ObservationIgnored var move: (CGFloat) -> Void = { _ in }
+    @ObservationIgnored private var first: [Int?] = [] // per row: where the reply it belongs to starts
+    @ObservationIgnored private var newest: Int? // your last message
+    @ObservationIgnored private var long: Key? // see longReply
+    @ObservationIgnored var onLong: (Bool) -> Void = { _ in }
 
     // The rows to show now, and the space above and below them.
     func show(_ rows: [Row], chat id: String) -> (above: CGFloat, rows: [Row], below: CGFloat) {
         _ = tick
         let other = id != chat
-        if other { known = [:]; guessed = [:]; chat = id; openedAt = CACurrentMediaTime() }
+        if other { known = [:]; guessed = [:]; chat = id; openedAt = CACurrentMediaTime(); tell(nil) }
         let new = rows.map(\.id)
         if other || new != keys {
             let toEnd = range.upperBound >= keys.count
@@ -37,6 +41,7 @@ import UIKit
             keys = new
             place = Dictionary(new.enumerated().map { ($1, $0) }) { a, _ in a }
             heights = rows.enumerated().map { i, r in known[new[i]] ?? guess(r, new[i]) }
+            replies(rows)
             // The same rows as before, plus what was added at the end if that was showing.
             let lo = first.flatMap { place[$0] } ?? range.lowerBound, hi = toEnd ? new.count : last.flatMap { place[$0] }.map { $0 + 1 } ?? min(range.upperBound, new.count)
             range = other || range.isEmpty || lo >= hi ? tail() : lo..<hi
@@ -66,12 +71,57 @@ import UIKit
             guard top + screen * 2 > sum(0..<heights.count) || CACurrentMediaTime() - openedAt > 1 else { return }
             openedAt = 0
         }
+        tell(longReply())
         let need = rows(from: top - screen * 0.6, to: top + screen * 1.6)
         if range.lowerBound <= need.lowerBound, range.upperBound >= need.upperBound, sum(range) < screen * 7 { return }
         let new = rows(from: top - screen * 1.7, to: top + screen * 2.7)
         guard new != range else { return }
         range = new
         tick += 1
+    }
+
+    private func tell(_ up: Key?) {
+        let on = up != nil
+        if on != (long != nil) { DispatchQueue.main.async { self.onLong(on) } }
+        long = up
+    }
+    private func replies(_ rows: [Row]) {
+        var start: Int?, of = ""
+        newest = nil
+        first = rows.enumerated().map { i, r in
+            let m: Message
+            switch r {
+            case .message(let x) where x.role == "user": newest = i; start = nil; of = ""; return nil
+            case .message(let x) where x.role == "assistant": m = x
+            case .step(let x, _, _), .end(let x): m = x
+            default: start = nil; of = ""; return nil
+            }
+            if m.id != of { start = i; of = m.id }
+            return start
+        }
+    }
+    // The reply in the middle of the screen, if it started well above the top. An older one doesn't
+    // count while your newest message is on screen: the answer to that is what you're waiting for.
+    private func longReply() -> Key? {
+        var y: CGFloat = 0
+        for (i, h) in heights.enumerated() {
+            y += h
+            guard y > top + screen / 2 else { continue }
+            guard let s = first[i], sum(0..<s) < top - 120 else { return nil }
+            if let n = newest, n > s, sum(0..<n) < top + screen { return nil }
+            return keys[s]
+        }
+        return nil
+    }
+    // Where to scroll to for the start of that reply, with the end of your message above it. It's asked
+    // again on the way there: rows get their real heights when they come on screen.
+    func startOfReply() -> (() -> CGFloat?)? {
+        guard let long else { return nil }
+        return { [weak self] in
+            guard let self, let i = self.place[long] else { return nil }
+            let before = i > 0 ? self.heights[i - 1] : 0
+            return max(0, self.sum(0..<i) + Self.lead - (before < 170 ? before + 18 : 146)) // all of a short message
+        }
     }
 
     private func sum(_ r: Range<Int>) -> CGFloat { heights[r].reduce(0, +) }

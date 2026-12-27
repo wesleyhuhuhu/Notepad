@@ -75,6 +75,13 @@ async function job(c) {
   const end = (text = '') => send(id, { type: 'result', subtype: 'success', turns: 6, durationMs: Date.now() - t0, isError: false, text, stats: { output: 512, tps: 104.2, genSeconds: 4.9 } });
   await send(id, { type: 'session', sessionId: 's-' + id }, { type: 'gen', phase: 'reading', prompt: 21000, waited: 1 });
   if (c.content.startsWith('/compact')) { await sleep(700); await send(id, { type: 'compacted', before: 42000, after: 3000, context: 524288 }); return end(); }
+  if (c.content.includes('many')) {
+    // A long job: hundreds of steps, with texts of all sizes in between.
+    for (let i = 1; i <= 240; i++) await send(id, { type: 'block_start', kind: 'text' }, { type: 'delta', text: `Part ${i}. ` + 'The next file needs the same change as the last one. '.repeat(1 + (i * 7) % 9) }, ...[1, 2, 3].slice(0, 1 + i % 3).flatMap((n) => [{ type: 'tool_use', toolId: `m${i}-${n}`, name: 'Read', input: { file_path: `src/part${i}-${n}.js` } }, { type: 'tool_result', toolId: `m${i}-${n}`, ok: true, result: 'const a = 1;' }]));
+    await say('All 240 parts are done.');
+    await seen(90000);
+    return end();
+  }
   await sleep(500);
   if (c.content.includes('short')) { await say('Nothing to change here.'); await seen(21000); return end(); }
   await send(id, { type: 'gen', phase: 'thinking', tokens: 60, tps: 101 });
@@ -131,6 +138,7 @@ async function chat(title, body, headers, ...texts) {
 await chat('Rate limiter', {}, H, 'Write a rate limiter for the bridge, fast please');
 await chat('Forecast page', { project: 'Weather App' }, H, 'Explain the forecast page');
 await chat("Alex's trip", {}, { ...H, Authorization: 'Bearer test-login-for-alex' }, 'Plan a weekend trip');
+await chat('Many steps', { kind: 'code', host: 'testpc', cwd: path.join(root, 'demo'), permissionMode: 'allowAll' }, H, 'Take many steps');
 const long = await chat('Long chat', {}, H, ...Array.from({ length: 12 }, (_, i) => `Fast showcase number ${i + 1}: write the limiter again`));
 await idle(long);
 fs.writeFileSync(path.join(D, 'ready'), 'yes');

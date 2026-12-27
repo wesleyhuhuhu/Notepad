@@ -62,6 +62,13 @@ class Base: XCTestCase {
         }
         snap("not reached " + what); XCTFail("not reached: \(what)"); return nil
     }
+    // Your message is right below the bar at the top, so the start of the reply to it is on screen.
+    func atTop(_ text: String) {
+        let e = label(text)
+        guard see(e, "the message " + text) else { return }
+        let y = still(e)?.minY ?? 0
+        if y < 140 || y > 270 { snap("not at the top " + text); XCTFail("\(text) isn't at the top but at \(y)") }
+    }
     // Names a moment, so the frames after it can be cut from the screen recording (standin/strip.swift).
     private static var films = 0
     func film(_ name: String) { Self.films += 1; print("FILM \(Date().timeIntervalSince1970) \(Self.films)-\(name)") }
@@ -147,7 +154,7 @@ final class PhoneTests: Base {
         see(el("allow"), "approval card", 90); pause(); snap("34 approval")
         film("allow"); tap(el("allow"), "Allow"); pause(2); snap("35 allowed")
         idle(120); pause(1); snap("36 done")
-        app.swipeDown(); app.swipeDown(); pause(2)
+        tap(el("replyStart"), "Start of reply"); pause(1.5); atTop("Add a rate limiter"); snap("36b start of reply")
         reach(app.buttons.matching(identifier: "step"), "a step")?.tap(); see(el("longText"), "the step's output"); pause(); snap("37 step open")
         tap(el("latest"), "Latest"); pause(1)
         for _ in 0..<6 where !inside(still(el("mode"))) { app.swipeDown(velocity: .fast) }
@@ -234,6 +241,29 @@ final class PhoneTests: Base {
             print("TYPED round \(i + 1), still writing: \(el("live").exists)")
         }
         snap("90 typed")
+    }
+    // The way back to where a long reply starts: when it's done, while it's written, and past hundreds of steps.
+    func testAReplyStart() {
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model"); XCTAssertFalse(el("replyStart").exists, "nothing to go back to yet")
+        say("Fast showcase please"); pause(1); idle()
+        tap(el("replyStart"), "Start of reply"); pause(1.5); atTop("Fast showcase please"); snap("70 start of reply")
+        XCTAssertFalse(el("replyStart").exists, "gone once you're there")
+        tap(el("latest"), "Latest"); pause(1.5); see(el("replyStart"), "Start of reply at the end")
+        say("Now write slowly"); see(el("live"), "the live line"); pause(1)
+        XCTAssertFalse(el("replyStart").exists, "hidden while the new message is on screen")
+        see(el("replyStart"), "the button once the reply is longer than the screen", 90)
+        film("reply-start"); tap(el("replyStart"), "Start of reply"); pause(1.5); atTop("Now write slowly"); snap("71 while writing")
+        let y = still(label("Now write slowly"))?.minY ?? 0; pause(3)
+        XCTAssertEqual(still(label("Now write slowly"))?.minY ?? -1, y, accuracy: 1, "it stays there while more is written")
+        XCTAssertTrue(el("live").exists, "still writing")
+        tap(el("latest"), "Latest"); pause(1.5); snap("72 back at the end")
+        open("Long chat"); pause(1)
+        tap(el("replyStart"), "Start of reply"); pause(1.5); atTop("Fast showcase number 12"); snap("73 long chat")
+        tap(el("project"), "project button"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'demo' AND NOT (identifier BEGINSWITH 'chat-')")).firstMatch, "demo")
+        see(label("All 240 parts are done"), "the end of the session"); pause(1)
+        film("many-steps"); tap(el("replyStart"), "Start of reply"); pause(2.5); atTop("Take many steps"); snap("74 past many steps")
+        tap(el("latest"), "Latest"); pause(2); see(label("All 240 parts are done"), "the end again"); snap("75 end of many steps")
     }
     // A chat opens even when the page that draws its formulas doesn't start (here for 100 s).
     func test9SlowFormulas() {
