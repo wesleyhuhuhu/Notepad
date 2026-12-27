@@ -218,6 +218,12 @@ final class PhoneTests: Base {
         }
         snap("90 typed")
     }
+    // A chat opens even when the page that draws its formulas doesn't start (here for 100 s).
+    func test9SlowFormulas() {
+        start(["TEST_SLOWMATH": "1"])
+        see(label("Model: qwen4-35b"), "the loaded model")
+        open("Rate limiter"); see(label("Want me to add it"), "the chat"); snap("95 opened without formulas")
+    }
 }
 
 final class PadTests: Base {

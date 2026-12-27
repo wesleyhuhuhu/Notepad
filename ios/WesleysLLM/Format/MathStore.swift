@@ -35,7 +35,13 @@ struct DrawnMath {
             web = w
             let win = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow ?? ($0 as? UIWindowScene)?.windows.first }.first
             win?.insertSubview(w, at: 0) // behind the app
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["TEST_SLOWMATH"] != nil { // a page that takes very long to start
+                Task { try? await Task.sleep(for: .seconds(100)); w.loadFileURL(html, allowingReadAccessTo: dir) }
+            } else { w.loadFileURL(html, allowingReadAccessTo: dir) }
+            #else
             w.loadFileURL(html, allowingReadAccessTo: dir)
+            #endif
         }
         if !loaded { await withCheckedContinuation { waiters.append($0) } }
         return loaded ? web : nil

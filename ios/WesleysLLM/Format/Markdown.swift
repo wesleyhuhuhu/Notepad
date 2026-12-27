@@ -146,18 +146,19 @@ actor Formatter {
         }
     }
     // For a chat being opened: formatted before it's on screen, so nothing jumps.
-    func ready(_ text: String) async {
+    func ready(_ text: String, until: ContinuousClock.Instant) async {
         guard shown != text, !busy else { return }
-        await format(text, live: false)
+        await format(text, live: false, until: until)
     }
-    private func format(_ text: String, live: Bool) async {
+    // How long text waits for its formulas, so they are there from the start and nothing moves. The
+    // hidden page that draws them can be slow to start; then they come in once they are drawn.
+    nonisolated static var patience: ContinuousClock.Instant { ContinuousClock.now.advanced(by: .milliseconds(700)) }
+    private func format(_ text: String, live: Bool, until: ContinuousClock.Instant = BodyModel.patience) async {
         let d = await Formatter.shared.doc(text, keep: !live)
         let missing = Array(Set(d.flatMap(\.formulas))).filter { MathStore.shared.drawn[$0] == nil }
         if !missing.isEmpty {
-            if live { Task { await draw(missing) } } else {
-                _ = await MathStore.shared.draw(missing); tick += 1
-                if missing.contains(where: { MathStore.shared.drawn[$0] == nil }) { Task { await draw(missing, wait: 0.4) } }
-            }
+            Task { await draw(missing) }
+            while !live, !Task.isCancelled, ContinuousClock.now < until, missing.contains(where: { MathStore.shared.drawn[$0] == nil }) { try? await Task.sleep(for: .milliseconds(15)) }
         }
         shown = text
         if blocks != d { blocks = d }

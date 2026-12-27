@@ -390,11 +390,12 @@ enum Phase: String { case idle, read, think, write, wait }
         let ms = j.list("messages").map { Message($0) }
         // What's at the end is formatted before it's shown, so opening a chat doesn't jump.
         var left = 14
+        let until = BodyModel.patience
         for m in ms.reversed() where left > 0 {
             if m.role == "assistant" {
-                if let blocks = m.blocks { for b in blocks.suffix(30) where b.kind == .text { await b.body.ready(b.text) } } else { await m.body.ready(m.split.content) }
+                if let blocks = m.blocks { for b in blocks.suffix(30) where b.kind == .text { await b.body.ready(b.text, until: until) } } else { await m.body.ready(m.split.content, until: until) }
                 left -= 1
-            } else if m.role == "aside" { await m.body.ready(m.content) }
+            } else if m.role == "aside" { await m.body.ready(m.content, until: until) }
         }
         let other = chat?.id != c.id
         withAnimation(other ? Move.fade : nil) { chat = c; messages = ms }
