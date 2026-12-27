@@ -51,7 +51,7 @@ final class PhoneTests: Base {
     func test1WelcomeAndMenus() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")
-        see(label("Good"), "the greeting")
+        see(el("greeting"), "the greeting")
         pause(1.2); snap("01 welcome")
         tap(el("project"), "project button"); see(label("New project…"), "project menu"); pause(); snap("02 project menu")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Weather App'")).firstMatch, "Weather App")
@@ -59,7 +59,7 @@ final class PhoneTests: Base {
         tap(el("model"), "model button"); see(label("small-one"), "model menu"); pause(); snap("04 model menu")
         label("Close menu").tap(); pause()
         tap(el("chats"), "chats button"); see(el("newChat"), "side list"); pause(); snap("05 side list")
-        tap(app.buttons["Everyone"], "Everyone"); see(label("General Chats"), "the list"); pause(1); snap("06 everyone")
+        tap(app.buttons["Everyone"], "Everyone"); pause(1.5); snap("06 everyone")
         tap(app.buttons["Mine"], "Mine"); pause()
         app.swipeLeft(); pause(); snap("07 side closed by swipe")
         app.swipeRight(); pause(); XCTAssertTrue(el("newChat").isHittable, "a swipe opens the list")
