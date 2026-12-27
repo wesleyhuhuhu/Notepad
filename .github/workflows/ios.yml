@@ -70,7 +70,9 @@ jobs:
           xcrun simctl boot '${{ matrix.device }}' || true; xcrun simctl bootstatus '${{ matrix.device }}' | tail -1
           mkdir -p /tmp/shots; (xcrun simctl io '${{ matrix.device }}' recordVideo --codec=h264 --force /tmp/video.mp4 > /tmp/rec.log 2>&1 & echo $! > /tmp/rec.pid)
           for i in $(seq 40); do grep -q "Recording started" /tmp/rec.log && break; sleep 0.25; done; python3 -c "import time;print(time.time())" > /tmp/rec.start
-          (set +e; while true; do (echo "== $(date +%H%M%S)"; ps -Ao pcpu,comm -r | head -7) >> /tmp/shots/cpu.log; sleep 20; done) & echo $! > /tmp/load.pid
+          (set +e; while true; do T=$(date +%H%M%S); (echo "== $T"; ps -Ao pcpu,comm -r | head -7) >> /tmp/shots/cpu.log
+            # Using a whole core for longer than a moment: record what it's doing.
+            for i in 1 2 3 4; do P=$(pgrep -x WesleysLLM | head -1); C=$(ps -p "${P:-0}" -o pcpu= | cut -d. -f1); if [ "${C:-0}" -ge 85 ]; then H=$((H+1)); else H=0; fi; [ "${H:-0}" -ge 2 ] && sample $P 2 -mayDie -file /tmp/shots/sample-$(date +%H%M%S).txt >/dev/null 2>&1; sleep 5; done; done) & echo $! > /tmp/load.pid
           ONLY=""; for t in ${{ matrix.tests }}; do ONLY="$ONLY -only-testing:UITests/$t"; done
           xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult $ONLY -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
       - name: Collect screenshots

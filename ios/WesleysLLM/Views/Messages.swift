@@ -289,7 +289,12 @@ struct Foot: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !text.isEmpty { Text(text).font(.g(12)).monospacedDigit().foregroundStyle(C.faint).fixedSize(horizontal: false, vertical: true).transition(.opacity) }
                     if !parts.isEmpty {
-                        Button { Haptic.tap(); withAnimation(Move.soft) { m.thoughtsOpen.toggle() } } label: {
+                        Button {
+                            Haptic.tap()
+                            // Without the keyboard there's room for them, and this button stays on screen.
+                            if !m.thoughtsOpen { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+                            withAnimation(Move.soft) { m.thoughtsOpen.toggle() }
+                        } label: {
                             HStack(spacing: 4) { Text(parts.count > 1 ? "Thinking (\(parts.count))" : "Thinking").contentTransition(.numericText()); Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(m.thoughtsOpen ? 90 : 0)) }
                                 .font(.g(12, 500)).foregroundStyle(m.thoughtsOpen ? C.accent : C.faint).padding(.horizontal, 7).frame(minHeight: 28)
                                 .background(m.thoughtsOpen ? C.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous)).contentShape(Rectangle())
