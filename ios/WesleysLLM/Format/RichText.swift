@@ -52,66 +52,46 @@ enum Ink {
     }
 }
 
+// Draws a paragraph. While it's being written, new words come up in the accent colour and settle
+// into the text, with the caret after the last one.
 struct InkRenderer: TextRenderer {
-    var until = Int.max // the glyphs from here on are still arriving, and drawn by Arriving
+    var arrivals: [Arrival] = []
+    var now: TimeInterval = 0
+    var caret = false
+
     var displayPadding: EdgeInsets { EdgeInsets(top: 4, leading: 6, bottom: 6, trailing: 14) }
-    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) { Ink.draw(layout, 0..<until, in: ctx) }
-}
 
-// The end of a paragraph that's being written: new words come up in the accent colour and settle
-// into the text, with the caret after them. Only this small part is drawn again on every frame.
-struct Arriving: View {
-    let layout: Text.Layout
-    let origin: CGPoint
-    let arrivals: [Arrival]
-    let caret: Bool
-    let still: Bool // everything has settled
-
-    var body: some View {
-        let area = area
-        if !area.isNull {
-            TimelineView(.animation(paused: Move.calm || (still && !caret))) { t in
-                let now = still && !caret ? .infinity : t.date.timeIntervalSinceReferenceDate
-                Canvas { ctx, _ in
-                    ctx.translateBy(x: -area.minX, y: -area.minY)
-                    for (i, a) in arrivals.enumerated() {
-                        let part = a.from..<(i + 1 < arrivals.count ? max(a.from, arrivals[i + 1].from) : Int.max)
-                        let p = Move.calm ? 1 : max(0, min(1, (now - a.at) / Ink.time))
-                        if p >= 1 { Ink.draw(layout, part, in: ctx); continue }
-                        let e = 1 - pow(1 - p, 3)
-                        var c = ctx
-                        c.opacity = min(1, e * 1.25)
-                        c.translateBy(x: 0, y: (1 - e) * 5)
-                        c.drawLayer { l in
-                            Ink.draw(layout, part, in: l)
-                            l.blendMode = .sourceAtop
-                            l.fill(Path(area), with: .color(C.accent.opacity(1 - e)))
-                        }
-                    }
-                    if caret { drawCaret(ctx, now) }
-                }
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        let coming = arrivals.filter { now - $0.at < Ink.time }
+        Ink.draw(layout, 0..<(coming.first?.from ?? .max), in: ctx)
+        for (i, a) in coming.enumerated() {
+            let part = a.from..<(i + 1 < coming.count ? max(a.from, coming[i + 1].from) : Int.max)
+            let e = 1 - pow(1 - max(0, min(1, (now - a.at) / Ink.time)), 3)
+            var c = ctx
+            c.opacity = min(1, e * 1.25)
+            c.translateBy(x: 0, y: (1 - e) * 5)
+            c.drawLayer { l in
+                Ink.draw(layout, part, in: l)
+                l.blendMode = .sourceAtop
+                l.fill(Path(area(layout, from: a.from)), with: .color(C.accent.opacity(1 - e)))
             }
-            .frame(width: area.width, height: area.height)
-            .offset(x: origin.x + area.minX, y: origin.y + area.minY)
         }
+        if caret { drawCaret(layout, in: ctx) }
     }
-    // The lines with arriving words, and the last one for the caret.
-    private var area: CGRect {
-        let from = arrivals.first?.from ?? .max
+    private func area(_ layout: Text.Layout, from: Int) -> CGRect {
         var r = CGRect.null, pos = 0
         for line in layout {
             pos += line.reduce(0) { $0 + $1.count }
             if pos > from { r = r.union(line.typographicBounds.rect) }
         }
-        if caret, let l = layout.last { r = r.union(l.typographicBounds.rect) }
-        return r.isNull ? r : CGRect(x: r.minX - 8, y: r.minY - 6, width: r.width + 28, height: r.height + 16)
+        return r.isNull ? .zero : r.insetBy(dx: -8, dy: -6)
     }
-    private func drawCaret(_ ctx: GraphicsContext, _ now: TimeInterval) {
+    private func drawCaret(_ layout: Text.Layout, in ctx: GraphicsContext) {
         guard let line = layout.last else { return }
         let b = line.typographicBounds, h = b.ascent + b.descent
         let r = CGRect(x: b.rect.maxX + 4, y: b.rect.minY + h * 0.08, width: 6.5, height: h * 0.84)
         var c = ctx
-        c.opacity = 0.65 + 0.35 * cos(now * 5.6)
+        c.opacity = Move.calm ? 1 : 0.65 + 0.35 * cos(now * 5.6)
         c.fill(Path(roundedRect: r, cornerRadius: 3.2, style: .continuous), with: .linearGradient(Gradient(colors: [C.accent3, C.accent, C.accent2]), startPoint: CGPoint(x: r.midX, y: r.minY), endPoint: CGPoint(x: r.midX, y: r.maxY)))
     }
 }
@@ -133,14 +113,11 @@ struct RichText: View {
         let text = text, arrivals = ledger.arrivals(length, live: live)
         Group {
             if live || caret {
-                text.textRenderer(InkRenderer(until: arrivals.first?.from ?? .max))
-                    .overlayPreferenceValue(Text.LayoutKey.self) { l in
-                        if let l = l.first, caret || !arrivals.isEmpty {
-                            GeometryReader { g in Arriving(layout: l.layout, origin: g[l.origin], arrivals: arrivals, caret: caret, still: settled == arrivals.last?.at) }
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                    }
-                    .transition(.identity) // the finished text takes its place at once
+                let still = settled == arrivals.last?.at && !caret
+                TimelineView(.animation(paused: Move.calm || still)) { t in
+                    text.textRenderer(InkRenderer(arrivals: arrivals, now: still || Move.calm ? .greatestFiniteMagnitude : t.date.timeIntervalSinceReferenceDate, caret: caret))
+                }
+                .transition(.identity) // the finished text takes its place at once
             } else if marked { text.textRenderer(InkRenderer()).transition(.identity) } else { text.transition(.identity) }
         }
         .lineSpacing(spacing)
@@ -176,9 +153,8 @@ struct RichText: View {
             case .text(let s, let f, let link): out = out + run(s, f, link)
             case .math(let tex, let display, let raw):
                 let f = Formula(tex: tex, display: display)
-                if let d = MathStore.shared.drawn[f], let img = d.image {
-                    let ink = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
-                    out = out + Text(Image(uiImage: d.colored ? img : img.withTintColor(ink, renderingMode: .alwaysOriginal))).baselineOffset(-d.depth)
+                if let d = MathStore.shared.inline(f, UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))) {
+                    out = out + Text(Image(uiImage: d.image)).baselineOffset(-d.depth)
                 } else { out = out + Text(verbatim: raw).font(.g(size, weight)) }
             case .image(let url, let alt):
                 if let img = Pictures.shared.ready[url] { out = out + Text(Image(uiImage: img)) } else { out = out + Text(verbatim: alt.isEmpty ? "[image]" : "[\(alt)]").font(.g(size, weight)).foregroundColor(C.muted) }

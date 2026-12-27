@@ -12,9 +12,10 @@ body { color: #000; }
 .f .b { display: inline-block; width: 0; height: 0; }
 </style></head><body><script>
 // Lays out formulas under each other and says where each one is (used by MathStore.swift).
-async function draw(items, size) {
+async function draw(items, size, ink) {
   document.body.textContent = '';
   document.body.style.fontSize = size + 'px';
+  document.body.style.color = ink; // seen only in formulas that set colours of their own
   const made = items.map((x) => {
     const e = document.createElement('div');
     e.className = 'f';

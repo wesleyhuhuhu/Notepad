@@ -277,7 +277,6 @@ struct Foot: View {
     let text: String
     let parts: [Thought]
     let live: Bool
-    @State private var spot = ScrollPosition(edge: .top)
     var body: some View {
         if !text.isEmpty || !parts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -293,16 +292,7 @@ struct Foot: View {
                     }
                 }
                 if m.thoughtsOpen, !parts.isEmpty {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
-                                Text(verbatim: p.text.trimmed).font(.g(13)).foregroundStyle(C.muted).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-                                Text(verbatim: p.then.isEmpty ? "" : "→ " + p.then).font(.m(11.5)).foregroundStyle(C.faint).lineLimit(1).padding(.top, 6).padding(.bottom, 14)
-                            }
-                        }
-                        .padding(.leading, 14)
-                    }
-                    .scrollPosition($spot).defaultScrollAnchor(live ? .bottom : .top).frame(maxHeight: 320).fixedSize(horizontal: false, vertical: true)
+                    LongText(parts: parts.map { .init(text: $0.text.trimmed, note: $0.then.isEmpty ? "" : "→ " + $0.then) }, color: C.muted, inset: UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 0), follow: live)
                     .overlay(alignment: .leading) { Rectangle().fill(C.border.mixed(C.accent, 0.35)).frame(width: 2) }
                     .transition(.opacity)
                 }

@@ -6,6 +6,7 @@ import UIKit
 // text keeps arriving while you scroll). As on the website, only an upward move by you stops it.
 @MainActor final class Follower: NSObject {
     var onAway: (Bool) -> Void = { _ in }
+    var onMove: (UIScrollView) -> Void = { _ in } // another part of the conversation is on screen
     private weak var view: UIScrollView?
     private var watching: [NSKeyValueObservation] = []
     private var link: CADisplayLink?
@@ -29,12 +30,21 @@ import UIKit
         run()
     }
     func toEnd() { stick = true; run() }
+    // Something above the screen turned out taller or shorter.
+    func shift(_ y: CGFloat) {
+        guard let v = view, !v.isScrollAnimating else { return }
+        ours = true
+        v.contentOffset.y = max(-v.adjustedContentInset.top, v.contentOffset.y + y)
+        ours = false
+        lastTop += y
+    }
 
     private func end(_ v: UIScrollView) -> CGFloat { max(-v.adjustedContentInset.top, v.contentSize.height + v.adjustedContentInset.bottom - v.bounds.height) }
     private func touching(_ v: UIScrollView) -> Bool { v.isTracking || v.isDragging || v.isDecelerating }
 
     private func changed() {
         guard let v = view, !ours else { return }
+        onMove(v)
         let y = v.contentOffset.y, below = end(v) - y, resized = v.bounds.size != lastBounds
         if touching(v) {
             atOnceUntil = 0
@@ -53,6 +63,7 @@ import UIKit
         ours = true
         v.contentOffset.y = y
         ours = false
+        onMove(v)
         lastTop = v.contentOffset.y; lastBounds = v.bounds.size
     }
     private func run() {

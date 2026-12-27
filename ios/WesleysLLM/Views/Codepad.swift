@@ -87,17 +87,8 @@ struct StepRow: View {
 struct Output: View {
     let text: String
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) { ForEach(Array(parts.enumerated()), id: \.offset) { _, p in Text(verbatim: p).font(.m(12)).foregroundStyle(C.text).lineSpacing(3) } }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10)
-        }
-        .frame(maxHeight: 260).fixedSize(horizontal: false, vertical: true)
+        LongText(parts: [.init(text: text)], mono: true, size: 12, inset: UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12), limit: 260)
         .background(C.codeBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(C.border))
-    }
-    // Long output in pieces of 80 lines, so only what's visible is laid out.
-    private var parts: [String] {
-        let l = text.split(separator: "\n", omittingEmptySubsequences: false)
-        return stride(from: 0, to: l.count, by: 80).map { l[$0..<min($0 + 80, l.count)].joined(separator: "\n") }
     }
 }
 

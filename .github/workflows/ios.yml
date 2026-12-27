@@ -47,12 +47,13 @@ jobs:
           - { name: chat, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test2Chat' }
           - { name: code, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test3Codepad PhoneTests/test6ModelSwitch PhoneTests/test1WelcomeAndMenus' }
           - { name: long, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test5LongChatAndList PhoneTests/test4Sheets' }
-          - { name: eager, device: 'iPhone 17 Pro', os: macos-26, rows: eager, tests: 'PhoneTests/test2Chat' }
           - { name: ipad, device: 'iPad Pro 13-inch (M5)', os: macos-26, tests: 'PadTests' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Start the simulator # its first start keeps the Mac busy for a while
+        run: (xcrun simctl boot '${{ matrix.device }}' >/dev/null 2>&1 &)
       - run: eval "$METAL"
       - name: Start the stand-in bridge
         run: nohup node ios/standin/rig.mjs > /tmp/rig.log 2>&1 &
@@ -69,8 +70,8 @@ jobs:
           mkdir -p /tmp/shots; (xcrun simctl io '${{ matrix.device }}' recordVideo --codec=h264 --force /tmp/video.mp4 > /tmp/rec.log 2>&1 & echo $! > /tmp/rec.pid)
           for i in $(seq 40); do grep -q "Recording started" /tmp/rec.log && break; sleep 0.25; done; python3 -c "import time;print(time.time())" > /tmp/rec.start
           # What the app is busy with, every few seconds.
-          (set +e; while true; do P=$(pgrep -x WesleysLLM | head -1); T=$(date +%H%M%S); [ -n "$P" ] && sample $P 2 -file /tmp/shots/sample-$T.txt >/dev/null 2>&1; (echo "== $T"; ps -Ao pcpu,comm -r | head -7) >> /tmp/shots/cpu.log; sleep 6; done) & echo $! > /tmp/sampler.pid
-          ONLY=""; for t in ${{ matrix.tests }}; do ONLY="$ONLY -only-testing:UITests/$t"; done; export TEST_RUNNER_ROWS='${{ matrix.rows }}'
+          (set +e; while true; do P=$(pgrep -x WesleysLLM | head -1); T=$(date +%H%M%S); [ -n "$P" ] && sample $P 2 -mayDie -file /tmp/shots/sample-$T.txt >/dev/null 2>&1; (echo "== $T"; ps -Ao pcpu,comm -r | head -7) >> /tmp/shots/cpu.log; sleep 6; done) & echo $! > /tmp/sampler.pid
+          ONLY=""; for t in ${{ matrix.tests }}; do ONLY="$ONLY -only-testing:UITests/$t"; done
           xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult $ONLY -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
       - name: Collect screenshots
         if: always()

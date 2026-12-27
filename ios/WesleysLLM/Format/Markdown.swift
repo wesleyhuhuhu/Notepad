@@ -154,9 +154,20 @@ actor Formatter {
         let d = await Formatter.shared.doc(text, keep: !live)
         let missing = Array(Set(d.flatMap(\.formulas))).filter { MathStore.shared.drawn[$0] == nil }
         if !missing.isEmpty {
-            if live { Task { if await MathStore.shared.draw(missing) { tick += 1 } } } else { _ = await MathStore.shared.draw(missing); tick += 1 }
+            if live { Task { await draw(missing) } } else {
+                _ = await MathStore.shared.draw(missing); tick += 1
+                if missing.contains(where: { MathStore.shared.drawn[$0] == nil }) { Task { await draw(missing, wait: 0.4) } }
+            }
         }
         shown = text
         if blocks != d { blocks = d }
+    }
+    // Formulas the hidden page didn't get ready in time are asked for again, a little later each time.
+    private func draw(_ list: [Formula], wait: Double = 0) async {
+        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+        _ = await MathStore.shared.draw(list)
+        tick += 1
+        let left = list.filter { MathStore.shared.drawn[$0] == nil }
+        if !left.isEmpty, wait < 5 { await draw(left, wait: max(0.4, wait * 2)) }
     }
 }

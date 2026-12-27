@@ -13,7 +13,7 @@ class Base: XCTestCase {
     }()
     func start(theme: String = "dark", _ more: [String: String] = [:]) {
         app = XCUIApplication()
-        app.launchEnvironment = ["TEST_BRIDGE": "http://127.0.0.1:8899", "TEST_TOKEN": "test-login-only", "TEST_THEME": theme, "TEST_FRESH": "1", "TEST_ROWS": ProcessInfo.processInfo.environment["ROWS"] ?? ""].merging(more) { $1 }
+        app.launchEnvironment = ["TEST_BRIDGE": "http://127.0.0.1:8899", "TEST_TOKEN": "test-login-only", "TEST_THEME": theme, "TEST_FRESH": "1"].merging(more) { $1 }
         app.launch()
     }
     func el(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
@@ -35,8 +35,9 @@ class Base: XCTestCase {
     private static var films = 0
     func film(_ name: String) { Self.films += 1; print("FILM \(Date().timeIntervalSince1970) \(Self.films)-\(name)") }
     func type(_ text: String) {
-        tap(el("input"), "message box"); el("input").typeText(text); pause(0.3)
-        let got = el("input").value as? String ?? ""
+        tap(el("input"), "message box"); el("input").typeText(text)
+        var got = ""
+        for _ in 0..<12 { got = el("input").value as? String ?? ""; if got == text { break }; pause(0.4) }
         XCTAssertEqual(got, text, "typed text changed; the keys that arrived: \(el("input").label)")
     }
     func say(_ text: String) { type(text); film("sent"); tap(el("send"), "send") }
@@ -84,8 +85,9 @@ final class PhoneTests: Base {
         say("Now write slowly")
         see(el("live"), "the live line"); pause(1.5); snap("16 live")
         type("How fast does it refill?"); pause(0.3); snap("17 aside button")
-        tap(el("aside"), "aside button"); see(label("It refills at"), "side answer"); pause(1.5); snap("18 side answer")
+        tap(el("aside"), "aside button"); see(label("It refills at"), "side answer", 60); pause(1.5); snap("18 side answer")
         tap(el("send"), "stop"); idle(); pause(); snap("19 stopped")
+        for _ in 0..<8 where !app.buttons.matching(identifier: "rewind").allElementsBoundByIndex.contains(where: \.isHittable) { app.swipeDown() }
         if let b = app.buttons.matching(identifier: "rewind").allElementsBoundByIndex.last(where: \.isHittable) { b.tap() } else { XCTFail("no rewind button") }
         see(el("undo"), "Undo"); pause(); snap("20 rewound")
         tap(el("undo"), "Undo"); pause(1); XCTAssertFalse(el("undo").exists); snap("21 restored")

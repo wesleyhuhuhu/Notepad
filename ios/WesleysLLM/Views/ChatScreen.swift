@@ -120,19 +120,18 @@ struct Sweep: View {
     }
 }
 
-// One line of the conversation. Codepad replies are split into their steps, so even a session with
-// hundreds of them only draws what's on screen.
+// One line of the conversation. Codepad replies are split into their steps.
 enum Row: Identifiable {
     case bar, codeWelcome, welcome, message(Message), step(Message, Block, joined: Bool), end(Message), undo
-    var id: String {
+    var id: RowWindow.Key {
         switch self {
-        case .bar: "bar"
-        case .codeWelcome: "codeWelcome"
-        case .welcome: "welcome"
-        case .message(let m): m.id
-        case .step(_, let b, _): b.id.uuidString
-        case .end(let m): m.id + "-end"
-        case .undo: "undo"
+        case .bar: .init(s: "bar")
+        case .codeWelcome: .init(s: "codeWelcome")
+        case .welcome: .init(s: "welcome")
+        case .message(let m): .init(s: m.id)
+        case .step(let m, let b, _): .init(s: m.id, b: b.id)
+        case .end(let m): .init(s: m.id + "-end")
+        case .undo: .init(s: "undo")
         }
     }
 }
@@ -141,6 +140,7 @@ struct Conversation: View {
     @Environment(Store.self) private var store
     @Binding var frames: [Menu: CGRect]
     @State private var follower = Follower()
+    @State private var around = RowWindow()
     @State private var away = false // far from the end
     @State private var short = false // little room, with the keyboard open
 
@@ -149,7 +149,7 @@ struct Conversation: View {
         if store.isCode { out.append(.bar); if store.messages.isEmpty { out.append(.codeWelcome) } } else if store.messages.isEmpty { out.append(.welcome) }
         for m in store.messages {
             guard let blocks = m.blocks else { out.append(.message(m)); continue }
-            let shown = blocks.filter { $0.kind != .thinking && !($0.kind == .text && $0.text.trimmed.isEmpty && !store.isStreaming(m)) }
+            let shown = blocks.filter { $0.kind != .thinking && !($0.kind == .text && !$0.text.contains { !$0.isWhitespace } && !store.isStreaming(m)) }
             for (i, b) in shown.enumerated() { out.append(.step(m, b, joined: b.kind == .tool && i + 1 < shown.count && shown[i + 1].kind == .tool)) }
             out.append(.end(m))
         }
@@ -158,15 +158,18 @@ struct Conversation: View {
     }
 
     var body: some View {
-        let can = store.rewindable
+        let can = store.rewindable, now = around.show(rows, chat: store.chat?.id ?? "new")
         ScrollView {
-            stack {
-                ForEach(rows) { r in
+            VStack(spacing: 0) {
+                Color.clear.frame(height: now.above)
+                ForEach(now.rows) { r in
                     row(r, can).frame(maxWidth: 800).frame(maxWidth: .infinity)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { around.measured(r.id, $0) }
                         .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity))
                 }
+                Color.clear.frame(height: now.below)
             }
-            .padding(.horizontal, 14).padding(.top, 20).padding(.bottom, 14)
+            .padding(.horizontal, 14).padding(.top, RowWindow.lead).padding(.bottom, 14)
             .id(store.chat?.id ?? "new")
             .background(ScrollFinder(follower: follower))
         }
@@ -174,7 +177,11 @@ struct Conversation: View {
         .defaultScrollAnchor(store.messages.isEmpty ? .center : .top, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
         .onGeometryChange(for: Bool.self) { $0.size.height < 430 } action: { s in withAnimation(Move.soft) { short = s } }
-        .onAppear { follower.onAway = { a in withAnimation(Move.snap) { away = a } } }
+        .onAppear {
+            follower.onAway = { a in withAnimation(Move.snap) { away = a } }
+            follower.onMove = { [around] v in around.fit(top: v.contentOffset.y + v.adjustedContentInset.top, screen: v.bounds.height, width: v.bounds.width) }
+            around.move = { [follower] y in follower.shift(y) }
+        }
         .onChange(of: store.scrollTick) { follower.toEnd() }
         .onChange(of: store.chat?.id) { follower.open() }
         .mask {
@@ -202,13 +209,6 @@ struct Conversation: View {
         .contentShape(Rectangle())
     }
 
-    @ViewBuilder private func stack<V: View>(@ViewBuilder _ content: () -> V) -> some View {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["TEST_ROWS"] == "eager" { VStack(spacing: 0, content: content) } else { LazyVStack(spacing: 0, content: content) }
-        #else
-        LazyVStack(spacing: 0, content: content)
-        #endif
-    }
     @ViewBuilder private func row(_ r: Row, _ can: Set<String>) -> some View {
         switch r {
         case .bar: SessionBar(frames: $frames).padding(.bottom, 22)
