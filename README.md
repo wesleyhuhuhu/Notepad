@@ -112,8 +112,24 @@ Chats are stored by the bridge in `bridge/chats/`, not in the browser. The websi
 - **Math:** formulas in replies (`$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `\begin{…}` environments) are drawn with [KaTeX](https://katex.org), loaded from cdnjs like the other libraries. Code is coloured by [highlight.js](https://highlightjs.org) when the block names its language. Code blocks, prices and shell variables are left as text.
 - **Status dots:** pulsing = replying, green = finished since you last looked, red = ended with an error, orange = a Claude Code session waiting for your approval. If you allow notifications, the site also tells you when a reply finishes or a session needs approval while the page is in the background.
 - **Stop:** works from any device. If the bridge restarts mid-reply, that reply is marked as stopped.
+- **Lost connection:** the page says "PC unreachable", keeps trying, and catches up by itself once the PC is back. A message that couldn't be sent goes back into the message box, and the reason stays above it until you close it or send again.
 - **Thinking:** what the model thought isn't shown in the conversation (one Codepad reply can think over a hundred times). The line under each reply has a small **Thinking** link, with the number of parts if there are several; it opens all of it in order, each part followed by the step it led to. It also works while the reply is being written.
 - **Generation status:** while a reply or Claude Code session works, a line under it shows what the model is doing: *Reading the prompt (~12k tokens) · 4 s*, then *Thinking · 512 tokens · 54 tok/s*, then *Writing*. A finished reply shows its stats: tokens (and how many were thinking), tokens per second, time to first token and prompt size. A low tokens/s (below ~40) usually means the model has spilled out of GPU memory (see Model loading).
+
+**Long replies:** **Start of reply** at the top goes back to where the reply on screen starts, with the end of your message above it. It works while the reply is still being written, and the page then stays there. **Latest** at the bottom goes back to the newest text and follows it again.
+
+**Queue:** a message sent while a reply is running waits above the message box, and goes out when that reply is done. Press Enter, or the round button beside Stop. Several go out one after the other, each once the reply before it is done.
+- **Send now** stops the reply in progress (what's written so far stays) and sends that message right away. The pencil puts a message back in the box to change it, × removes it.
+- **After Stop, an error or a bridge restart** the queue is on hold: nothing goes out by itself until you press **Send now** or send something else.
+- **Where it is:** on the PC, in the chat's `chat.json` (its pictures and files in `files/`), so the page can be closed. Up to 20 messages per chat. It works in chats, Codepad and Note sessions, and `/compact` can wait in a session's queue too.
+- **How:** `POST /api/chats/<id>/queue` with a message (sent at once if nothing runs), `{ now: id }` or `{ remove: id }`.
+
+**Try again** under the last reply answers the same message once more. The arrow beside it does that with another model, which is then the model in use for everything.
+- **In a chat** the earlier answers are kept: `‹ 1 / 2 ›` switches between them, with the model that wrote each. The conversation goes on from the one on show.
+- **In a Codepad session** it goes back to before your message and sends it again, attachments included. Files that were already changed stay as they are, and there is one version.
+- **Not possible** for compacted messages, commands, and sessions started in a Note terminal (`POST /api/chats/<id>/retry`, with `{ version: n }` to show another answer).
+
+**Copy** under a reply copies all of it, as Markdown.
 
 **Rewind** (beside the time under each message you sent; with a mouse, point at the message) goes back to before that message. It and everything after it leave the chat, and its text returns to the message box so you can change it and send it again. **Undo** brings everything back, until something new is sent or compacted (`POST /api/chats/<id>/rewind` with `{ messageId }` or `{ undo: true }`).
 - **Only the conversation goes back.** Files that Codepad changed and project notes stay as they are, and attachments have to be added again.
