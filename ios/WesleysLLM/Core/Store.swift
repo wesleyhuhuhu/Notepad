@@ -99,7 +99,7 @@ enum Phase: String { case idle, read, think, write, wait }
 
     init() {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["TEST_FRESH"] != nil, let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
+        if ProcessInfo.processInfo.environment["TEST_FRESH"] == "1", let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
         #endif
         let saved = Saved.str("bridgeUrl").trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         bridgeUrl = saved.isEmpty || Self.oldBridges.contains(saved) ? Self.defaultBridge : saved
@@ -203,16 +203,31 @@ enum Phase: String { case idle, read, think, write, wait }
 
     // ----------------------------------------------------------- connecting
     func connect() async {
-        let ok = await refreshStatus()
+        let want = Saved.str("chat")
+        missed = false
+        guard await refreshStatus() else {
+            // The PC may be asleep, or the phone not online yet: keep trying, and load the rest then.
+            withAnimation(Move.soft) { list = []; projects = [] }
+            newChat()
+            Saved.set("chat", want)
+            missed = true
+            if !ready { sheet = .settings } else if problem?.text.contains("access token") != true { watchList() }
+            return
+        }
         await loadProjects()
         do { try await loadList() } catch { list = [] }
-        if ok { watchList() }
-        let want = Saved.str("chat")
+        watchList()
         if !want.isEmpty, list.contains(where: { $0.id == want }) { await open(want) } else {
             switchProject(project, keepChat: true)
             newChat()
         }
-        if !ready { sheet = .settings }
+    }
+    @ObservationIgnored private var missed = false // the PC didn't answer when the app opened
+    private func catchUp() async {
+        missed = false
+        await loadProjects()
+        let want = Saved.str("chat")
+        if chat == nil, openingChat.isEmpty, input.isEmpty, pending.isEmpty, list.contains(where: { $0.id == want }) { await open(want) }
     }
     // Phones pause apps in the background: when this one comes back, reconnect right away.
     func resume() {
@@ -343,7 +358,7 @@ enum Phase: String { case idle, read, think, write, wait }
                 do {
                     for try await batch in api.events("/api/events" + listQuery) {
                         if Task.isCancelled { return }
-                        if batch.isEmpty { try? await loadList(); delay = 1; if problem != nil { await refreshStatus() } }
+                        if batch.isEmpty { try? await loadList(); delay = 1; if problem != nil { await refreshStatus() }; if missed { Task { await catchUp() } } }
                         for ev in batch {
                             switch ev.str("type") {
                             case "hello", "hosts": if ev.has("hosts") { hosts = ev.list("hosts").map(Host.init) }

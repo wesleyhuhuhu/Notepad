@@ -47,6 +47,7 @@ jobs:
           - { name: chat, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test2Chat' }
           - { name: code, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test3Codepad PhoneTests/test6ModelSwitch PhoneTests/test1WelcomeAndMenus' }
           - { name: long, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test5LongChatAndList PhoneTests/test4Sheets' }
+          - { name: offline, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test7Unreachable' }
           - { name: ipad, device: 'iPad Pro 13-inch (M5)', os: macos-26, tests: 'PadTests' }
     steps:
       - uses: actions/checkout@v4
@@ -64,19 +65,18 @@ jobs:
           xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO build-for-testing | tee /tmp/build.log | grep -E "error:|BUILD" || { grep -E "error|FAILED" /tmp/build.log | head -60; exit 1; }
       - name: Test
         run: |
-          for i in $(seq 90); do grep -q READY /tmp/rig.log && break; sleep 1; done; tail -3 /tmp/rig.log
+          for i in $(seq 90); do grep -q READY /tmp/rig.log && break; sleep 1; done; grep -q READY /tmp/rig.log || { echo 'The stand-in bridge did not start:'; tail -30 /tmp/rig.log; exit 1; }
           cd ios && set -o pipefail
           xcrun simctl boot '${{ matrix.device }}' || true; xcrun simctl bootstatus '${{ matrix.device }}' | tail -1
           mkdir -p /tmp/shots; (xcrun simctl io '${{ matrix.device }}' recordVideo --codec=h264 --force /tmp/video.mp4 > /tmp/rec.log 2>&1 & echo $! > /tmp/rec.pid)
           for i in $(seq 40); do grep -q "Recording started" /tmp/rec.log && break; sleep 0.25; done; python3 -c "import time;print(time.time())" > /tmp/rec.start
-          # What the app is busy with, every few seconds.
-          (set +e; while true; do P=$(pgrep -x WesleysLLM | head -1); T=$(date +%H%M%S); [ -n "$P" ] && sample $P 2 -mayDie -file /tmp/shots/sample-$T.txt >/dev/null 2>&1; (echo "== $T"; ps -Ao pcpu,comm -r | head -7) >> /tmp/shots/cpu.log; sleep 6; done) & echo $! > /tmp/sampler.pid
+          (set +e; while true; do (echo "== $(date +%H%M%S)"; ps -Ao pcpu,comm -r | head -7) >> /tmp/shots/cpu.log; sleep 20; done) & echo $! > /tmp/load.pid
           ONLY=""; for t in ${{ matrix.tests }}; do ONLY="$ONLY -only-testing:UITests/$t"; done
           xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult $ONLY -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
       - name: Collect screenshots
         if: always()
         run: |
-          kill $(cat /tmp/sampler.pid) || true; kill -INT $(cat /tmp/rec.pid) || true; sleep 4
+          kill $(cat /tmp/load.pid) || true; kill -INT $(cat /tmp/rec.pid) || true; sleep 4
           mkdir -p /tmp/shots; grep -hE "FILM [0-9]" /tmp/test.log | sed 's/.*FILM/FILM/' > /tmp/marks || true
           swiftc -O ios/standin/strip.swift -o /tmp/strip && /tmp/strip /tmp/video.mp4 "$(cat /tmp/rec.start)" /tmp/marks /tmp/shots || true
           xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/shots || true

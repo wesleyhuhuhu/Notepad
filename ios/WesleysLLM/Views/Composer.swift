@@ -44,6 +44,11 @@ struct Composer: View {
                 }
                 .scrollIndicators(.hidden).scrollClipDisabled().padding(.bottom, 10).transition(.opacity)
             }
+            // The box shows a notice in place of its hint; with text in it, it goes above.
+            if let notice = store.placeholder, !store.input.isEmpty {
+                Text(notice).font(.g(12.5)).foregroundStyle(C.muted).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.bottom, 7)
+                    .transition(.move(edge: .bottom).combined(with: .opacity)).accessibilityIdentifier("notice")
+            }
             box(phase)
             meta.padding(.top, 8).padding(.horizontal, 2)
         }

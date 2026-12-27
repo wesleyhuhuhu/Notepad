@@ -2,6 +2,7 @@
 // for testing the app:   node ios/standin/rig.mjs
 // Bridge on http://127.0.0.1:8899, login "test-login-only" (only this test copy knows it).
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -38,12 +39,28 @@ bridge.on('exit', (c) => { console.log('bridge exit', c); process.exit(1); });
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { bridge.kill(); process.exit(); });
 
 const api = async (p, body, method = body ? 'POST' : 'GET', headers = H) => {
-  const r = await fetch(BASE + p, { method, headers, body: body && JSON.stringify(body) });
+  let r;
+  // A kept connection can be closed by the bridge just as it's used again.
+  for (let i = 0; !r; i++) { try { r = await fetch(BASE + p, { method, headers, body: body && JSON.stringify(body) }); } catch (e) { if (i > 3) throw e; await sleep(300); } }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`${method} ${p}: ${r.status} ${j.error && (j.error.message || j.error)}`);
   return j;
 };
 for (let i = 0; ; i++) { try { await api('/api/status'); break; } catch (e) { if (i > 60) throw e; await sleep(500); } }
+
+// ---- a second way in, on 8890, that the tests can cut like a PC that's asleep: "up" or "down" on 8891
+const through = new Set();
+const gate = net.createServer((c) => {
+  const to = net.connect(8899, '127.0.0.1');
+  for (const [a, b] of [[c, to], [to, c]]) { through.add(a); a.pipe(b); a.on('error', () => {}); a.on('close', () => { through.delete(a); b.destroy(); }); }
+});
+net.createServer((c) => {
+  c.on('error', () => {});
+  c.on('data', (d) => {
+    const done = () => c.end('ok');
+    if (!String(d).startsWith('up')) { for (const s of through) s.destroy(); gate.close(done); } else if (gate.listening) done(); else gate.listen(8890, '127.0.0.1', done);
+  });
+}).listen(8891, '127.0.0.1');
 
 // ---- a computer for Codepad that acts out a small job
 const root = path.join(D, 'projects');

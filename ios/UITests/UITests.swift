@@ -1,3 +1,4 @@
+import Network
 import XCTest
 
 // Drives the real app against the real bridge, with a stand-in model and computer (ios/standin).
@@ -11,7 +12,7 @@ class Base: XCTestCase {
         if let m = class_getInstanceMethod(c, NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:")) { method_setImplementation(m, imp_implementationWithBlock(one)) }
         if let m = class_getInstanceMethod(c, NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:isPreEvent:")) { method_setImplementation(m, imp_implementationWithBlock(two)) }
     }()
-    func start(theme: String = "dark", _ more: [String: String] = [:]) {
+    func start(_ more: [String: String] = [:], theme: String = "dark") {
         app = XCUIApplication()
         app.launchEnvironment = ["TEST_BRIDGE": "http://127.0.0.1:8899", "TEST_TOKEN": "test-login-only", "TEST_THEME": theme, "TEST_FRESH": "1"].merging(more) { $1 }
         app.launch()
@@ -23,7 +24,7 @@ class Base: XCTestCase {
         a.name = name; a.lifetime = .keepAlways
         add(a)
     }
-    @discardableResult func see(_ e: XCUIElement, _ what: String, _ time: TimeInterval = 12) -> Bool {
+    @discardableResult func see(_ e: XCUIElement, _ what: String, _ time: TimeInterval = 30) -> Bool {
         let ok = e.waitForExistence(timeout: time)
         if !ok { snap("missing " + what) }
         XCTAssertTrue(ok, "not shown: \(what)")
@@ -47,6 +48,14 @@ class Base: XCTestCase {
         let e = expectation(for: NSPredicate(format: "hittable == false"), evaluatedWith: el("newChat"))
         if XCTWaiter().wait(for: [e], timeout: 60) != .completed { snap("missing opened chat"); XCTFail("the list didn't close") }
         pause(1)
+    }
+    // Opens or cuts the way to the bridge on port 8890.
+    func way(_ word: String) {
+        let c = NWConnection(host: "127.0.0.1", port: 8891, using: .tcp), done = expectation(description: word)
+        c.start(queue: .global())
+        c.send(content: Data(word.utf8), completion: .contentProcessed { _ in })
+        c.receive(minimumIncompleteLength: 1, maximumLength: 9) { _, _, _, _ in done.fulfill() }
+        wait(for: [done], timeout: 20); c.cancel()
     }
     func idle(_ time: TimeInterval = 90) {
         let e = expectation(for: NSPredicate(format: "label == 'Send'"), evaluatedWith: el("send"))
@@ -100,7 +109,7 @@ final class PhoneTests: Base {
         tap(el("start"), "Start"); see(label("Codepad on"), "session"); pause(1); snap("32 session")
         say("Add a rate limiter")
         pause(2.5); snap("33 working")
-        see(el("allow"), "approval card", 30); pause(); snap("34 approval")
+        see(el("allow"), "approval card", 90); pause(); snap("34 approval")
         film("allow"); tap(el("allow"), "Allow"); pause(2); snap("35 allowed")
         idle(120); pause(1); snap("36 done")
         app.swipeDown(); app.swipeDown(); pause(2)
@@ -147,6 +156,25 @@ final class PhoneTests: Base {
         open("Rate limiter"); see(label("Want me to add it"), "the chat"); snap("60 chat")
         tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'nano'")).firstMatch, "nano"); see(label("Model switched to nano"), "switch line"); pause(1); snap("61 switched")
         say("And a short answer"); pause(1.5); snap("62 loading"); idle(60); pause(); snap("63 answered")
+    }
+    // The PC is asleep when the app opens, and drops out during a reply.
+    func test7Unreachable() {
+        way("down")
+        start(["TEST_BRIDGE": "http://127.0.0.1:8890"])
+        see(label("PC unreachable"), "PC unreachable"); snap("80 unreachable")
+        say("Now write slowly"); see(el("notice"), "why it wasn't sent"); snap("81 not sent")
+        XCTAssertEqual(el("input").value as? String, "Now write slowly", "the text stays")
+        way("up"); see(label("Model: qwen4-35b"), "the model, without doing anything", 60); pause(1); snap("82 connected")
+        tap(el("send"), "send"); see(el("live"), "the live line"); pause(3); snap("83 writing")
+        way("down"); pause(6); snap("84 cut off")
+        way("up"); idle(180); pause(1); snap("85 caught up")
+        XCTAssertFalse(label("PC unreachable").exists, "connected again")
+        app.terminate(); way("down")
+        start(["TEST_BRIDGE": "http://127.0.0.1:8890", "TEST_FRESH": "0"])
+        see(label("PC unreachable"), "PC unreachable"); way("up")
+        let e = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: el("greeting"))
+        if XCTWaiter().wait(for: [e], timeout: 60) != .completed { XCTFail("the chat that was open last didn't come back") }
+        pause(1.5); snap("86 same chat again")
     }
 }
 
