@@ -97,7 +97,7 @@ Settings in `config.json`: `"autoCompact": false` turns automatic compaction off
 ## More than one person
 
 Each person sees only their own chats and Claude Code sessions. You and the people in `bridge/config.json` sign in with an access token; anyone else signs in with just a name.
-- **Your account:** `accessToken` in `bridge/config.json`, named by `"ownerName"`. It's an admin: a **Mine | <name> | Everyone** switch under **New chat** changes whose chats the list shows (their chats show their name).
+- **Your account:** `accessToken` in `bridge/config.json`, named by `"ownerName"`. It's an admin: a **Mine | <name> | Everyone** switch under **New chat** (a menu once there are more people) changes whose chats the list shows. **Everyone** groups them by person: you first, then the others by name, each with their five newest conversations and **Show more**.
 - **Other people:** `"users": [{ "name": "Partner", "token": "…", "admin": false }]`. Tokens need at least 16 characters. `"admin": true` would let that person view the others' chats too. Restart the bridge after changing the list.
 - **Signing in with just a name:** send someone the **invite link** (**Settings → Invite link**, `https://<site>/#invite=<code>`). The page asks for their name, and that name is their login: typing it again opens the same chats, on any device where they opened the link. There's no password, so **anyone with the link who types a name gets into its chats**; the page says so.
   - Without the link nobody can sign in with a name. **Replace** makes a new one and the old one stops working; people who are signed in stay signed in.

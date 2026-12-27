@@ -758,7 +758,6 @@ body.out > header, body.out > .layout { visibility: hidden; }
 .view-seg { display: flex; }
 .view-seg[hidden] { display: none; }
 .view-seg button { flex: 1 1 0; min-width: 0; padding: 4px 8px; font-size: 12.5px; white-space: nowrap; }
-.citem .owner { flex: none; font-size: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 1px 6px; margin-right: 6px; }
 .side-head .label { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #chatList { flex: 1; overflow-y: auto; padding: 2px 8px 14px; overscroll-behavior: contain; }
 .side-sec {
@@ -797,6 +796,12 @@ body.out > header, body.out > .layout { visibility: hidden; }
 }
 .citem .act button { padding: 1px 7px; font-size: 12px; line-height: 18px; border-radius: 6px; border-color: transparent; background: none; color: var(--muted); }
 .citem .act button:hover { color: var(--text); background: var(--panel); border-color: var(--border); }
+/* Everyone's conversations, a group per person. */
+.side-person { display: flex; align-items: center; gap: 8px; padding: 16px 10px 6px 8px; font-size: 13px; font-weight: 600; }
+.side-person:first-child { padding-top: 8px; }
+.side-person .who { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-person small { flex: none; font-size: 11.5px; font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+.side-more { display: block; margin: 1px 0 2px 26px; padding: 4px 9px; font-size: 12.5px; border-radius: 8px; }
 .side-empty { color: var(--faint); font-size: 13px; padding: 6px 10px; }
 .citem .tag {
   display: inline-block; font-size: 10.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft);
@@ -2342,13 +2347,56 @@ void main(){
     return listParts.get(key);
   }
 
-  function renderChatList() {
+  // Everyone's conversations: a group per person, you first and the others by name. Each shows the
+  // newest few, and whatever is open, running or waiting; the rest is behind "Show more".
+  const FEW = 5;
+  const wide = new Set(); // people whose whole list is shown
+  const groups = new Map(); // person -> { head, more }
+  function groupOf(id) {
+    if (!groups.has(id)) {
+      const head = div('side-person');
+      head.append(Object.assign(document.createElement('span'), { className: 'avatar' }), Object.assign(document.createElement('span'), { className: 'who' }), document.createElement('small'));
+      head.firstChild.setAttribute('aria-hidden', 'true');
+      const more = Object.assign(document.createElement('button'), { type: 'button', className: 'ghost side-more' });
+      more.onclick = () => { if (!wide.delete(id)) wide.add(id); renderChatList(); };
+      groups.set(id, { head, more });
+    }
+    return groups.get(id);
+  }
+  function everyone(byTime) {
+    const me = status && status.user ? status.user.id : '';
+    const people = new Map();
+    for (const c of [...chatList].sort(byTime)) people.set(c.owner, [...(people.get(c.owner) || []), c]);
+    const name = (id) => (id === me ? 'You' : userName(id));
     const nodes = [];
+    for (const id of [...people.keys()].sort((a, b) => (b === me) - (a === me) || name(a).localeCompare(name(b)))) {
+      const all = people.get(id);
+      const { head, more } = groupOf(id);
+      const [face, who, count] = head.children;
+      face.textContent = (userName(id).trim()[0] || '?').toUpperCase();
+      who.textContent = who.title = name(id);
+      count.textContent = all.length;
+      const shown = wide.has(id) ? all : all.filter((c, i) => i < FEW || c.state !== 'idle' || c.waiting || (chat && chat.id === c.id));
+      nodes.push(head, ...shown.map(chatItem));
+      const rest = all.length - shown.length;
+      if (rest || (wide.has(id) && all.length > FEW)) {
+        more.textContent = rest ? `Show ${rest} more` : 'Show fewer';
+        more.setAttribute('aria-label', `${more.textContent}: ${name(id)}`);
+        nodes.push(more);
+      }
+    }
+    return nodes.length ? nodes : [listPart('side-empty', 'No chats yet.')];
+  }
+
+  function renderChatList() {
     const byTime = (a, b) => b.updatedAt - a.updatedAt;
+    if (viewAs === 'all') return showRows(everyone(byTime));
+    const nodes = [];
     // Every session is always listed, whatever project is picked; the project list below holds its chats.
     const code = chatList.filter((c) => c.kind === 'code' && c.origin !== 'terminal').sort(byTime);
     const note = chatList.filter((c) => c.kind === 'code' && c.origin === 'terminal').sort(byTime);
-    const items = chatList.filter((c) => c.kind !== 'code' && (c.project || '') === project).sort(byTime);
+    // Someone else's chats are all listed: their projects aren't the one picked here.
+    const items = chatList.filter((c) => c.kind !== 'code' && (viewAs || (c.project || '') === project)).sort(byTime);
     const section = (text) => nodes.push(listPart('side-sec', text));
     // Note sessions are started in a terminal on some computer (the Note app); they're listed on their own.
     if (note.length) {
@@ -2359,9 +2407,12 @@ void main(){
       section('Codepad sessions');
       for (const c of code) nodes.push(chatItem(c));
     }
-    section(project ? `Chats in ${project}` : GENERAL);
-    if (!items.length) nodes.push(listPart('side-empty', 'No chats yet. Send a message to start one.'));
+    section(viewAs ? 'Chats' : project ? `Chats in ${project}` : GENERAL);
+    if (!items.length) nodes.push(listPart('side-empty', viewAs ? 'No chats yet.' : 'No chats yet. Send a message to start one.'));
     for (const c of items) nodes.push(chatItem(c));
+    showRows(nodes);
+  }
+  function showRows(nodes) {
     placeRows($('chatList'), nodes);
     const ids = new Set(chatList.map((c) => c.id));
     for (const id of chatRows.keys()) if (!ids.has(id)) chatRows.delete(id);
@@ -2378,18 +2429,18 @@ void main(){
     st.className = 'st' + (k ? ' ' + k : '');
     st.title = { approval: 'Waiting for your approval', running: 'Working…', queued: 'Waiting for the model', unseen: 'Finished', error: 'Ended with an error' }[k] || '';
     // A session in one of the PC's project folders shows which project it belongs to.
-    const tag = c.kind === 'code' && c.project ? c.project : '';
-    // An admin looking at someone else's chats sees whose each one is.
-    const who = c.owner && status && status.user && c.owner !== status.user.id ? userName(c.owner) : '';
+    // Someone else's chat in a project says so too, and among everyone's a session is marked ">_".
+    const mark = viewAs === 'all' && c.kind === 'code' ? '>_' : '';
+    const tag = [mark, c.kind === 'code' || viewAs ? c.project : ''].filter(Boolean).join(' ');
     const title = c.title || 'New chat';
-    const key = JSON.stringify([title, tag, who]);
+    const key = JSON.stringify([title, tag]);
     if (row.key !== key) {
       t.textContent = title;
       t.title = c.title || '';
       if (tag) t.prepend(Object.assign(div('tag'), { textContent: tag }));
-      if (who) t.prepend(Object.assign(document.createElement('span'), { className: 'owner', textContent: who }));
-      if (row.key) anim(t, FADE, { duration: 350 }); // the title was just written
+      if (row.key && row.title !== title) anim(t, FADE, { duration: 350 }); // the title was just written
       row.key = key;
+      row.title = title;
     }
     const when = ago(c.updatedAt) + (c.queued ? ` · ${c.queued} queued` : '');
     if (sub.textContent !== when) sub.textContent = when;
@@ -2450,15 +2501,18 @@ void main(){
     who.appendChild(b);
     who.title = u.admin ? u.name + ' (admin: can also view the others’ chats)' : u.name;
     $('btnOut').hidden = !u.guest;
+    if (viewAs === 'all') renderChatList(); // their names
     // Admins pick whose chats to list: Mine | <each other person> | Everyone.
     const seg = $('viewAs');
     const others = (status.users || []).filter((x) => x.id !== u.id);
-    const many = others.length > 2; // too many to stand side by side: a dropdown
+    const many = others.length > 1; // too many to stand side by side: a dropdown
     seg.hidden = !others.length || many;
     $('viewPick').hidden = !many;
     seg.textContent = '';
     if (!others.length) { viewAs = ''; return; }
-    const opts = [['', 'Mine', 'My chats'], ...others.map((x) => [x.id, x.name, x.name + '’s chats']), ['all', 'Everyone', 'Everyone’s chats']];
+    const each = others.map((x) => [x.id, x.name, x.name + '’s chats']).sort((a, b) => a[1].localeCompare(b[1]));
+    const all = ['all', 'Everyone', 'Everyone’s chats'];
+    const opts = [['', 'Mine', 'My chats'], ...(many ? [all, ...each] : [...each, all])];
     if (!opts.some(([v]) => v === viewAs)) viewAs = '';
     if (many) return viewMenu(opts);
     for (const [value, label, title] of opts) {
