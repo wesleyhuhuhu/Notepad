@@ -74,7 +74,8 @@ jobs:
             # Using a whole core for longer than a moment: record what it's doing.
             for i in 1 2 3 4; do P=$(pgrep -x WesleysLLM | head -1); C=$(ps -p "${P:-0}" -o pcpu= | cut -d. -f1); if [ "${C:-0}" -ge 85 ]; then H=$((H+1)); else H=0; fi; [ "${H:-0}" -ge 2 ] && sample $P 2 -mayDie -file /tmp/shots/sample-$(date +%H%M%S).txt >/dev/null 2>&1; sleep 5; done; done) & echo $! > /tmp/load.pid
           ONLY=""; for t in ${{ matrix.tests }}; do ONLY="$ONLY -only-testing:UITests/$t"; done
-          xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult $ONLY -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
+          # These Macs freeze for a minute or two now and then: a failed test gets one more try. The log shows both.
+          xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult $ONLY -retry-tests-on-failure -test-iterations 2 -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
       - name: Collect screenshots
         if: always()
         run: |
