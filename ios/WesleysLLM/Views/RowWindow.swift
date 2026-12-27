@@ -47,12 +47,14 @@ import UIKit
     // A row was laid out.
     func measured(_ key: Key, _ height: CGFloat) {
         guard let i = place[key], height > 0 else { return }
-        known[key] = height
+        let new = known.updateValue(height, forKey: key) == nil
         let change = height - heights[i]
         guard abs(change) > 0.5 else { return }
-        let bottom = sum(0..<(i + 1))
+        let start = sum(0..<i), bottom = start + heights[i]
         heights[i] = height
-        if bottom <= top + 1 { top += change; move(change) }
+        // One that's partly above the screen grows upwards the first time, and downwards after that,
+        // e.g. when you open a step in it.
+        if bottom <= top + 1 || (new && start < top) { top += change; move(change) }
     }
 
     // The part of the content that's on screen has changed.

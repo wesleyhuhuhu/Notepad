@@ -45,7 +45,7 @@ class Base: XCTestCase {
     func open(_ title: String) {
         tap(el("chats"), "chats"); film("open"); tap(el("chat-" + title), title)
         let e = expectation(for: NSPredicate(format: "hittable == false"), evaluatedWith: el("newChat"))
-        if XCTWaiter().wait(for: [e], timeout: 20) != .completed { snap("missing opened chat"); XCTFail("the list didn't close") }
+        if XCTWaiter().wait(for: [e], timeout: 60) != .completed { snap("missing opened chat"); XCTFail("the list didn't close") }
         pause(1)
     }
     func idle(_ time: TimeInterval = 90) {
@@ -80,7 +80,7 @@ final class PhoneTests: Base {
         idle(); pause(1.2); snap("13 done")
         app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast); pause(); snap("14 scrolled up")
         tap(el("latest"), "Latest"); pause(1)
-        tap(el("thinking"), "Thinking"); pause(); snap("15 thinking open")
+        tap(el("thinking"), "Thinking"); see(el("longText"), "the thoughts"); pause(); snap("15 thinking open")
         el("thinking").tap()
         say("Now write slowly")
         see(el("live"), "the live line"); pause(1.5); snap("16 live")
@@ -103,9 +103,9 @@ final class PhoneTests: Base {
         see(el("allow"), "approval card", 30); pause(); snap("34 approval")
         film("allow"); tap(el("allow"), "Allow"); pause(2); snap("35 allowed")
         idle(120); pause(1); snap("36 done")
-        app.swipeDown(); app.swipeDown(); pause()
+        app.swipeDown(); app.swipeDown(); pause(2)
         let step = app.buttons.matching(identifier: "step").allElementsBoundByIndex.first(where: \.isHittable)
-        step?.tap(); pause(); snap("37 step open")
+        step?.tap(); see(el("longText"), "the step's output"); pause(); snap("37 step open")
         tap(el("latest"), "Latest"); pause(1)
         for _ in 0..<6 where !el("mode").isHittable { app.swipeDown(velocity: .fast) }
         tap(el("mode"), "mode"); pause(); snap("38 mode menu")

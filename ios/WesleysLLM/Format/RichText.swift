@@ -53,13 +53,13 @@ enum Ink {
 }
 
 // Draws a paragraph. While it's being written, new words come up in the accent colour and settle
-// into the text, with the caret after the last one.
+// into the text.
 struct InkRenderer: TextRenderer {
     var arrivals: [Arrival] = []
     var now: TimeInterval = 0
-    var caret = false
 
-    var displayPadding: EdgeInsets { EdgeInsets(top: 4, leading: 6, bottom: 6, trailing: 14) }
+    // Hardly any at the sides: iOS makes lines that much longer.
+    var displayPadding: EdgeInsets { EdgeInsets(top: 4, leading: 2, bottom: 6, trailing: 3) }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         let coming = arrivals.filter { now - $0.at < Ink.time }
@@ -76,7 +76,6 @@ struct InkRenderer: TextRenderer {
                 l.fill(Path(area(layout, from: a.from)), with: .color(C.accent.opacity(1 - e)))
             }
         }
-        if caret { drawCaret(layout, in: ctx) }
     }
     private func area(_ layout: Text.Layout, from: Int) -> CGRect {
         var r = CGRect.null, pos = 0
@@ -85,14 +84,6 @@ struct InkRenderer: TextRenderer {
             if pos > from { r = r.union(line.typographicBounds.rect) }
         }
         return r.isNull ? .zero : r.insetBy(dx: -8, dy: -6)
-    }
-    private func drawCaret(_ layout: Text.Layout, in ctx: GraphicsContext) {
-        guard let line = layout.last else { return }
-        let b = line.typographicBounds, h = b.ascent + b.descent
-        let r = CGRect(x: b.rect.maxX + 4, y: b.rect.minY + h * 0.08, width: 6.5, height: h * 0.84)
-        var c = ctx
-        c.opacity = Move.calm ? 1 : 0.65 + 0.35 * cos(now * 5.6)
-        c.fill(Path(roundedRect: r, cornerRadius: 3.2, style: .continuous), with: .linearGradient(Gradient(colors: [C.accent3, C.accent, C.accent2]), startPoint: CGPoint(x: r.midX, y: r.minY), endPoint: CGPoint(x: r.midX, y: r.maxY)))
     }
 }
 
@@ -113,9 +104,20 @@ struct RichText: View {
         let text = text, arrivals = ledger.arrivals(length, live: live)
         Group {
             if live || caret {
-                let still = settled == arrivals.last?.at && !caret
+                let still = settled == arrivals.last?.at
                 TimelineView(.animation(paused: Move.calm || still)) { t in
-                    text.textRenderer(InkRenderer(arrivals: arrivals, now: still || Move.calm ? .greatestFiniteMagnitude : t.date.timeIntervalSinceReferenceDate, caret: caret))
+                    text.textRenderer(InkRenderer(arrivals: arrivals, now: still || Move.calm ? .greatestFiniteMagnitude : t.date.timeIntervalSinceReferenceDate))
+                }
+                .overlayPreferenceValue(Text.LayoutKey.self) { l in
+                    if caret, let l = l.first, let line = l.layout.last {
+                        GeometryReader { g in
+                            let b = line.typographicBounds, h = b.ascent + b.descent, o = g[l.origin], x = o.x + b.rect.maxX + 4
+                            Caret(height: h * 0.84).offset(x: x, y: o.y + b.rect.minY + h * 0.08)
+                                .animation(Move.calm ? nil : .smooth(duration: 0.14), value: x)
+                                .id(l.layout.count) // on a new line it starts there, instead of gliding over
+                        }
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                    }
                 }
                 .transition(.identity) // the finished text takes its place at once
             } else if marked { text.textRenderer(InkRenderer()).transition(.identity) } else { text.transition(.identity) }

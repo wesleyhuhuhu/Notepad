@@ -18,6 +18,7 @@ struct LongText: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let v = UITextView()
         v.isEditable = false; v.isSelectable = false
+        v.accessibilityIdentifier = "longText"
         v.backgroundColor = .clear
         v.textContainer.lineFragmentPadding = 0
         v.textContainerInset = inset

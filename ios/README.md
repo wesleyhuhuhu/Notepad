@@ -34,7 +34,7 @@ settings stay on the phone, so nothing is lost. A free Apple ID allows 3 sideloa
 
 Needs Xcode 26 on a Mac: open `WesleysLLM.xcodeproj`. Without one, push to `ios-app`: GitHub builds the
 .ipa and runs `UITests` in a simulator against the real bridge, with a stand-in model and computer
-(`node ios/standin/rig.mjs`). The run's `shots-phone` artifact has a screenshot of each screen.
+(`node ios/standin/rig.mjs`). The run's `shots-…` artifacts have a screenshot of each screen.
 
 | Folder | What's in it |
 | --- | --- |

@@ -24,10 +24,11 @@ struct MarkdownBody: View {
 }
 
 struct Caret: View {
+    var height: CGFloat = 17
     @State private var dim = false
     var body: some View {
         RoundedRectangle(cornerRadius: 3).fill(LinearGradient(colors: [C.accent3, C.accent, C.accent2], startPoint: .top, endPoint: .bottom))
-            .frame(width: 7, height: 17).opacity(dim ? 0.35 : 1)
+            .frame(width: 7, height: height).opacity(dim ? 0.35 : 1)
             .onAppear { if !Move.calm { withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) { dim = true } } }
     }
 }
