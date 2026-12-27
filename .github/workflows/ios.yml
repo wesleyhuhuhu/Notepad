@@ -44,11 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: chat, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test2Chat' }
-          - { name: code, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test3Codepad PhoneTests/test6ModelSwitch PhoneTests/test1WelcomeAndMenus' }
-          - { name: long, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test5LongChatAndList PhoneTests/test4Sheets' }
-          - { name: offline, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test7Unreachable' }
-          - { name: ipad, device: 'iPad Pro 13-inch (M5)', os: macos-26, tests: 'PadTests' }
+          - { name: probe, device: 'iPhone 17 Pro', os: macos-26, tests: 'PhoneTests/test9Probe' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -80,7 +76,7 @@ jobs:
           mkdir -p /tmp/shots; grep -hE "FILM [0-9]" /tmp/test.log | sed 's/.*FILM/FILM/' > /tmp/marks || true
           swiftc -O ios/standin/strip.swift -o /tmp/strip && /tmp/strip /tmp/video.mp4 "$(cat /tmp/rec.start)" /tmp/marks /tmp/shots || true
           xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/shots || true
-          cp /tmp/rig.log /tmp/shots/ || true; grep -vE "^\s*$" /tmp/test.log | grep -vE "Requesting snapshot|Find: |Check for interrupting" | tail -3000 > /tmp/shots/test.log || true
+          cp /tmp/rig.log /tmp/app.log /tmp/shots/ || true; grep -vE "^\s*$" /tmp/test.log | grep -vE "Requesting snapshot|Find: |Check for interrupting" | tail -3000 > /tmp/shots/test.log || true
           cp ~/Library/Logs/DiagnosticReports/WesleysLLM* /tmp/shots/ 2>/dev/null || true; du -sh /tmp/shots; ls /tmp/shots | wc -l
       - uses: actions/upload-artifact@v4
         if: always()

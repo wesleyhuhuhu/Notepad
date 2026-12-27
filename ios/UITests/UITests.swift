@@ -133,7 +133,11 @@ final class PhoneTests: Base {
         tap(el("input"), "message box"); el("input").typeText("/"); pause(); snap("45 commands")
         el("input").typeText("help"); tap(el("send"), "send"); pause(); snap("46 help")
         tap(el("project"), "project"); tap(label("New project…"), "New project"); see(el("projectName"), "project sheet"); pause(); snap("47 new project")
-        el("projectName").tap(); el("projectName").typeText("Test \(Int.random(in: 100...999))"); tap(el("create"), "Create"); pause(2); snap("48 project made")
+        let name = "Test \(Int.random(in: 100...999))"
+        el("projectName").tap(); el("projectName").typeText(name); tap(el("create"), "Create")
+        let e = expectation(for: NSPredicate(format: "label CONTAINS %@", name), evaluatedWith: el("project"))
+        if XCTWaiter().wait(for: [e], timeout: 40) != .completed { XCTFail("the new project isn't the current one") }
+        pause(1); snap("48 project made")
     }
     func test5LongChatAndList() {
         start()
@@ -156,6 +160,23 @@ final class PhoneTests: Base {
         open("Rate limiter"); see(label("Want me to add it"), "the chat"); snap("60 chat")
         tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'nano'")).firstMatch, "nano"); see(label("Model switched to nano"), "switch line"); pause(1); snap("61 switched")
         say("And a short answer"); pause(1.5); snap("62 loading"); idle(60); pause(); snap("63 answered")
+    }
+    func test9Probe() {
+        func look(_ what: String) {
+            let t = el("thinking"), t0 = Date()
+            print("PROBE \(what): text shown=\(el("longText").exists) value=\(t.exists ? t.value as? String ?? "-" : "gone") frame=\(t.exists ? "\(t.frame)" : "-") hittable=\(t.exists && t.isHittable) at \(t0.timeIntervalSince1970)")
+        }
+        start(); see(label("Model: qwen4-35b"), "the loaded model")
+        say("Please think, then write a rate limiter"); see(label("Want me to add it"), "the reply", 60); idle(); pause(3)
+        look("written, keyboard open"); el("thinking").tap(); pause(2); look("after tap"); snap("90 keyboard")
+        if !el("longText").exists { el("thinking").coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap(); pause(2); look("after tap by place") }
+        if !el("longText").exists { el("thinking").press(forDuration: 0.15); pause(2); look("after longer press") }
+        for v in ["a", "b", "c", "d", "e"] {
+            app.terminate(); start(["TEST_FRESH": "0", "TEST_VARIANT": v]); see(el("thinking"), "Thinking"); pause(3)
+            look("\(v) reopened"); el("thinking").tap(); pause(2); look("\(v) after tap"); snap("91 variant \(v)")
+            let copy = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copy'")).allElementsBoundByIndex.first(where: \.isHittable)
+            if let copy { copy.tap(); pause(0.4); print("PROBE \(v) copy button: \(label("Copied").exists ? "works" : "no reaction")") } else { print("PROBE \(v) copy button: none on screen") }
+        }
     }
     // The PC is asleep when the app opens, and drops out during a reply.
     func test7Unreachable() {
@@ -183,7 +204,7 @@ final class PadTests: Base {
         XCUIDevice.shared.orientation = .landscapeLeft
         start()
         see(label("Model: qwen4-35b"), "the loaded model"); pause(1.5); snap("70 pad welcome")
-        tap(el("chat-Rate limiter"), "Rate limiter"); pause(1.5); snap("71 pad chat")
+        tap(el("chat-Rate limiter"), "Rate limiter"); see(label("Want me to add it"), "the chat"); pause(1); snap("71 pad chat")
         tap(el("project"), "project"); pause(); snap("72 pad menu"); label("Close menu").tap()
         XCUIDevice.shared.orientation = .portrait; pause(1.5); snap("73 pad portrait")
     }

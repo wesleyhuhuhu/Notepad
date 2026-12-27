@@ -5,20 +5,25 @@ the orb. It talks to the same bridge with the same access token, and changes not
 
 ## Install it (free Apple ID)
 
-You need a Windows PC or a Mac, a cable for the first install, and iOS 18 or later.
+You need a Mac or a Windows PC, a cable for the first install, and iOS 18 or later.
 
 1. Get `WesleysLLM.ipa` (GitHub: Actions, the newest "iOS app" run on `ios-app`, artifact `ipa`).
-2. Install [Sideloadly](https://sideloadly.io) and, on Windows, Apple's iTunes and iCloud from
+2. Install [Sideloadly](https://sideloadly.io). On Windows it also needs Apple's iTunes and iCloud from
    Apple's website (not the Microsoft Store versions).
-3. Connect the iPhone, tap Trust on it, drag the .ipa into Sideloadly, enter your Apple ID and press
-   Start. Sideloadly signs the app with your Apple ID; the .ipa itself isn't signed.
+3. Connect the iPhone and unlock it, tap Trust on it, drag the .ipa into Sideloadly, enter your Apple ID
+   and press Start. Sideloadly signs the app with your Apple ID; the .ipa itself isn't signed.
 4. On the iPhone: Settings, General, VPN & Device Management: trust your Apple ID. Then Settings,
    Privacy & Security, Developer Mode: turn it on and restart.
 5. Open the app, enter your access token (`accessToken` in `bridge/config.json`), tap Test
    connection, then Save.
 
+On a Mac with Xcode 26 you can leave Sideloadly out: open `WesleysLLM.xcodeproj`, choose your Apple ID as
+the team under Signing & Capabilities, pick the iPhone at the top and press Run. Your Apple ID then only
+goes to Apple. Press Run again each week.
+
 With a free Apple ID the app stops opening after 7 days until it is installed again. Sideloadly can do
-that by itself over Wi-Fi ("Automatic app refresh") while the PC is on. Chats are on the PC and
+that by itself over Wi-Fi ("Automatic app refresh") while the computer is on; on a Mac, first turn on
+"Show this iPhone when on Wi-Fi" for the phone in Finder. Chats are on the PC and
 settings stay on the phone, so nothing is lost. A free Apple ID allows 3 sideloaded apps at a time.
 
 ## What differs from the website
