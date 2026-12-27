@@ -29,6 +29,12 @@
 // Its own config file lists those ids. Only one build runs at a time, on the same port, so two models
 // never share the RAM. If it doesn't start or keeps stopping, the settings after it are used.
 //
+// A model whose image encoder takes too much RAM to keep around can load it only when needed:
+//   "imageSettings": { "mistral-5-nano-heretic": [{ "id": "mistral-5-nano-heretic-images-ssd-41gb", "freeGB": 52, "engine": "ssdamn" }, ...] }
+// A request with pictures in it (also earlier in the conversation, or in one being compacted) loads
+// the first of these that fits. It answers text too, so nothing is swapped back until "imagesMinutes"
+// (10) after the last picture. Low-memory settings that take pictures say "images": true.
+//
 // Every request goes through send(), a gate with one rule: the model is only swapped when no reply
 // is running, and requests that come in meanwhile wait for the swap. So a swap never cuts off a
 // reply, and a request never reaches a model that is being unloaded.
@@ -37,6 +43,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
+const { hasImages } = require('./images');
 
 const OFF = {
   enabled: false, id: '', ids: [], url: '', has: () => false, parallel: () => false, models: async () => [], context: async () => null,
@@ -64,16 +71,21 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   }
   // id -> its low-memory settings, every alias -> the model it belongs to, and -> what runs it.
   const tiers = {};
+  const pics = {}; // id -> its settings with images, when the model itself is loaded without
+  const seeing = new Set(); // the settings that take pictures
   const baseOf = Object.fromEntries(ids.map((id) => [id, id]));
   const engineOf = Object.fromEntries(ids.map((id) => [id, 'basalt']));
-  for (const [id, list] of Object.entries(c.lowMemory || {})) {
-    if (!ids.includes(id) || !Array.isArray(list)) continue;
-    tiers[id] = list.filter((x) => x && x.id && !ids.includes(x.id) && (!x.engine || engines[x.engine])).map((x) => ({ id: String(x.id), freeGB: Number(x.freeGB) || 0, engine: x.engine || 'basalt' }));
-    for (const x of tiers[id]) {
-      baseOf[x.id] = id;
-      engineOf[x.id] = x.engine;
+  for (const [to, from] of [[tiers, c.lowMemory], [pics, c.imageSettings]]) {
+    for (const [id, list] of Object.entries(from || {})) {
+      if (!ids.includes(id) || !Array.isArray(list)) continue;
+      const good = list.filter((x) => x && x.id && !ids.includes(x.id) && (!x.engine || engines[x.engine])).map((x) => ({ id: String(x.id), freeGB: Number(x.freeGB) || 0, engine: x.engine || 'basalt', images: to === pics || !!x.images }));
+      for (const x of good) {
+        baseOf[x.id] = id;
+        engineOf[x.id] = x.engine;
+        if (x.images) seeing.add(x.id);
+      }
+      if (good.length) to[id] = good;
     }
-    if (!tiers[id].length) delete tiers[id];
   }
   const several = Object.keys(baseOf).length > 1;
   const port = Number(c.port) || 8090;
@@ -88,11 +100,23 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   let running = 0; // replies in progress
   let swap = null; // the load or swap in progress (a promise); requests wait for it
   let swapId = '';
+  let swapImages = false; // it is for a request with pictures
   let lastUse = 0; // when the last reply ended
-  // Until the game is over:
+  // Until the game is over, or the full model is loaded again:
   let limit = Infinity; // only low-memory settings that want at most this many GB; goes down when RAM still runs short
   const failed = new Set(); // settings that didn't load
   const off = new Set(); // engines that don't run
+  function fresh() {
+    limit = Infinity;
+    failed.clear();
+    off.clear();
+    for (const e of Object.values(engines)) e.exits = 0;
+  }
+  // Pictures: which model had them last, and whether what is loaded was loaded for them.
+  const pictures = {}; // id -> { at, running }, waiting ones included
+  let forImages = false;
+  const imagesMs = (c.imagesMinutes === undefined ? 10 : Math.max(0, Number(c.imagesMinutes) || 0)) * 60000;
+  const picturing = (id) => !!pictures[id] && (pictures[id].running > 0 || Date.now() - pictures[id].at < imagesMs);
   let lastError = '';
   let quickExits = 0;
   let pausedUntil = 0;
@@ -109,30 +133,41 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   // The alias that is loaded and ready, or ''.
   const aliasIn = (h) => (h && h.loaded && !h.loading && !h.swap ? (several ? h.model : c.id) : '');
   const loaded = (h, id = target) => !!aliasIn(h) && baseOf[aliasIn(h)] === id;
-  // The low-memory settings of a model that can be used now, the preferred one first.
+  // The settings of a list that can be used now, the preferred one first.
   const smallest = (list) => list.reduce((a, x) => (x.freeGB < a.freeGB ? x : a));
-  function options(id) {
-    const runs = tiers[id].filter((x) => !off.has(x.engine));
+  function usable(all) {
+    const runs = all.filter((x) => !off.has(x.engine));
     const good = runs.filter((x) => !failed.has(x.id));
     const list = good.length ? good : runs;
     const small = list.filter((x) => x.freeGB <= limit);
     return small.length || !list.length ? small : [smallest(list)];
   }
+  // Which of them a request needs: none means the model itself.
+  function settings(id, images) {
+    if (tiers[id] && gaming.active()) {
+      if (!images || !pics[id]) return usable(tiers[id]);
+      const list = usable(tiers[id].filter((x) => x.images));
+      if (list.length) return list;
+    }
+    return images && pics[id] ? usable(pics[id]) : [];
+  }
   // Can this request be answered by what is loaded? Beside a game a model with low-memory settings
-  // has to be in one of them. Afterwards either will do: relax() brings the full one back.
-  function fits(h, id) {
+  // has to be in one of them. Afterwards either will do: settle() brings the full one back. One that
+  // was loaded for pictures answers text too, until the last picture is a while ago.
+  function fits(h, id, images = false) {
     const alias = aliasIn(h);
     if (!alias || baseOf[alias] !== id) return false;
-    if (!tiers[id] || !gaming.active()) return true;
-    const list = options(id);
+    if (images && pics[id] && !seeing.has(alias)) return false;
+    if (!tiers[id] || !gaming.active()) return images || !forImages || picturing(id);
+    const list = [...settings(id, images), ...(picturing(id) ? settings(id, true) : [])];
     return !list.length || list.some((x) => x.id === alias);
   }
 
-  // Not used again until the game is over: the settings after its own take over.
+  // Not used again until fresh(): the settings after its own take over.
   function giveUp(key, why) {
     if (key === 'basalt' || off.has(key)) return;
     off.add(key);
-    log(`${engines[key].name}: ${why}. Using Basalt until the game is over.`);
+    log(`${engines[key].name}: ${why}. Using Basalt ${gaming.active() ? 'until the game is over' : 'for now'}.`);
   }
 
   function launch(key = 'basalt') {
@@ -279,9 +314,9 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     for (let i = 0; done && i < 10 && freeGB() < need; i++) await sleep(1000); // Windows is still writing the last of it out
     log(`Basalt: ${done ? 'made room' : 'could not make room'} for ${id}: ${before.toFixed(1)} -> ${freeGB().toFixed(1)} GB of RAM free (wants ${need})${done ? `, ${done[0]} apps squeezed` : ''}`);
   }
-  // The alias to load now: the model itself, or beside a game its biggest setting that fits.
-  async function choose(id) {
-    const list = tiers[id] && gaming.active() ? options(id) : [];
+  // The alias to load now: the model itself, or the first of its settings that fits.
+  async function choose(id, images) {
+    const list = settings(id, images);
     if (!list.length) {
       await makeRoom(id);
       return id;
@@ -289,7 +324,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     await makeRoom(list[0].id, list[0].freeGB);
     return (list.find((x) => freeGB() >= x.freeGB) || smallest(list)).id;
   }
-  async function clearAndLoad(id, h) {
+  async function clearAndLoad(id, h, images) {
     if (h.loaded && h.model) {
       // Basalt won't unload a model that is answering (409): wait up to a minute for the reply to
       // end. After that /v1/load queues behind it.
@@ -301,13 +336,14 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
         await sleep(1000);
       }
     }
-    loadingAlias = await choose(id);
+    loadingAlias = await choose(id, images);
+    forImages = loadingAlias !== id && !gaming.active();
     await useEngine(engineOf[loadingAlias]);
     return control('/v1/load', loadingAlias);
   }
-  function askLoad(id, h) {
+  function askLoad(id, h, images) {
     loadError = '';
-    clearAndLoad(id, h)
+    clearAndLoad(id, h, images)
       .then(async (r) => {
         if (!r.ok) loadError = (await r.text()).slice(0, 300) || `HTTP ${r.status}`;
       })
@@ -315,11 +351,12 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   }
 
   // Loads the model: Basalt started (or adopted), weights loaded.
-  async function startUp(id, onLoading) {
-    const ready = (h) => (forced ? aliasIn(h) === id : fits(h, id));
+  const loadingText = (id, images) => `Loading ${id}${images && pics[id] ? ' with images' : ''} in Basalt…`;
+  async function startUp(id, onLoading, images) {
+    const ready = (h) => (forced ? aliasIn(h) === id : fits(h, id, images));
     if (ready(await probe())) return false;
     loadingAlias = '';
-    if (onLoading) onLoading(`Loading ${id} in Basalt…`);
+    if (onLoading) onLoading(loadingText(id, images));
     if (!health) {
       // One that runs but stopped answering would keep its RAM and the port.
       for (let i = 0; child && i < 5 && !(await probe()); i++) await sleep(1000);
@@ -327,7 +364,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       if (!health && child) await stopServer();
     }
     if (!health) {
-      const list = tiers[id] && gaming.active() ? options(id) : [];
+      const list = settings(id, images);
       launch(list.length ? list[0].engine : 'basalt');
     }
     const end = Date.now() + loadTimeout;
@@ -337,7 +374,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       const h = await probe();
       if (h && !asked) {
         asked = true;
-        askLoad(id, h);
+        askLoad(id, h, images);
         continue;
       }
       if (loadError) break;
@@ -345,6 +382,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
         quickExits = 0;
         lastError = '';
         log(`${engines[engine].name}: ${aliasIn(h)} loaded (context ${h.max_context || '?'})`);
+        if (aliasIn(h) === id && !gaming.active()) fresh();
         return true;
       }
       if (!h && !child && !moving) break; // it exited
@@ -354,8 +392,9 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   }
 
   // The only way a model is loaded or swapped: one at a time, once every running reply has ended.
-  function swapTo(id, onLoading) {
+  function swapTo(id, onLoading, images = false) {
     swapId = id;
+    swapImages = images;
     swap = (async () => {
       // A game started during a reply: until the reply ends, the big model and the game share the
       // RAM. Other apps give back what they aren't using, at once and again if it gets tight.
@@ -371,12 +410,13 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       }
       for (let attempt = 0; ; attempt++) {
         try {
-          return await startUp(id, onLoading);
+          return await startUp(id, onLoading, images);
         } catch (e) {
-          // Beside a game, a setting that doesn't load gives way to the next smaller one.
-          if (!tiers[id] || !gaming.active() || attempt >= Math.max(3, tiers[id].length)) throw e;
+          // A setting that doesn't load gives way to the next one.
+          const list = settings(id, images);
+          if (!list.length || attempt >= Math.max(3, (tiers[id] || []).length, (pics[id] || []).length)) throw e;
           if (loadingAlias && loadingAlias !== id) failed.add(loadingAlias);
-          log(`${e.message}. Trying the next low-memory setting.`);
+          log(`${e.message}. Trying the next setting.`);
           await sleep(3000);
         }
       }
@@ -385,28 +425,53 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   }
 
   // Waits until `id` can answer, then counts one reply as running until leave() is called. Nothing between the check and the count can wait, so no swap can slip in.
-  async function enter(id, onLoading) {
+  async function enter(id, onLoading, images = false) {
+    if (!images || !pics[id]) return admit(id, onLoading, false);
+    const seen = (pictures[id] = pictures[id] || { at: 0, running: 0 });
+    const over = () => {
+      seen.running--;
+      seen.at = Date.now();
+    };
+    seen.running++;
+    try {
+      return await admit(id, onLoading, true, over);
+    } catch (e) {
+      over();
+      throw e;
+    }
+  }
+  async function admit(id, onLoading, images, over = () => {}) {
     let had = false;
     let alias = '';
     for (;;) {
       if (swap) {
-        const same = swapId === id;
-        if (same && onLoading) onLoading(`Loading ${id} in Basalt…`);
+        const same = swapId === id && swapImages === images;
+        if (swapId === id && onLoading) onLoading(loadingText(id, swapImages));
         await swap.then((did) => (had = had || (same && did)), (e) => { if (same) throw e; });
         continue;
       }
       const h = await probe();
       if (swap) continue;
       target = id;
-      if (fits(h, id)) {
+      if (fits(h, id, images)) {
         alias = aliasIn(h);
         break;
       }
-      had = (await swapTo(id, onLoading)) || had;
+      had = (await swapTo(id, onLoading, images)) || had;
     }
     running++;
     let done = false;
-    return { had, alias, leave() { if (!done) { done = true; running--; lastUse = Date.now(); } } };
+    return {
+      had,
+      alias,
+      leave() {
+        if (done) return;
+        done = true;
+        running--;
+        lastUse = Date.now();
+        over();
+      },
+    };
   }
 
   // RAM ran short during a reply: smaller settings from the next request on.
@@ -425,7 +490,8 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   }
 
   // A game started: swap to low memory now, not at the next request, so the game gets the RAM.
-  // It is over: the full model again, once nobody has used it for a minute.
+  // It is over, or the last picture is a while ago: the full model again, once nobody has used it
+  // for a minute.
   let settling = false;
   async function settle() {
     if (settling || swap || !health) return;
@@ -434,13 +500,14 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       const h = await probe();
       const alias = aliasIn(h);
       const id = baseOf[alias];
-      if (!id || !tiers[id] || swap) return;
+      if (!id || (!tiers[id] && !pics[id]) || swap) return;
       const quiet = !running && Date.now() - lastUse > (Number(c.quietMs) || 60000);
-      const swapNeeded = gaming.active() ? !fits(h, id) : alias !== id && quiet;
+      const low = !!tiers[id] && gaming.active();
+      const swapNeeded = low ? !fits(h, id) : alias !== id && quiet && !picturing(id);
       if (!swapNeeded) return;
-      log(gaming.active() ? `Basalt: ${id} gives memory back (${gaming.reason()})` : `Basalt: ${id} goes back to full speed`);
-      forced = !gaming.active();
-      const done = swapTo(id);
+      log(low ? `Basalt: ${id} gives memory back (${gaming.reason()})` : `Basalt: ${id} goes back to full speed`);
+      forced = !low;
+      const done = swapTo(id, undefined, !forced && picturing(id));
       api.onSwap(id, done);
       await done;
     } catch (e) {
@@ -568,8 +635,8 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
         const on = loaded(h, id);
         const low = on && aliasIn(h) !== id;
         return {
-          id, loaded: on, vision: on ? !!h.images : vision[id] !== false, context: on ? h.max_context || null : null, engine: 'basalt',
-          note: low ? `low memory: ${gaming.reason() || 'full speed soon'}` : tiers[id] && gaming.active() ? `slower: ${gaming.reason()}` : undefined,
+          id, loaded: on, vision: pics[id] ? true : on ? !!h.images : vision[id] !== false, context: on ? h.max_context || null : null, engine: 'basalt',
+          note: low && forImages ? 'with images' : low ? `low memory: ${gaming.reason() || 'full speed soon'}` : tiers[id] && gaming.active() ? `slower: ${gaming.reason()}` : undefined,
         };
       });
     },
@@ -578,10 +645,12 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       return loaded(h, id) ? h.max_context || null : null;
     },
     status,
+    // Whether it can answer right now, without loading anything (images: a request with pictures).
+    ready: async (id, images = false) => fits(await probe(), id, images),
     // Loads the model if it isn't. Returns true if it had to.
-    async ensureReady(id, onLoading) {
+    async ensureReady(id, onLoading, images = false) {
       wanted = true;
-      const pass = await enter(id, onLoading);
+      const pass = await enter(id, onLoading, images);
       pass.leave();
       return pass.had;
     },
@@ -589,9 +658,10 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     // No swap happens until the reply has been read to the end (or dropped).
     async send(route, body, { headers, signal } = {}) {
       const id = body.model;
+      const images = !!pics[id] && hasImages(body.messages);
       wanted = true;
       for (let attempt = 0; ; attempt++) {
-        const pass = await enter(id);
+        const pass = await enter(id, undefined, images);
         let r;
         try {
           r = await fetch(url + route, {
@@ -617,16 +687,11 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     // At bridge start: load Basalt if it's the default model (or adopt one already running).
     start(isDefault, defaultId = c.id) {
       gaming.start((on) => {
-        if (!on) {
-          limit = Infinity;
-          failed.clear();
-          off.clear();
-          for (const e of Object.values(engines)) e.exits = 0;
-        }
+        if (!on) fresh();
         settle();
       }).then(() => { if (isDefault) return api.ensureReady(defaultId); }).catch((e) => log(e.message));
       setInterval(tick, 30000).unref();
-      if (Object.keys(tiers).length) setInterval(settle, Number(c.settleMs) || 10000).unref();
+      if (Object.keys({ ...tiers, ...pics }).length) setInterval(settle, Number(c.settleMs) || 10000).unref();
     },
   };
   return api;

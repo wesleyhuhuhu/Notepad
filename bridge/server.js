@@ -91,7 +91,7 @@ const cfg = loadConfig();
 const second = require('./second-model')(cfg, log);
 const gaming = require('./gaming')(cfg, log); // is a game running? (low-memory settings beside it)
 const basalt = require('./basalt')(cfg, log, gaming);
-const { shrinkImages } = require('./images');
+const { shrinkImages, hasImages } = require('./images');
 const { loopWatcher, LOOP_NOTE } = require('./loops');
 // Where requests for `model` go: the second model's llama-server or Basalt.
 // A request to a model (its "model" field says which). Basalt's go through its gate, so a model
@@ -753,9 +753,9 @@ function rememberContext(model, ctx) {
 }
 const knownContext = async (model) => (await loadedContext(model)) || contexts[model] || null;
 
-async function isLoaded(model) {
+async function isLoaded(model, images = false) {
   if (second.has(model)) return second.ready();
-  return basalt.has(model) && !!(await basalt.context(model));
+  return basalt.has(model) && (images ? await basalt.ready(model, true) : !!(await basalt.context(model)));
 }
 
 // Tells the website which model is being loaded (the status at the top), until it's in memory.
@@ -764,13 +764,13 @@ function setLoading(model) {
   loadingModel = model;
   chats.broadcastList({ type: 'model_loading', model });
 }
-async function announceLoad(model, job) {
-  if (!model || loadingModel === model || (await isLoaded(model)) || loadingModel === model || job.failed) return;
+async function announceLoad(model, job, images) {
+  if (!model || loadingModel === model || (await isLoaded(model, images)) || loadingModel === model || job.failed) return;
   setLoading(model);
   const until = Date.now() + 240000;
   while (loadingModel === model && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 1000));
-    if (await isLoaded(model)) break;
+    if (await isLoaded(model, images)) break;
   }
   if (loadingModel === model) setLoading('');
 }
@@ -1117,7 +1117,7 @@ async function chatCore(body, send, signal) {
   {
     const model = await resolveModel(body.model);
     // Loads the model if needed (an error for the second model if someone unloaded it).
-    if (await prepareModel(model, (text) => send({ type: 'status', text }))) send({ type: 'status', text: '' });
+    if (await prepareModel(model, (text) => send({ type: 'status', text }), hasImages(sanitizeHistory(body.messages)))) send({ type: 'status', text: '' });
     const ctxLen = await loadedContext(model);
 
     let summary = lastSummary(body.messages);
@@ -1591,7 +1591,7 @@ async function handleAnthropic(req, res, route) {
   if (searchTool) return handleWebSearch(req, res, body, searchTool);
 
   try {
-    await prepareModel(model);
+    await prepareModel(model, undefined, hasImages(body.messages));
   } catch (e) {
     return json(res, e.status || 503, { type: 'error', error: { type: 'api_error', message: e.message } });
   }
@@ -1753,7 +1753,7 @@ async function handleNoteChat(req, res) {
   body.model = model;
   body.messages = foldOpenAiSystem(body.messages);
   try {
-    await prepareModel(model);
+    await prepareModel(model, undefined, hasImages(body.messages));
   } catch (e) {
     // Says "the lite model" / "the model" rather than the real name: Note never shows it.
     const msg = !second.has(model) ? 'The model could not be loaded on the PC.'
@@ -1877,7 +1877,7 @@ async function compactCore(body, send, signal) {
   const instructions = typeof body.instructions === 'string' ? body.instructions.trim().slice(0, 2000) : '';
 
   const model = await resolveModel(body.model);
-  if (await prepareModel(model, (text) => send({ type: 'status', text }))) send({ type: 'status', text: '' });
+  if (await prepareModel(model, (text) => send({ type: 'status', text }), hasImages(history))) send({ type: 'status', text: '' });
   const ctxLen = (await loadedContext(model)) || 16384;
   const args = { messages: history, previous, instructions, model, ctxLen, signal, onStatus: (text) => send({ type: 'status', text }) };
   let setup = null;
@@ -1955,12 +1955,12 @@ async function resolveModel(requested) {
 // ------------------------------------------------------- model loading ---
 
 // Before every request: gets `model` ready on its GPU. Returns true if something had to load.
-// Throws if it can't be loaded.
-async function prepareModel(model, onStatus = () => {}) {
+// Throws if it can't be loaded. images: the request has pictures in it.
+async function prepareModel(model, onStatus = () => {}, images = false) {
   const job = { failed: false };
-  announceLoad(model, job).catch(() => {});
+  announceLoad(model, job, images).catch(() => {});
   try {
-    return await (second.has(model) ? second.ensureReady(onStatus) : basalt.ensureReady(model, onStatus));
+    return await (second.has(model) ? second.ensureReady(onStatus) : basalt.ensureReady(model, onStatus, images));
   } catch (e) {
     job.failed = true;
     if (loadingModel === model) setLoading('');

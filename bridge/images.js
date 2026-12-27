@@ -134,4 +134,10 @@ async function shrinkImages(messages) {
   return (await Promise.all(jobs)).reduce((a, b) => a + b, 0);
 }
 
-module.exports = { shrinkImages, MAX_SIDE };
+// Whether any message has a picture in it (both formats, also inside tool results).
+function hasImages(messages) {
+  const inside = (content) => Array.isArray(content) && content.some((p) => p && (p.type === 'image' || p.type === 'image_url' || inside(p.content)));
+  return Array.isArray(messages) && messages.some((m) => m && inside(m.content));
+}
+
+module.exports = { shrinkImages, hasImages, MAX_SIDE };

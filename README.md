@@ -256,7 +256,7 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
 - `C:\basalt\basalt-v0.11.0-windows-x64\` (since 2026-12-25; 0.7.2 is kept beside it for going back): the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`).
 - `C:\basalt\models\Qwen4-35B-A3B-Unbound-NVFP4.basalt` (34.4 GB, from `nokeepai/Qwen4-35B-A3B-Unbound-Basalt`).
 - `C:\basalt\models\NemoChonk-Nano-95B-A7B-Heretic-MXFP4.basalt` (59.2 GB, from `L3Digital/NemoChonk-Nano-95B-A7B-Heretic-Basalt`).
-- `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`, `"max-running": 2` (for side questions). Nano (four entries, and three more with images): `"kv": "fp8"`, 720,896 context, `"vision": "off"` (`"dynamic"` for the ones with images). The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
+- `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`, `"max-running": 2` (for side questions). Nano (several entries, some with images): `"kv": "fp8"`, 720,896 context, `"vision": "off"` (`"dynamic"` for the ones with images). The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
 - `C:\basalt\start-basalt.ps1` runs it by hand (stop the bridge first). The bridge doesn't use it.
 
 **How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for its models to it on port 8090. A model name the bridge does not know, such as one that has been deleted, gets the default model, and saved sessions set to one follow the default from the next start.
@@ -292,10 +292,18 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
   | 830k | 123 tok/s (almost 2 hours) |
 
   At 720k, short replies ran at 95 / 100 / 111 tok/s, the least free RAM was 4.9 GB, and the 36 GB version read a 674k document at about 1,900 tok/s (not read whole). Not tested with a game open.
-- **It needs nearly all the RAM:** about 48 GB for itself, so about 55 GB free as Windows counts it. The step is sharp: with every expert in RAM, Basalt fills the rest of the card with copies of the busiest ones (110-120 tok/s). Just short of that it drops the copies (about 60), and with less still, part of it stays on the SSD (`experts on SSD` in `basalt.log`, 26-45). The image encoder takes about 3 GB more, so images are a model of their own:
-- **Images (since 2026-12-26):** pick `mistral-5-nano-heretic-images` in the menu. It's the same model file with `"vision": "dynamic"`, so it takes no extra disk space. It read a chart, an invoice (and checked its sum) and a screenshot correctly.
-  - **Speed:** 130 tok/s through the bridge, with 2.8-3 GB of RAM left free (normal Nano in the same test: 143-154 and 6 GB). It needs the room the bridge makes: loaded without it, 5 GB of the model stayed on the SSD and it wrote at 33-47 tok/s.
-  - Its `"freeRamGB"` is 58, and beside a game it has its own 28 GB and 20 GB versions.
+- **It needs nearly all the RAM:** about 48 GB for itself, so about 55 GB free as Windows counts it. The step is sharp: with every expert in RAM, Basalt fills the rest of the card with copies of the busiest ones (110-120 tok/s). Just short of that it drops the copies (about 60), and with less still, part of it stays on the SSD (`experts on SSD` in `basalt.log`, 26-45). The image encoder takes about 3 GB more, so images are only loaded when needed:
+- **Images (since 2026-12-26):** there is one Nano in the menu. A request with a picture in it (new, earlier in the conversation, in a tool result, or in a chat being compacted) loads Nano with images first, which takes 45-60 s, plus reading the conversation again. It's the same model file with `"vision": "dynamic"`, so it takes no extra disk space.
+  - **Memory:** it runs in SSDamn (see below) with a limit, set by `"imageSettings"`: at most 48 GB in all (41 GB of experts), and the biggest of 41, 37, 34, 28 and 20 GB that leaves about 5 GB free (4 GB in a very long conversation). If SSDamn doesn't work, Basalt's 28 GB and 20 GB versions with images are used.
+
+    | With images | Writing | Free RAM left |
+    |---|---|---|
+    | 41 GB limit | 44-52 tok/s | 3-4 GB of the 51-54 GB that were free |
+    | 34 GB limit | 39-44 tok/s | 10 GB |
+    | 41 GB limit, picture in a 499k-token conversation | 43-45 tok/s, read in 174 s, 3 of 3 codes and the picture right | 4 GB |
+
+  - **Back to full speed:** it answers text too, so nothing is swapped until 10 minutes (`"imagesMinutes"`) after the last picture; then the full Nano comes back, once nobody has used it for a minute, or between two steps of a long task.
+  - Beside a game Nano has images on all the time: that costs 2 GB there and no speed.
 - **Making room:** Basalt only takes RAM that is already free, and apps such as Chrome hold more than they need while there is plenty. So when less than `"freeRamGB"` (in the `"basalt"` block) is free, the bridge first runs `bridge/squeeze-ram.ps1`: other apps' idle memory goes to Windows' compressed store or the page file. Nothing is closed. The PC is short of RAM for up to about 25 s meanwhile, so the heavy part is skipped while CS2 runs. The bridge log says `made room for mistral-5-nano-heretic: 50.6 -> 55.3 GB`.
 - **Beside a game (since 2026-12-26):** the full model leaves too little RAM: with CS2 open, free RAM fell under the 2 GB where Basalt refuses requests (`RAM low`). So while CS2 runs, the bridge loads the same model with a limit on the RAM its experts take; the rest is read from the SSD.
   - **What happens:** CS2 starts (noticed within about 5 s) → a running reply finishes → Nano is unloaded, which frees about 48 GB → it loads again with a 28 GB limit (about 60 s), in SSDamn (next point). It stays that way until 10 minutes after CS2 closed, then the full model comes back once nobody has used it for a minute. Closing and reopening the game within the 10 minutes reloads nothing. Qwen4 is left alone: about 26 GB stayed free with it and CS2.

@@ -151,15 +151,15 @@ module.exports = function createHosts(d) {
     chats.emit(chat, { type: 'message', message: turn });
     chats.setRun(chat, { kind: 'turn', state: 'running', messageId: turn.id });
     await chats.saveNow(chat);
-    if (chat.origin !== 'terminal') showLoading(chat, turn).catch(() => {});
+    if (chat.origin !== 'terminal') showLoading(chat, turn, att.images.length > 0).catch(() => {});
     return { userId: user.id, assistantId: turn.id };
   }
 
   // While the session's model is being loaded (after a switch, or because another one was using
   // the GPU), the turn says so instead of just "Working…".
-  async function showLoading(chat, turn) {
+  async function showLoading(chat, turn, images) {
     const model = chat.model || (await d.defaultModel());
-    if (!model || (await d.isLoaded(model))) return;
+    if (!model || (await d.isLoaded(model, images))) return;
     const text = `Loading ${model}… this usually takes about 30 seconds`;
     const say = (t) => {
       turn.notice = t;
@@ -169,7 +169,7 @@ module.exports = function createHosts(d) {
     if (!waiting() || turn.notice) return;
     say(text);
     const until = Date.now() + 480000;
-    while (waiting() && Date.now() < until && !(await d.isLoaded(model))) await new Promise((r) => setTimeout(r, 1000));
+    while (waiting() && Date.now() < until && !(await d.isLoaded(model, images))) await new Promise((r) => setTimeout(r, 1000));
     if (turn.notice === text) say('');
   }
 

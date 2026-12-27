@@ -31,23 +31,33 @@
   "basalt": {
     "enabled": false,
     "id": "qwen4-35b-a3b-unbound",
-    "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano-heretic", "mistral-5-nano-heretic-images"],
-    "freeRamGB": { "mistral-5-nano-heretic": 55, "mistral-5-nano-heretic-images": 58 },
+    "models": ["qwen4-35b-a3b-unbound", "mistral-5-nano-heretic"],
+    "freeRamGB": { "mistral-5-nano-heretic": 55 },
     "lowMemory": {
       "mistral-5-nano-heretic": [
+        { "id": "mistral-5-nano-heretic-images-ssd-28gb", "freeGB": 43, "engine": "ssdamn", "images": true },
         { "id": "mistral-5-nano-heretic-ssd-28gb", "freeGB": 39, "engine": "ssdamn" },
+        { "id": "mistral-5-nano-heretic-images-ssd-20gb", "freeGB": 34, "engine": "ssdamn", "images": true },
         { "id": "mistral-5-nano-heretic-ssd-20gb", "freeGB": 30, "engine": "ssdamn" },
         { "id": "mistral-5-nano-heretic-36gb", "freeGB": 48 },
+        { "id": "mistral-5-nano-heretic-images-28gb", "freeGB": 43, "images": true },
         { "id": "mistral-5-nano-heretic-28gb", "freeGB": 39 },
+        { "id": "mistral-5-nano-heretic-images-20gb", "freeGB": 34, "images": true },
         { "id": "mistral-5-nano-heretic-20gb", "freeGB": 30 }
-      ],
-      "mistral-5-nano-heretic-images": [
-        { "id": "mistral-5-nano-heretic-images-ssd-28gb", "freeGB": 43, "engine": "ssdamn" },
-        { "id": "mistral-5-nano-heretic-images-ssd-20gb", "freeGB": 34, "engine": "ssdamn" },
-        { "id": "mistral-5-nano-heretic-images-28gb", "freeGB": 43 },
-        { "id": "mistral-5-nano-heretic-images-20gb", "freeGB": 34 }
       ]
     },
+    "imageSettings": {
+      "mistral-5-nano-heretic": [
+        { "id": "mistral-5-nano-heretic-images-ssd-41gb", "freeGB": 54, "engine": "ssdamn" },
+        { "id": "mistral-5-nano-heretic-images-ssd-37gb", "freeGB": 50, "engine": "ssdamn" },
+        { "id": "mistral-5-nano-heretic-images-ssd-34gb", "freeGB": 47, "engine": "ssdamn" },
+        { "id": "mistral-5-nano-heretic-images-ssd-28gb", "freeGB": 41, "engine": "ssdamn" },
+        { "id": "mistral-5-nano-heretic-images-ssd-20gb", "freeGB": 33, "engine": "ssdamn" },
+        { "id": "mistral-5-nano-heretic-images-28gb", "freeGB": 41 },
+        { "id": "mistral-5-nano-heretic-images-20gb", "freeGB": 33 }
+      ]
+    },
+    "imagesMinutes": 10,
     "engines": {
       "ssdamn": {
         "name": "SSDamn",
