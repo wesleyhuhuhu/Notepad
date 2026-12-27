@@ -271,6 +271,31 @@ final class PhoneTests: Base {
         film("many-steps"); tap(el("replyStart"), "Start of reply"); pause(2.5); atTop("Take many steps"); snap("74 past many steps")
         tap(el("latest"), "Latest"); pause(2); see(label("All 240 parts are done"), "the end again"); snap("75 end of many steps")
     }
+    // Both buttons also work while the page is still moving from a swipe. "stops" counts the moving pages
+    // they stopped, so a tap that came too late doesn't count as a pass.
+    func testCJumpWhileMoving() {
+        func stops(_ id: String) -> Int { Int(el(id).value as? String ?? "") ?? -1 }
+        func press(_ f: CGRect) { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY)).tap() }
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        open("Many steps"); see(label("All 240 parts are done"), "the end of the session"); pause(1)
+        tap(el("replyStart"), "Start of reply"); pause(2.5); atTop("Take many steps")
+        guard let down = still(el("latest")) else { return XCTFail("no Latest") }
+        var caught = false
+        for i in 1...4 where !caught {
+            let first = stops("latest")
+            film("latest-moving-\(i)"); app.swipeUp(velocity: XCUIGestureVelocity(5000)); press(down); pause(2.5)
+            see(label("All 240 parts are done"), "the end"); XCTAssertFalse(el("latest").exists, "Latest goes all the way to the end"); snap("8\(i)a latest while moving")
+            guard let up = still(el("replyStart")) else { return XCTFail("no Start of reply") }
+            let second = stops("replyStart")
+            film("start-moving-\(i)"); app.swipeDown(velocity: XCUIGestureVelocity(5000)); press(up); pause(2.5)
+            atTop("Take many steps"); snap("8\(i)b start while moving")
+            let third = stops("latest")
+            print("STOPS \(first) \(second) \(third)")
+            caught = first >= 0 && second > first && third > second
+        }
+        XCTAssertTrue(caught, "no tap came while the page was moving")
+    }
     // Messages written during a reply wait for it, one can be sent right away, and "Try again" keeps both answers.
     func testBQueue() {
         start()

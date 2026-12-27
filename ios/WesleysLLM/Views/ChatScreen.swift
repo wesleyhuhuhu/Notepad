@@ -211,7 +211,8 @@ struct Conversation: View {
         .contentShape(Rectangle())
     }
 
-    // A button that floats over the conversation and scrolls it.
+    // A button that floats over the conversation and scrolls it. Touching it stops a page that is still
+    // moving, so the button can't slip away before the finger is up.
     private func jump(_ text: String, _ icon: String, dot: Bool = false, _ go: @escaping () -> Void) -> some View {
         Button { Haptic.tap(); go() } label: {
             HStack(spacing: 7) {
@@ -221,7 +222,10 @@ struct Conversation: View {
             .font(.g(13, 550)).foregroundStyle(C.text).padding(.horizontal, 16).frame(minHeight: 36)
             .background(.regularMaterial, in: Capsule()).overlay(Capsule().strokeBorder(C.borderStrong)).shadow(color: C.shadow, radius: 14, y: 6)
         }
-        .buttonStyle(Press())
+        .buttonStyle(Press(down: { follower.halt() }))
+        #if DEBUG
+        .accessibilityValue("\(Follower.halts)")
+        #endif
     }
 
     @ViewBuilder private func row(_ r: Row, _ can: Set<String>) -> some View {

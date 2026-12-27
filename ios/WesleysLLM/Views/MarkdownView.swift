@@ -320,8 +320,10 @@ struct CodeBlock: View {
 // Buttons give a little when pressed.
 struct Press: ButtonStyle {
     var scale = 0.95
+    var down: () -> Void = {} // as soon as a finger is on it
     func makeBody(configuration c: Configuration) -> some View {
         c.label.scaleEffect(c.isPressed && !Move.calm ? scale : 1).opacity(c.isPressed ? 0.75 : 1)
             .animation(Move.snap, value: c.isPressed)
+            .onChange(of: c.isPressed) { _, on in if on { down() } }
     }
 }

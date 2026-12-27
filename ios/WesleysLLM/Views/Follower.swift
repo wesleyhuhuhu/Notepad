@@ -13,7 +13,10 @@ import UIKit
     private var stick = true, away = false, ours = false
     private var goal: (() -> CGFloat?)? // gliding to another place than the end
     private var lastTop: CGFloat = 0, lastBounds = CGSize.zero
-    private var last: CFTimeInterval = 0, atOnceUntil: CFTimeInterval = 0
+    private var last: CFTimeInterval = 0, atOnceUntil: CFTimeInterval = 0, haltedUntil: CFTimeInterval = 0
+    #if DEBUG
+    static var halts = 0 // for the tests: how many moving pages a button has stopped
+    #endif
 
     func attach(_ v: UIScrollView) {
         guard v !== view else { return }
@@ -26,15 +29,27 @@ import UIKit
     }
     // Another chat: straight to its end, and held there while its messages are being measured.
     func open() {
+        halt()
         stick = true; goal = nil
         atOnceUntil = CACurrentMediaTime() + 0.6
         run()
     }
-    func toEnd() { stick = true; goal = nil; run() }
+    func toEnd() { halt(); stick = true; goal = nil; run() }
     // Glides to another place, counted from the top, and stays there.
     func go(to place: @escaping () -> CGFloat?) {
+        halt()
         stick = false; goal = place; atOnceUntil = 0
         run()
+    }
+    // Stops a page that is still moving from a swipe, or on its way to the top. A finger on it keeps it.
+    func halt() {
+        guard let v = view, !held(v), v.isDecelerating || v.isScrollAnimating else { return }
+        #if DEBUG
+        Self.halts += 1
+        #endif
+        v.stopScrollingAndZooming()
+        haltedUntil = CACurrentMediaTime() + 0.2
+        lastTop = v.contentOffset.y
     }
     // Something above the screen turned out taller or shorter.
     func shift(_ y: CGFloat) {
@@ -46,6 +61,7 @@ import UIKit
     }
 
     private func end(_ v: UIScrollView) -> CGFloat { max(-v.adjustedContentInset.top, v.contentSize.height + v.adjustedContentInset.bottom - v.bounds.height) }
+    private func held(_ v: UIScrollView) -> Bool { v.isTracking || (v.isDragging && !v.isDecelerating) }
     private func touching(_ v: UIScrollView) -> Bool { v.isTracking || v.isDragging || v.isDecelerating }
 
     private func changed() {
@@ -82,7 +98,11 @@ import UIKit
     }
     private func rest() { link?.invalidate(); link = nil; goal = nil; changed() }
     @objc private func step(_ l: CADisplayLink) {
-        guard let v = view, stick || goal != nil, !touching(v), !v.isScrollAnimating else { return rest() }
+        guard let v = view, stick || goal != nil, !held(v) else { return rest() }
+        if v.isDecelerating || v.isScrollAnimating {
+            guard l.timestamp < haltedUntil else { return rest() }
+            v.stopScrollingAndZooming() // a button stopped it, and it hasn't let go yet
+        }
         if let goal { return glide(v, l, goal()) }
         let to = end(v), y = v.contentOffset.y, gap = to - y, held = l.timestamp < atOnceUntil
         let dt = last == 0 ? 1 / 120 : min(0.05, l.timestamp - last)
