@@ -32,6 +32,25 @@ class Base: XCTestCase {
     }
     func tap(_ e: XCUIElement, _ what: String) { if see(e, what) { e.tap() } }
     func pause(_ s: Double = 0.7) { Thread.sleep(forTimeInterval: s) }
+    // Where something is, once it stopped moving. isHittable fails the test when it is asked during a scroll.
+    func still(_ e: XCUIElement) -> CGRect? {
+        var last: CGRect?
+        for _ in 0..<10 { let f: CGRect? = e.exists ? e.frame : nil; if let f, f == last { return f }; last = f; pause(0.3) }
+        return last
+    }
+    func inside(_ f: CGRect?) -> Bool { f.map { $0.midY > 100 && $0.midY < app.frame.height - 160 } ?? false }
+    // The last of several alike that is on the screen.
+    func shown(_ q: XCUIElementQuery) -> XCUIElement? { pause(1); return q.allElementsBoundByIndex.last { $0.exists && inside($0.frame) } }
+    // Scrolls until it is well inside the screen, clear of the bars above and below.
+    @discardableResult func bring(_ e: XCUIElement, _ what: String) -> Bool {
+        for _ in 0..<10 {
+            if let f = still(e) {
+                if f.midY > 170, f.midY < app.frame.height - 230 { return true }
+                if f.midY <= 170 { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+            } else { app.swipeDown(velocity: .slow) }
+        }
+        snap("not reached " + what); XCTFail("not reached: \(what)"); return false
+    }
     // Names a moment, so the frames after it can be cut from the screen recording (standin/strip.swift).
     private static var films = 0
     func film(_ name: String) { Self.films += 1; print("FILM \(Date().timeIntervalSince1970) \(Self.films)-\(name)") }
@@ -90,8 +109,8 @@ final class PhoneTests: Base {
         // The buttons in a reply that was just written, which iOS once took to be as big as the reply.
         let copy = app.buttons["Copy code"].firstMatch
         for (e, what) in [(el("thinking"), "Thinking"), (copy, "Copy")] { print("FRAME \(what) \(e.exists ? "\(e.frame)" : "none")"); XCTAssertLessThan(e.exists ? e.frame.height : 999, 60, "the size of \(what)") }
-        for _ in 0..<8 where !copy.isHittable { if copy.frame.midY < 200 { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) } }
-        copy.tap(); see(app.buttons["Copied"].firstMatch, "Copied", 10); snap("13b copied")
+        if bring(copy, "Copy") { copy.tap() }
+        see(app.buttons["Copied"].firstMatch, "Copied", 10); snap("13b copied")
         app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast); pause(); snap("14 scrolled up")
         tap(el("latest"), "Latest"); pause(1)
         tap(el("thinking"), "Thinking"); see(el("longText"), "the thoughts"); pause(1.2); snap("15 thinking open")
@@ -101,8 +120,8 @@ final class PhoneTests: Base {
         type("How fast does it refill?"); pause(0.3); snap("17 aside button")
         tap(el("aside"), "aside button"); see(label("It refills at"), "side answer", 60); pause(1.5); snap("18 side answer")
         tap(el("send"), "stop"); idle(); pause(); snap("19 stopped")
-        for _ in 0..<8 where !app.buttons.matching(identifier: "rewind").allElementsBoundByIndex.contains(where: \.isHittable) { app.swipeDown() }
-        if let b = app.buttons.matching(identifier: "rewind").allElementsBoundByIndex.last(where: \.isHittable) { b.tap() } else { XCTFail("no rewind button") }
+        for _ in 0..<8 where shown(app.buttons.matching(identifier: "rewind")) == nil { app.swipeDown() }
+        if let b = shown(app.buttons.matching(identifier: "rewind")) { b.tap() } else { XCTFail("no rewind button") }
         see(el("undo"), "Undo"); pause(); snap("20 rewound")
         tap(el("undo"), "Undo"); pause(1); XCTAssertFalse(el("undo").exists); snap("21 restored")
     }
@@ -121,7 +140,7 @@ final class PhoneTests: Base {
         let step = app.buttons.matching(identifier: "step").allElementsBoundByIndex.first(where: \.isHittable)
         step?.tap(); see(el("longText"), "the step's output"); pause(); snap("37 step open")
         tap(el("latest"), "Latest"); pause(1)
-        for _ in 0..<6 where !el("mode").isHittable { app.swipeDown(velocity: .fast) }
+        for _ in 0..<6 where !inside(still(el("mode"))) { app.swipeDown(velocity: .fast) }
         tap(el("mode"), "mode"); pause(); snap("38 mode menu")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Plan,'")).firstMatch, "Plan"); pause(1); snap("39 plan")
     }
