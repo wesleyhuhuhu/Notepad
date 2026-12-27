@@ -1,6 +1,10 @@
 import SwiftUI
 
 // A sheet with the site's look: title, scrolling fields, and buttons that stay in view.
+// So that a dropdown can bring its choices into view.
+private struct SheetScroll: EnvironmentKey { static var defaultValue: ScrollViewProxy? { nil } }
+extension EnvironmentValues { var sheetScroll: ScrollViewProxy? { get { self[SheetScroll.self] } set { self[SheetScroll.self] = newValue } } }
+
 struct SheetFrame<Content: View, Buttons: View>: View {
     let title: String
     var note = ""
@@ -8,7 +12,7 @@ struct SheetFrame<Content: View, Buttons: View>: View {
     @ViewBuilder let buttons: Buttons
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
+            ScrollViewReader { scroll in ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(title).font(.g(22, 650)).tracking(-0.4).foregroundStyle(C.text).accessibilityAddTraits(.isHeader)
@@ -17,8 +21,9 @@ struct SheetFrame<Content: View, Buttons: View>: View {
                     content
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(20).padding(.top, 8)
+                .environment(\.sheetScroll, scroll)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.interactively) }
             HStack(spacing: 8) { buttons }.padding(.horizontal, 20).padding(.vertical, 12).background(C.panel).overlay(alignment: .top) { Rectangle().fill(C.border).frame(height: 1) }
         }
         .foregroundStyle(C.text)
@@ -48,11 +53,13 @@ struct Dropdown: View {
     let pick: (String) -> Void
     @State private var open = false
     @State private var picked: String?
+    @State private var me = UUID()
+    @Environment(\.sheetScroll) private var scroll
     @Namespace private var ns
     var body: some View {
         let cur = choices.first { $0.id == value }
         VStack(spacing: 0) {
-            Button { Haptic.tap(); UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil); withAnimation(Move.soft) { open.toggle(); picked = nil } } label: {
+            Button { Haptic.tap(); UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil); withAnimation(Move.soft) { open.toggle(); picked = nil }; if open { Task { try? await Task.sleep(for: .milliseconds(60)); withAnimation(Move.soft) { scroll?.scrollTo(me) } } } } label: {
                 HStack { Text(cur?.title ?? "None").font(.g(16)).foregroundStyle(C.text).lineLimit(1).contentTransition(.opacity); Spacer(); Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(C.muted).rotationEffect(.degrees(open ? 180 : 0)) }
                     .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
             }
@@ -76,7 +83,7 @@ struct Dropdown: View {
         }
         .background(C.panel).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(open ? C.borderStrong.mixed(C.accent, 0.5) : C.borderStrong))
-        .disabled(disabled).opacity(disabled ? 0.6 : 1)
+        .disabled(disabled).opacity(disabled ? 0.6 : 1).id(me)
     }
 }
 struct Entry: View {

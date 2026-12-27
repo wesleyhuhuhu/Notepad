@@ -113,8 +113,12 @@ class Base: XCTestCase {
     // Types into a field after emptying it.
     func fill(_ id: String, _ text: String) {
         guard see(el(id), id) else { return }
-        el(id).coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap(); pause(0.4) // behind its text
-        if let old = el(id).value as? String, !old.isEmpty, old != "Paste it here" { el(id).typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 1)) }
+        // A tap in a long text puts the cursor before its last word, so what's behind that takes another go.
+        for _ in 0..<4 {
+            el(id).coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap(); pause(0.4) // behind its text
+            guard let old = el(id).value as? String, !old.isEmpty, old != "Paste it here" else { break }
+            el(id).typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count + 1))
+        }
         el(id).typeText(text)
     }
     // Presses Continue on the sign-in screen, which the keyboard may cover.
@@ -379,7 +383,7 @@ final class PhoneTests: Base {
         press(at); see(menu, "the folder menu"); pause(1); snap("90 folders")
         let demo = row("demo"), weather = row("Weather App"), general = row("General Chats"), beside = CGRect(x: at.midX, y: menu.frame.maxY + 90, width: 1, height: 1)
         press(beside); pause(1); XCTAssertFalse(menu.exists, "a tap beside it closes it")
-        func reopen() { pause(0.6); if !menu.exists { press(at); see(menu, "the folder menu"); pause(0.4) } } // the tap came before it was closing
+        func reopen() { pause(0.6); if !menu.waitForExistence(timeout: 5) { press(at); see(menu, "the folder menu"); pause(0.4) } } // the tap came before it was closing; a chat with formulas can take a few seconds to draw first
         for (i, wait) in [0, 0, 0, 0, 0.2, 0.4, 0.8, 1.5].enumerated() {
             press(at); reopen(); if i == 0 { film("folders") }
             press(demo); if wait > 0 { pause(wait) }
@@ -440,7 +444,7 @@ final class PhoneTests: Base {
         let access = el("pick-Codepad access for " + zoe)
         down(to: access, "Codepad access"); snap("c4 people")
         tap(el("linkOf-" + zoe), "their sign-in link"); see(label("\(zoe)’s sign-in link"), "the card"); pause(); snap("c5 their link"); tap(el("askOK"), "Copy"); pause()
-        access.tap(); pause(); snap("c6 levels"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'No Codepad'")).allElementsBoundByIndex.last ?? access, "No Codepad"); see(words("\(zoe): no codepad"), "it's changed"); pause(); snap("c7 changed")
+        access.tap(); pause(1.2); snap("c6 levels"); XCTAssertLessThan(app.buttons.matching(NSPredicate(format: "label BEGINSWITH \"Can't sign in\"")).firstMatch.frame.maxY, app.buttons["Save"].firstMatch.frame.minY, "every choice is in view"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'No Codepad'")).allElementsBoundByIndex.last ?? access, "No Codepad"); see(words("\(zoe): no Codepad"), "it's changed"); pause(); snap("c7 changed")
         // What that person has then.
         start(["TEST_TOKEN": key]); see(label("What are we working on?"), "the welcome"); pause(1); snap("c8 without Codepad")
         XCTAssertFalse(label("Work in a folder").exists, "no Codepad to start"); see(label("Improve my writing"), "another start")

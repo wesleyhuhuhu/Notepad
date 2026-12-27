@@ -169,7 +169,8 @@ struct PeopleSettings: View {
             }
             Dropdown(choices: choices(u), value: u.codepad, name: "Codepad access for \(u.name)", disabled: u.admin || busy == u.id) { v in
                 busy = u.id
-                change(["id": u.id, "codepad": v], "\(u.name): \((Self.access[v]?.title ?? v).lowercased()). \(Self.hint)")
+                let level = Self.access[v]?.title ?? v
+                change(["id": u.id, "codepad": v], "\(u.name): \(level.prefix(1).lowercased() + level.dropFirst()). \(Self.hint)")
             }
         }
     }
