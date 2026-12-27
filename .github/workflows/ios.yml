@@ -60,10 +60,13 @@ jobs:
         run: |
           for i in $(seq 90); do grep -q READY /tmp/rig.log && break; sleep 1; done; tail -3 /tmp/rig.log
           cd ios && set -o pipefail
+          xcrun simctl boot '${{ matrix.device }}' || true; xcrun simctl bootstatus '${{ matrix.device }}' | tail -1
+          mkdir -p /tmp/shots; (xcrun simctl io '${{ matrix.device }}' recordVideo --codec=h264 --force /tmp/shots/video.mp4 & echo $! > /tmp/rec.pid) || true
           xcodebuild -project WesleysLLM.xcodeproj -scheme WesleysLLM -destination 'platform=iOS Simulator,name=${{ matrix.device }}' -derivedDataPath /tmp/dd -resultBundlePath /tmp/r.xcresult ${{ matrix.only }} ${{ matrix.name == 'phone' && '-skip-testing:UITests/PadTests' || '' }} test-without-building | tee /tmp/test.log | grep -E "Test Case.*(passed|failed)|error:|TEST|\*\*"
       - name: Collect screenshots
         if: always()
         run: |
+          kill -INT $(cat /tmp/rec.pid) || true; sleep 4
           mkdir -p /tmp/shots && xcrun xcresulttool export attachments --path /tmp/r.xcresult --output-path /tmp/shots || true
           cp /tmp/rig.log /tmp/shots/ || true; grep -vE "^\s*$" /tmp/test.log | tail -400 > /tmp/shots/test.log || true
           cp ~/Library/Logs/DiagnosticReports/WesleysLLM* /tmp/shots/ 2>/dev/null || true

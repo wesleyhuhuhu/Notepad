@@ -3,7 +3,14 @@ import XCTest
 // Drives the real app against the real bridge, with a stand-in model and computer (ios/standin).
 class Base: XCTestCase {
     var app: XCUIApplication!
-    override func setUp() { continueAfterFailure = true }
+    override func setUp() { continueAfterFailure = true; Self.neverIdle }
+    // The tests' own "wait until nothing moves" never ends here: the orb always moves.
+    private static let neverIdle: Void = {
+        guard let c = NSClassFromString("XCUIApplicationProcess") else { return }
+        let one: @convention(block) (AnyObject, Bool) -> Void = { _, _ in }, two: @convention(block) (AnyObject, Bool, Bool) -> Void = { _, _, _ in }
+        if let m = class_getInstanceMethod(c, NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:")) { method_setImplementation(m, imp_implementationWithBlock(one)) }
+        if let m = class_getInstanceMethod(c, NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:isPreEvent:")) { method_setImplementation(m, imp_implementationWithBlock(two)) }
+    }()
     func start(theme: String = "dark", _ more: [String: String] = [:]) {
         app = XCUIApplication()
         app.launchEnvironment = ["TEST_BRIDGE": "http://127.0.0.1:8899", "TEST_TOKEN": "test-login-only", "TEST_THEME": theme, "TEST_FRESH": "1"].merging(more) { $1 }

@@ -23,7 +23,12 @@ struct HeaderView: View {
             if wide {
                 HStack(spacing: 10) {
                     Text("Wesley's Local LLM").font(.g(16, 600)).foregroundStyle(C.text)
-                    project.frame(maxWidth: 240); model.frame(maxWidth: 300); Spacer(); buttons
+                    project.frame(maxWidth: 240)
+                    if let c = store.chat, c.isCode {
+                        HStack(spacing: 6) { Image(systemName: "folder"); Text(c.cwd.baseName).foregroundStyle(C.text); Text("· " + (store.host(c.host)?.name ?? c.hostName ?? c.host ?? "")) }
+                            .font(.g(13, 500)).foregroundStyle(C.muted).lineLimit(1).transition(.opacity)
+                    }
+                    model.frame(maxWidth: 300); Spacer(); buttons
                 }
             } else {
                 HStack(spacing: 8) {
