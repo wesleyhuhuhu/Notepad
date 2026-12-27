@@ -13,10 +13,15 @@ import UIKit
 
     private var tick = 0 // goes up when scrolling needs other rows
     @ObservationIgnored private var chat = ""
-    @ObservationIgnored private var keys: [Key] = [], heights: [CGFloat] = [], place: [Key: Int] = [:]
-    @ObservationIgnored private var known: [Key: CGFloat] = [:], guessed: [Key: CGFloat] = [:]
+    @ObservationIgnored private var keys: [Key] = []
+    @ObservationIgnored private var heights: [CGFloat] = []
+    @ObservationIgnored private var place: [Key: Int] = [:]
+    @ObservationIgnored private var known: [Key: CGFloat] = [:]
+    @ObservationIgnored private var guessed: [Key: CGFloat] = [:]
     @ObservationIgnored private var range = 0..<0
-    @ObservationIgnored private var top: CGFloat = 0, screen: CGFloat = 800, width: CGFloat = 390
+    @ObservationIgnored private var top: CGFloat = 0 // of the screen, counted from the first row
+    @ObservationIgnored private var screen: CGFloat = 800
+    @ObservationIgnored private var width: CGFloat = 390
     @ObservationIgnored private var openedAt: CFTimeInterval = 0 // until its end is on screen
     @ObservationIgnored var move: (CGFloat) -> Void = { _ in }
 
