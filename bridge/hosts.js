@@ -43,8 +43,13 @@ module.exports = function createHosts(d) {
   // changes in the folder are automatic, allowAll = commands too (Note: its own Auto mode),
   // plan = plan only. The host applies it; it can change at any time.
   const MODES = ['default', 'acceptEdits', 'allowAll', 'plan'];
-  const list = () => [...hosts.values()].map(summary).sort((a, b) => (b.managed ? 1 : 0) - (a.managed ? 1 : 0) || a.name.localeCompare(b.name));
-  const announce = () => chats.broadcastList({ type: 'hosts', hosts: list() });
+  // Someone with limited access only has this PC, with the projects they made.
+  function mine(h, user) {
+    if (!h.managed || d.people.level(user) !== 'own') return null;
+    return { ...summary(h), roots: [], folders: h.folders.filter((f) => d.projectForFolder(f) && d.people.mayUse(user, d.projectForFolder(f))), limited: true };
+  }
+  const list = (user) => [...hosts.values()].map((h) => (user && d.people.limited(user) ? mine(h, user) : summary(h))).filter(Boolean).sort((a, b) => (b.managed ? 1 : 0) - (a.managed ? 1 : 0) || a.name.localeCompare(b.name));
+  const announce = () => chats.broadcastList((user) => ({ type: 'hosts', hosts: list(user) }));
 
   function command(hostId, cmd) {
     const h = hosts.get(hostId);
@@ -56,13 +61,16 @@ module.exports = function createHosts(d) {
   }
 
   // ----------------------------------------------------- website side --
-  async function validateNew(body) {
+  async function validateNew(body, user) {
     const h = hosts.get(String(body.host || ''));
-    if (!h) throw httpError(400, 'Pick a computer to run Codepad on.');
+    const limited = !!user && d.people.limited(user);
+    if (limited && d.people.level(user) !== 'own') throw httpError(403, 'Codepad is turned off for you. The owner of this PC can turn it on.');
+    if (!h || (limited && !h.managed)) throw httpError(400, 'Pick a computer to run Codepad on.');
     if (h.terminal) throw httpError(400, 'Note sessions start in a terminal on that computer.');
     const cwd = typeof body.cwd === 'string' ? body.cwd : '';
     // On this PC, a project folder belongs to that project (its chats list, its CLAUDE.md).
     const project = h.managed ? d.projectForFolder(cwd) : null;
+    if (limited && (!project || !d.people.mayUse(user, project))) throw httpError(403, 'You can use Codepad in projects you made. Make a new project first, or pick one of yours.');
     if (project) await d.getProjectDir(project); // must exist (a just-created one may not be in h.folders yet)
     else if (!h.folders.includes(cwd) && !h.roots.includes(cwd)) throw httpError(400, `That folder isn't one "${h.name}" allows.`);
     if (project && (await d.ensureProjectMd(project))) log(`Created a starter CLAUDE.md for project "${project}"`);
@@ -132,8 +140,23 @@ module.exports = function createHosts(d) {
     return { model: chat.ranOn, why: `This conversation (about ${Math.round(used / 1000)}k tokens) is too long for ${now}, which holds ${Math.round(ctx / 1000)}k, so it stays on ${chat.ranOn}. To switch, pick ${now} in the model menu: the conversation is compacted first.` };
   }
 
+  // What goes along with everything that can open a session: its own token for the model, and for
+  // someone with limited access what it's limited to. Checked again each time, since it can change.
+  async function reach(chat) {
+    const who = chats.ownerOf(chat);
+    const out = { token: d.people.sessionToken(chat.id) };
+    if (!d.people.limited(who)) return out;
+    if (d.people.level(who) !== 'own') throw httpError(403, 'Codepad is turned off for this person.');
+    const h = hosts.get(chat.host);
+    const project = h && h.managed ? d.projectForFolder(chat.cwd) : null;
+    if (!project || !d.people.mayUse(who, project)) throw httpError(403, 'This session is in a folder its owner may no longer use.');
+    const notes = [await d.readMd(await d.mdTarget(null, who)), await d.readMd(await d.mdTarget(project))].filter(Boolean);
+    return { ...out, limit: { place: d.people.place(who), notes } };
+  }
+
   // `from`: it comes from the queue (chats.js sendNext).
   async function message(chat, body, from) {
+    const may = await reach(chat);
     const { model, why } = await sessionModel(chat);
     if (chat.run) throw httpError(409, `${agentName(chat)} is still working in this session. Stop it first, or wait.`);
     const text = typeof body.content === 'string' ? body.content.trim().slice(0, 100000) : '';
@@ -144,6 +167,7 @@ module.exports = function createHosts(d) {
     const uuid = crypto.randomUUID();
     command(chat.host, {
       type: 'message',
+      ...may,
       chatId: chat.id,
       content: text,
       images: att.images,
@@ -220,6 +244,7 @@ module.exports = function createHosts(d) {
   async function aside(chat, m, signal) {
     if (!chat.sdkSessionId && !chat.run) throw httpError(409, 'Codepad has no conversation here yet. Send it a normal message first.');
     const { model } = await sessionModel(chat);
+    const may = await reach(chat);
     let timer;
     try {
       return await new Promise((resolve, reject) => {
@@ -233,6 +258,7 @@ module.exports = function createHosts(d) {
         });
         command(chat.host, {
           type: 'aside',
+          ...may,
           chatId: chat.id,
           asideId: m.id,
           question: m.question,
@@ -582,11 +608,13 @@ module.exports = function createHosts(d) {
   async function handle(req, res, url) {
     const p = url.pathname.replace(/\/+$/, '');
     if (p === '/api/hosts' && req.method === 'GET') {
-      json(res, 200, { hosts: list() });
+      json(res, 200, { hosts: list(req.user) });
       return true;
     }
     const m = /^\/api\/hosts\/([a-z0-9-]{1,60})\/(register|commands|events)$/.exec(p);
     if (!m) return false;
+    // A computer can run commands for everyone's sessions, so it takes full access to connect one.
+    if (d.people.limited(req.user)) throw httpError(403, 'Connecting a computer needs full access.');
     const id = m[1];
     const action = `${req.method} ${m[2]}`;
     if (action === 'POST register') {
@@ -711,7 +739,22 @@ module.exports = function createHosts(d) {
     run();
   }
 
-  const api = { list, validateNew, adoptExisting, attachments, message, stop, permission, setMode, setModel, rewindPoint, aside, end, handle, startLocalHost };
+  // Someone's access changed. A session of theirs that's working was started with the old one, so it
+  // stops if they have less now; the next message goes by the new one.
+  function accessChanged(who) {
+    announce();
+    if (!d.people.limited(who)) return;
+    for (const chat of chats.chats.values()) {
+      if (chat.kind !== 'code' || chat.origin === 'terminal' || !chat.run || chats.ownerOf(chat) !== who) continue;
+      try {
+        stop(chat);
+      } catch (e) {
+        log(`Session ${chat.id} couldn't be stopped: ${e.message}`);
+      }
+    }
+  }
+
+  const api = { list, accessChanged, validateNew, adoptExisting, attachments, message, stop, permission, setMode, setModel, rewindPoint, aside, end, handle, startLocalHost };
   chats.setCode(api);
   return api;
 };
