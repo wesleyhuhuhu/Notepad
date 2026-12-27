@@ -10,8 +10,8 @@
 // The owner and admins have "full". Anyone else in config.json has "own" until the owner picks
 // something else (website: Settings, Codepad access).
 //
-// People can also sign in with just a name (signIn). A name is no secret: whoever types it is that
-// person. So they can't have "full", and can't take the name of someone with an access token. They
+// People can also sign in with just a name (signIn), on a browser that has opened the owner's invite
+// link. A name is no secret: among those invited, whoever types it is that person. So they can't have "full", and can't take the name of someone with an access token. They
 // have "own" until the owner picks something else, or "off" when new people don't get Codepad.
 // "blocked" keeps a name from signing in.
 //
@@ -24,7 +24,7 @@ const LEVELS = ['full', 'own', 'off'];
 const GUEST_LEVELS = ['own', 'off', 'blocked'];
 const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'’-]{1,29}$/u;
 const MAX_GUESTS = 50;
-const NEW_PER_DAY = 5; // from one address
+const NEW_PER_DAY = 20; // from one address
 const TRIES = 30; // from one address in 15 minutes
 
 module.exports = function createPeople({ file, keyFile, users, projectsRoot, log, httpError }) {
@@ -74,8 +74,24 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     log(`People with just a name ${on ? 'can' : "can't"} use Codepad now, unless set otherwise`);
     return users.filter((u) => u.guest && !saved[u.id].codepad).map((u) => u.id);
   }
+  // The invite link's code. Without it nobody new gets in, and nobody can try names.
+  const newInvite = () => crypto.randomBytes(12).toString('base64url');
+  if (typeof saved.invite !== 'string' || saved.invite.length < 12) {
+    saved.invite = newInvite();
+    save();
+  }
+  const invite = () => saved.invite;
+  function replaceInvite() {
+    saved.invite = newInvite();
+    save();
+    log('The invite link was replaced');
+  }
+  const invited = (code) => {
+    const hash = (s) => crypto.createHash('sha256').update(String(s)).digest();
+    return crypto.timingSafeEqual(hash(code), hash(saved.invite));
+  };
   const recent = new Map(); // address -> { tries: [times], made: [times] }
-  function signIn(given, addr) {
+  function signIn(given, code, addr) {
     const now = Date.now();
     const r = recent.get(addr) || { tries: [], made: [] };
     r.tries = [...r.tries.filter((t) => now - t < 15 * 60000), now].slice(-TRIES - 1);
@@ -87,6 +103,7 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     if (!NAME.test(name)) throw httpError(400, 'Use 2 to 30 letters or numbers. Spaces, dots and dashes work too.');
     const known = users.find((u) => same(u.name.normalize('NFKC'), name));
     if (known && !known.guest) return { needsToken: true, name: known.name };
+    if (!invited(code)) return { needsInvite: true };
     if (known) {
       if (level(known) === 'blocked') throw httpError(403, `${known.name} can't sign in here anymore.`);
       return { token: known.token, name: known.name, isNew: false };
@@ -144,5 +161,5 @@ module.exports = function createPeople({ file, keyFile, users, projectsRoot, log
     const m = /^session-([a-z0-9]+)-([\w-]{43})$/.exec(token);
     return m && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(sign('session ' + m[1]))) ? m[1] : null;
   }
-  return { signIn, newNames, setNewNames, newCodepad, setNewCodepad, level, limited, mayUse, need, made, set, place, sessionToken, sessionOf };
+  return { signIn, invite, replaceInvite, newNames, setNewNames, newCodepad, setNewCodepad, level, limited, mayUse, need, made, set, place, sessionToken, sessionOf };
 };

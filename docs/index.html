@@ -929,6 +929,9 @@ dialog h2 { margin: 0 0 16px; font-size: 19px; font-weight: 650; letter-spacing:
 .field .state { display: flex; gap: 9px; align-items: center; margin: 9px 3px 0; font-size: 13px; color: var(--muted); }
 .field .state span:last-child { min-width: 0; overflow-wrap: anywhere; }
 #sIdleBox { margin-top: 10px; }
+.invite { display: flex; gap: 8px; }
+.invite input { flex: 1; min-width: 0; text-overflow: ellipsis; }
+.invite button { flex: none; }
 #sPeople { display: grid; gap: 8px; }
 #sNamesBox { margin: 12px 0 0; }
 #sNamesBox label + label { margin-top: 8px; }
@@ -1037,7 +1040,7 @@ dialog .row { margin-top: 22px; }
     <div class="field">
       <label for="siName">What's your name?</label>
       <input type="text" id="siName" name="username" autocomplete="username" autocapitalize="words" spellcheck="false" maxlength="30" required>
-      <div class="hint" id="siHint"><b>Your name is your login.</b> Next time, type the same name to get back to your chats. Anyone who types it gets in too, so leave out anything private.</div>
+      <div class="hint" id="siHint"></div>
     </div>
     <div class="field" id="siTokenField" hidden>
       <label for="siToken">Access token</label>
@@ -1231,11 +1234,16 @@ dialog .row { margin-top: 22px; }
       </div>
       <div class="hint" id="sSecondHint"></div>
     </div>
+    <div class="field" id="sInviteField" hidden>
+      <label for="sInvite">Invite link</label>
+      <div class="invite"><input type="text" id="sInvite" readonly><button type="button" id="sCopy">Copy</button><button type="button" id="sNewInvite">Replace</button></div>
+      <div class="hint" id="sInviteHint" role="status"></div>
+    </div>
     <div class="field" id="sPeopleField" hidden>
       <label id="sPeopleLabel">Codepad access</label>
       <div id="sPeople" role="group" aria-labelledby="sPeopleLabel"></div>
       <div class="hint" id="sPeopleHint" role="status"></div>
-      <div class="field check" id="sNamesBox"><label><input type="checkbox" id="sNames"> New people can sign in with just a name</label>
+      <div class="field check" id="sNamesBox"><label><input type="checkbox" id="sNames"> New people can sign in with the invite link</label>
         <label><input type="checkbox" id="sOpen"> They can use Codepad right away</label></div>
     </div>
     <div class="field">
@@ -1497,11 +1505,12 @@ void main(){
   // Addresses that no longer work (the tailnet was renamed) are replaced with the default.
   const OLD_BRIDGES = ['https://wesley.tail67fd7a.ts.net'];
 
-  // One-click setup: index.html#bridge=<url>&token=<token>
+  // One-click setup: index.html#bridge=<url>&token=<token>. The invite link: index.html#invite=<code>
   function consumeHash() {
     if (location.hash.length <= 1) return false;
     const p = new URLSearchParams(location.hash.slice(1));
-    if (!p.get('bridge') && !p.get('token')) return false;
+    if (!p.get('bridge') && !p.get('token') && !p.get('invite')) return false;
+    if (p.get('invite')) store.set('invite', p.get('invite'));
     if (p.get('bridge')) store.set('bridgeUrl', p.get('bridge'));
     if (p.get('token')) store.set('token', p.get('token'));
     history.replaceState(null, '', location.pathname + location.search);
@@ -1545,8 +1554,9 @@ void main(){
 
   window.addEventListener('hashchange', () => {
     if (consumeHash()) {
-      settings.bridgeUrl = store.get('bridgeUrl', '');
+      settings.bridgeUrl = store.get('bridgeUrl', '') || settings.bridgeUrl;
       settings.token = store.get('token', '');
+      signInHint();
       if ($('settings').open) $('settings').close('cancel');
       connect();
       return;
@@ -2023,6 +2033,31 @@ void main(){
   const accessFor = (u) => (u.guest ? ['own', 'off', 'blocked'] : ['full', 'own', 'off']);
   const PEOPLE_HINT = 'Changes apply right away. Giving someone less stops a session of theirs that is working.';
   const myAccess = () => (status && status.user && status.user.codepad) || 'full';
+  const INVITE_HINT = 'Whoever opens it signs in with just a name. Only send it to people you trust: with Codepad they can run programs on this PC.';
+  function renderInvite(note) {
+    const code = isAdmin() && status.invite;
+    $('sInviteField').hidden = !code;
+    if (!code) return;
+    const other = settings.bridgeUrl.replace(/\/+$/, '') === DEFAULT_BRIDGE ? '' : `bridge=${encodeURIComponent(settings.bridgeUrl)}&`;
+    $('sInvite').value = `${location.origin}${location.pathname}#${other}invite=${code}`;
+    $('sInviteHint').textContent = note || INVITE_HINT;
+  }
+  $('sInvite').addEventListener('focus', () => $('sInvite').select());
+  $('sCopy').addEventListener('click', async () => {
+    const done = await copyText($('sInvite').value);
+    $('sCopy').textContent = done ? 'Copied' : 'Copy';
+    if (!done) $('sInvite').focus();
+    setTimeout(() => { $('sCopy').textContent = 'Copy'; }, 1600);
+  });
+  $('sNewInvite').addEventListener('click', async () => {
+    if (!(await ask({ title: 'Replace the invite link?', text: 'The current link stops working. People who are signed in stay signed in, but need the new link to sign in again.', ok: 'Replace' }))) return;
+    try {
+      status.invite = (await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ newInvite: true }) })).invite;
+      renderInvite('This is the new link. The old one no longer works.');
+    } catch (e) {
+      $('sInviteHint').textContent = `That didn't work: ${e.message}`;
+    }
+  });
   function renderPeople(note) {
     const others = ((status && status.users) || []).filter((u) => u.id !== status.user.id && u.codepad);
     $('sPeopleField').hidden = !isAdmin() || !(others.length || status.newNames !== undefined);
@@ -2067,7 +2102,7 @@ void main(){
     const on = $('sNames').checked;
     try {
       status.newNames = (await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ newNames: on }) })).newNames;
-      $('sPeopleHint').textContent = on ? 'New people can sign in with a name.' : 'Only people who have signed in before can sign in now.';
+      $('sPeopleHint').textContent = on ? 'New people can sign in with the invite link.' : 'Only people who have signed in before can sign in now.';
     } catch (e) {
       $('sNames').checked = !on;
       $('sPeopleHint').textContent = `That didn't work: ${e.message}`;
@@ -2079,7 +2114,7 @@ void main(){
       const j = await apiJson('/api/people', { method: 'POST', body: JSON.stringify({ newCodepad: on }) });
       status.users = j.users;
       status.newCodepad = j.newCodepad;
-      renderPeople(on ? 'Anyone who signs in can use Codepad, in projects they make.' : 'People with just a name have ordinary chats only, unless you picked something else for them.');
+      renderPeople(on ? 'Everyone you invite can use Codepad, in projects they make.' : 'People with just a name have ordinary chats only, unless you picked something else for them.');
     } catch (e) {
       $('sOpen').checked = !on;
       $('sPeopleHint').textContent = `That didn't work: ${e.message}`;
@@ -2457,6 +2492,9 @@ void main(){
   // ---------------------------------------------------------- sign in --
   // A name is enough (bridge/people.js). The owner, and others with an access token, type that too.
   const signedOut = () => !$('signIn').hidden;
+  const HINT_NAME = '<b>Your name is your login.</b> Next time, type the same name to get back to your chats. Others with an invite can type it too, so leave out anything private.';
+  const HINT_INVITE = '<b>You need an invite link to sign in.</b> Open the one you were sent, then type your name here.';
+  function signInHint() { $('siHint').innerHTML = store.get('invite', '') ? HINT_NAME : HINT_INVITE; }
   function showSignIn(why = '') {
     if (signedOut()) return;
     if (listAbort) listAbort.abort();
@@ -2464,6 +2502,7 @@ void main(){
     for (const d of document.querySelectorAll('dialog[open]')) d.close('cancel');
     document.body.classList.add('out');
     $('siError').textContent = why;
+    signInHint();
     $('signIn').hidden = false;
     if (!$('signIn').querySelector('.orbseat')) $('siForm').prepend(orbSeat());
     anim($('siForm'), RISE, { duration: 420 });
@@ -2507,11 +2546,17 @@ void main(){
         const r = await go('/api/status', { headers: { Authorization: 'Bearer ' + token } });
         if (!r.ok) throw new Error(r.status === 401 ? 'That access token is wrong.' : (await r.json().catch(() => ({}))).error || 'Error ' + r.status);
       } else {
-        const r = await go('/api/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+        const r = await go('/api/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, invite: store.get('invite', '') }) });
         const j = await r.json().catch(() => ({}));
         if (r.status === 401) throw new Error('Signing in with a name isn\'t available yet.');
         if (!r.ok) throw new Error(j.error || 'Error ' + r.status);
         if (j.needsToken) return askToken(j.name);
+        if (j.needsInvite) {
+          const had = store.get('invite', '');
+          store.set('invite', '');
+          signInHint();
+          throw new Error(had ? "Your invite link doesn't work anymore. Ask for a new one." : 'Without an invite link this name can\'t sign in.');
+        }
         token = j.token;
         isNew = j.isNew;
       }
@@ -2528,7 +2573,7 @@ void main(){
   }
   // Starts the page from scratch, so nothing of this person stays on it. Their chats are on the PC.
   function signOut() {
-    for (const k of Object.keys(localStorage)) if (k.startsWith('llm.') && !['llm.bridgeUrl', 'llm.theme'].includes(k)) localStorage.removeItem(k);
+    for (const k of Object.keys(localStorage)) if (k.startsWith('llm.') && !['llm.bridgeUrl', 'llm.theme', 'llm.invite'].includes(k)) localStorage.removeItem(k);
     history.replaceState(null, '', location.pathname + location.search);
     location.reload();
   }
@@ -5107,6 +5152,7 @@ void main(){
     const guest = !signedOut() && !!(status && status.user && status.user.guest);
     for (const id of ['sUrl', 'sToken', 'sTest']) (id === 'sTest' ? $(id) : $(id).closest('.field')).hidden = guest;
     $('sResult').textContent = '';
+    renderInvite();
     renderPeople();
     $('settings').showModal();
   }

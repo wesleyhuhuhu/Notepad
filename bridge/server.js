@@ -1945,6 +1945,7 @@ async function handleStatus(res, user) {
     users: user && user.admin ? USERS.map(publicUser) : undefined,
     newNames: user && user.admin ? people.newNames() : undefined,
     newCodepad: user && user.admin ? people.newCodepad() : undefined,
+    invite: user && user.admin ? people.invite() : undefined,
   });
 }
 
@@ -2198,7 +2199,8 @@ const server = http.createServer(async (req, res) => {
   if (route === 'POST /api/sign-in') {
     // With just a name (people.js). Gives this browser a token of its own to go on with.
     try {
-      return json(res, 200, people.signIn((await readJson(req, 4096)).name, addr));
+      const body = await readJson(req, 4096);
+      return json(res, 200, people.signIn(body.name, body.invite || '', addr));
     } catch (e) {
       return json(res, e.status || 500, { error: e.message });
     }
@@ -2302,11 +2304,12 @@ const server = http.createServer(async (req, res) => {
         const body = await readJson(req);
         if (typeof body.newNames === 'boolean') people.setNewNames(body.newNames);
         if (typeof body.newCodepad === 'boolean') for (const id of people.setNewCodepad(body.newCodepad)) hosts.accessChanged(id);
+        if (body.newInvite === true) people.replaceInvite();
         if (body.id) {
           people.set(String(body.id), String(body.codepad || ''));
           hosts.accessChanged(String(body.id));
         }
-        return json(res, 200, { users: USERS.map(publicUser), newNames: people.newNames(), newCodepad: people.newCodepad() });
+        return json(res, 200, { users: USERS.map(publicUser), newNames: people.newNames(), newCodepad: people.newCodepad(), invite: people.invite() });
       }
       case 'GET /api/claude-md': {
         const t = await mdTarget(project, who);
