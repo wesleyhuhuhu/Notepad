@@ -132,8 +132,8 @@ module.exports = function createHosts(d) {
   // session is set to the secondary model, or its conversation is too long for the one in use and the
   // one it ran on before can hold it.
   async function sessionModel(chat) {
-    const now = await d.defaultModel();
-    if (chat.model || !chat.ranOn || chat.ranOn === now) return { model: chat.model || now };
+    const now = await d.defaultModel(), who = chats.ownerOf(chat), own = d.modelFor(who, chat.model);
+    if (own || !d.modelFor(who, chat.ranOn) || chat.ranOn === now) return { model: own || now };
     const ctx = await d.contextOf(now);
     const used = lastUsed(chat);
     if (!ctx || used <= ctx - compactMargin(ctx) || ((await d.contextOf(chat.ranOn)) || 0) <= ctx) return { model: now };
@@ -363,7 +363,7 @@ module.exports = function createHosts(d) {
     if (chat.origin === 'terminal') throw httpError(400, 'Switch Note\'s model in its terminal, with /model.');
     if (chat.run) throw httpError(409, 'Codepad is still working in this session. Wait or stop it, then switch.');
     const model = (typeof body.model === 'string' && body.model) || (await d.defaultModel());
-    const known = (await d.listModels().catch(() => [])).map((m) => m.id);
+    const known = (await d.listModels(chats.ownerOf(chat)).catch(() => [])).map((m) => m.id);
     if (!known.includes(model)) throw httpError(400, `Unknown model "${model}".`);
     const now = await sessionModel(chat);
     if (model === now.model) return { ok: true, model: chat.model || '', compacting: false };

@@ -284,6 +284,9 @@ module.exports = function createChats(d) {
     if (chat.queued && (state === 'done' || chat.queued[0].now)) setImmediate(() => sendNext(chat));
   }
 
+  // The model a message asks for, if the chat's owner may use it. Without one it's the model in use.
+  const asked = (chat, body) => (typeof body.model === 'string' && body.model ? d.modelFor(ownerOf(chat), body.model) : undefined);
+
   const laneOfChat = (chat) => laneOf((chat.run && chat.run.opts && chat.run.opts.model) || '');
 
   function enqueue(chat) {
@@ -561,7 +564,7 @@ module.exports = function createChats(d) {
       state: 'queued',
       messageId: a.id,
       opts: {
-        model: typeof body.model === 'string' && body.model ? body.model : undefined,
+        model: asked(chat, body),
         allowEdits: body.allowEdits !== false,
         system,
       },
@@ -749,7 +752,7 @@ module.exports = function createChats(d) {
       kind: 'compact',
       state: 'queued',
       opts: {
-        model: typeof body.model === 'string' && body.model ? body.model : undefined,
+        model: asked(chat, body),
         allowEdits: body.allowEdits !== false,
         instructions: typeof body.instructions === 'string' ? body.instructions : '',
         saveProgress: body.saveProgress !== false,
@@ -836,11 +839,11 @@ module.exports = function createChats(d) {
     one();
     // The same settings as the reply in progress, so the model can reuse what it has already read.
     const opts = (chat.run && chat.run.kind === 'reply' && chat.run.opts) || {
-      model: typeof body.model === 'string' && body.model ? body.model : undefined,
+      model: asked(chat, body),
       allowEdits: body.allowEdits !== false,
       system: chat.lastSystem,
     };
-    const model = await d.modelState(chat.kind === 'code' ? chat.model : opts.model);
+    const model = await d.modelState(chat.kind === 'code' ? d.modelFor(ownerOf(chat), chat.model) : opts.model);
     if (!model.loaded) throw httpError(409, `${model.id || 'The model'} isn't loaded right now. Send a normal message to load it.`);
     one();
     // A model that runs one request at a time gets to it between two steps.
