@@ -29,6 +29,15 @@ struct SecondModel: Equatable {
     }
 }
 
+// When the PC sleeps (bridge/sleep.js). Only the owner gets it.
+struct SleepState: Equatable {
+    var minutes: Int, times: [Int], proven: Bool, ready: Bool, problem: String?
+    init(_ j: J) {
+        minutes = j.int("minutes") ?? 0; times = (j["times"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? [0]
+        proven = j.flag("proven") ?? false; ready = j.flag("ready") ?? false; problem = j.str("problem")
+    }
+}
+
 // "guest" signs in with just a name. "codepad" is what they may do with it: full, own, off or blocked
 // (bridge/people.js); empty from a bridge that doesn't know about it.
 struct Person: Identifiable, Equatable {
@@ -39,7 +48,7 @@ struct Person: Identifiable, Equatable {
 struct Status {
     var reachable = false, models: [ModelInfo] = [], defaultModel = "", allowModelEdits = true, allowCodeReading = true, autoCompact = true, compactAt = 0.0
     var projectsRoot = "", second: SecondModel?, loading = "", user: Person?, users: [Person] = []
-    var newNames: Bool?, newCodepad: Bool?, invite = "" // only the owner gets these
+    var newNames: Bool?, newCodepad: Bool?, invite = "", sleep: SleepState? // only the owner gets these
     init(_ j: J) {
         let server = j.obj("modelServer") ?? j.obj("lmStudio") ?? [:]
         reachable = server.flag("reachable") ?? false
@@ -54,6 +63,7 @@ struct Status {
         let basalt = j.obj("basalt")
         loading = j.str("loading") ?? (basalt?.str("state") == "loading" ? basalt?.str("id") ?? "" : "")
         user = j.obj("user").map(Person.init)
+        sleep = j.obj("sleep").map(SleepState.init)
         take(people: j)
     }
     mutating func take(people j: J) {

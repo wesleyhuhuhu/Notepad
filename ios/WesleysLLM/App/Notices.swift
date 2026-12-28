@@ -61,7 +61,7 @@ import BackgroundTasks
     // Woken by iOS: did what was running finish?
     private static func look() async {
         let busy = UserDefaults.standard.stringArray(forKey: "llm.busy") ?? []
-        guard !busy.isEmpty, let j = try? await Store.shared.api.json("/api/chats", timeout: 15) else { return }
+        guard !busy.isEmpty, let j = try? await Store.shared.api.json("/api/chats", timeout: 15, quiet: true) else { return }
         var still: [String] = []
         for c in j.list("chats").map(Summary.init) where busy.contains(c.id) {
             if c.waiting > 0 { waiting(id: c.id, title: c.title ?? "Codepad", agent: c.isTerminal ? "Note" : "Codepad") }

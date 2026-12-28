@@ -123,6 +123,7 @@ struct SettingsSheet: View {
                 }
             }
             if let s = store.status?.second { second(s) }
+            if let s = store.status?.sleep { sleep(s) }
             if !store.signedOut { PeopleSettings() }
             Labeled(label: "Theme") { Dropdown(choices: [Choice(id: "", title: "Match system"), Choice(id: "light", title: "Light"), Choice(id: "dark", title: "Dark")], value: theme, name: "Theme") { theme = $0 } }
             VStack(alignment: .leading, spacing: 8) {
@@ -149,6 +150,17 @@ struct SettingsSheet: View {
             withAnimation(Move.fade) { result = r }
         }
     }
+    private func sleep(_ s: SleepState) -> some View {
+        let hint = !s.ready ? "The device that wakes the PC can't be reached\(s.problem.map { " (\($0))" } ?? ""), so the PC stays awake."
+            : !s.proven ? "Try it once first, while you're at home: press Sleep now, then open this app again. If that wakes the PC, you can choose a time here."
+            : "It wakes up when someone opens the website or app, or sends a message. It stays awake during replies, games, videos and downloads, and while someone uses it."
+        return Labeled(label: "Let the PC sleep", hint: hint) {
+            Dropdown(choices: s.times.map { Choice(id: String($0), title: Self.after($0)) }, value: String(s.minutes), name: "Let the PC sleep", disabled: !s.proven) { v in setSleep(["minutes": Int(v) ?? 0]) }
+            Button("Sleep now") { Haptic.tap(); setSleep(["now": true]) }.buttonStyle(Plain()).disabled(!s.ready).accessibilityIdentifier("sleepNow")
+        }
+    }
+    private static func after(_ n: Int) -> String { n == 0 ? "Never by itself" : n < 60 ? "After \(n) min unused" : n == 60 ? "After 1 hour unused" : "After \(n / 60) hours unused" }
+    private func setSleep(_ body: J) { Task { let t = await store.setSleep(body); withAnimation(Move.fade) { result = t } } }
     @ViewBuilder private func second(_ s: SecondModel) -> some View {
         let busy = store.secondBusy, on = busy.isEmpty ? s.mode != "off" : busy == "loading", state = busy.isEmpty ? s.state ?? "" : busy
         let place = s.gpu.map { " on the \($0)" } ?? "", problem = !busy.isEmpty ? "" : !store.secondError.isEmpty ? store.secondError : on ? s.error ?? "" : ""

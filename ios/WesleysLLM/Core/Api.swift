@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 typealias J = [String: Any]
@@ -21,10 +22,20 @@ struct ApiError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+// When the PC last said something.
+enum Heard {
+    private static let at = OSAllocatedUnfairLock(initialState: Date.distantPast)
+    static func now() { at.withLock { $0 = Date() } }
+    static var ago: TimeInterval { -at.withLock { $0 }.timeIntervalSinceNow }
+}
+
 // Talks to the bridge, with the same routes and login as the website.
 struct Api: Sendable {
     let base: String
     let token: String
+    // Before something someone does here is sent: true once the PC is awake (Store.up). What the app asks
+    // by itself is `quiet`, and doesn't wake a sleeping PC.
+    var wake: (@Sendable () async -> Bool)?
 
     static let quick: URLSession = {
         let c = URLSessionConfiguration.default
@@ -56,6 +67,7 @@ struct Api: Sendable {
     }
 
     static let gone = "Could not reach your PC. Is it on, with the bridge running?"
+    static let stillAsleep = "The PC is asleep and didn't wake up. Try again in a minute."
     static func friendly(_ e: Error) -> ApiError {
         if let a = e as? ApiError { return a }
         if e is URLError { return ApiError(message: gone, unreachable: true) }
@@ -63,9 +75,11 @@ struct Api: Sendable {
     }
 
     @discardableResult
-    func json(_ path: String, method: String = "GET", body: J? = nil, timeout: TimeInterval? = nil) async throws -> J {
+    func json(_ path: String, method: String = "GET", body: J? = nil, timeout: TimeInterval? = nil, quiet: Bool = false) async throws -> J {
+        if !quiet, let wake, !(await wake()) { throw ApiError(message: Self.stillAsleep) }
         do {
             let (data, resp) = try await Self.quick.data(for: request(path, method: method, body: body, timeout: timeout))
+            Heard.now()
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let j = (try? JSONSerialization.jsonObject(with: data)) as? J ?? [:]
             if !(200..<300).contains(status) { throw ApiError(message: j.str("error") ?? (status == 401 ? "Wrong access token" : "Error \(status)"), status: status) }
@@ -87,6 +101,7 @@ struct Api: Sendable {
                     guard (200..<300).contains(status) else { throw ApiError(message: "Bridge error \(status)", status: status) }
                     out.yield([]) // connected
                     for try await line in bytes.lines {
+                        Heard.now()
                         guard line.hasPrefix("data:") else { continue }
                         if let j = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8)) as? J { out.yield([j]) }
                     }
@@ -136,7 +151,7 @@ enum Saved {
     }
     // Everything about whoever was signed in, except what lets them sign in again with their name.
     static func forgetPerson() {
-        let stay: Set<String> = ["llm.bridgeUrl", "llm.theme", "llm.invite", "llm.keys"]
+        let stay: Set<String> = ["llm.bridgeUrl", "llm.theme", "llm.invite", "llm.keys", "llm.waker"]
         for k in d.dictionaryRepresentation().keys where k.hasPrefix("llm.") && !stay.contains(k) { d.removeObject(forKey: k) }
         token = ""
     }

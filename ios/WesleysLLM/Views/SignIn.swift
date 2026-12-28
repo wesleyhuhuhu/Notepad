@@ -69,7 +69,7 @@ struct SignInView: View {
                     Text(why).font(.g(13.5)).foregroundStyle(C.bad).lineSpacing(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 14).transition(.opacity).accessibilityIdentifier("signInProblem")
                 }
-                Button { go() } label: { HStack(spacing: 9) { if busy { Spinner(size: 14, width: 2, color: AnyShapeStyle(.white)) }; Text("Continue") }.frame(maxWidth: .infinity, minHeight: 44) }
+                Button { go() } label: { HStack(spacing: 9) { if busy { Spinner(size: 14, width: 2, color: AnyShapeStyle(.white)) }; Text(busy && store.problem?.kind == "busy" ? "Waking up the PC…" : "Continue") }.frame(maxWidth: .infinity, minHeight: 44) }
                     .buttonStyle(Primary()).disabled(busy || name.trimmed.isEmpty).padding(.top, 18).accessibilityIdentifier("signIn")
                 if !taken.isEmpty, !asking {
                     quiet("This is my name") { withAnimation(Move.soft) { asking = true; problem = "" }; at = .token }.accessibilityIdentifier("myName")

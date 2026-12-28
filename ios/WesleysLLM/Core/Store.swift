@@ -72,7 +72,8 @@ enum Phase: String { case idle, read, think, write, wait }
     var viewAs: String
     var seen: [String: Double]
     // on screen
-    var input = ""
+    // Starting to type wakes a sleeping PC, so it's awake by the time the message is sent.
+    var input = "" { didSet { if asleep, waking == nil, !sending, !input.isEmpty, input != oldValue { Task { await wakeUp() } } } }
     var pending: [Pending] = []
     var placeholder: String?
     var sending = false
@@ -113,6 +114,9 @@ enum Phase: String { case idle, read, think, write, wait }
     @ObservationIgnored private var loadingAgain: Task<Void, Never>?
     @ObservationIgnored private var lookAgain: Task<Void, Never>? // while the PC can't be reached
     @ObservationIgnored private var tries = 0
+    var asleep = false // the PC sleeps, says the device that wakes it (Waker.swift)
+    @ObservationIgnored var waking: Task<Bool, Never>?
+    @ObservationIgnored private var statusTurn = 0
     @ObservationIgnored private var plainSwitch: (chat: String, from: String, to: String)?
     @ObservationIgnored private var refilled: (id: String, text: String, draft: String)?
     @ObservationIgnored private var openingChat = ""
@@ -135,7 +139,7 @@ enum Phase: String { case idle, read, think, write, wait }
         signedOut = token.isEmpty
     }
 
-    var api: Api { Api(base: bridgeUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")), token: token) }
+    var api: Api { Api(base: bridgeUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")), token: token, wake: { await Store.shared.up() }) }
     var ready: Bool { !bridgeUrl.isEmpty && !token.isEmpty }
     static func q(_ s: String) -> String {
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-._~")
@@ -230,7 +234,10 @@ enum Phase: String { case idle, read, think, write, wait }
     func connect() async {
         let want = Saved.str("chat")
         missed = false
-        guard await refreshStatus() else {
+        // Opening the app wakes the PC. If its device says it sleeps, there's no point in waiting for an answer.
+        let first = Task { await refreshStatus(here: true) }
+        Task { if await checkAsleep() { first.cancel(); await wakeUp() } }
+        guard await first.value else {
             // The PC may be asleep, or the phone not online yet: keep trying, and load the rest then.
             withAnimation(Move.soft) { list = []; projects = [] }
             newChat()
@@ -257,18 +264,23 @@ enum Phase: String { case idle, read, think, write, wait }
     // Phones pause apps in the background: when this one comes back, reconnect right away.
     func resume() {
         guard ready else { return }
-        Task { await refreshStatus() }
+        Task { await refreshStatus(here: true) }
         Task { await loadProjects() }
         watchList()
         if let chat { follow(chat.id) }
     }
     func pause() { following?.cancel(); watching?.cancel(); lookAgain?.cancel(); following = nil; watching = nil; lookAgain = nil }
 
-    @discardableResult func refreshStatus() async -> Bool {
+    // `here`: someone just opened the app or came back to it. That counts as using the PC.
+    @discardableResult func refreshStatus(here: Bool = false) async -> Bool {
         guard ready else { problem = ("warn", "Not signed in"); askSignIn(); return false }
+        statusTurn += 1
+        let turn = statusTurn
         do {
-            let s = Status(try await api.json("/api/status", timeout: 20))
+            let j = try await api.json("/api/status" + (here ? "?here=1" : ""), timeout: 20, quiet: true), s = Status(j)
             status = s
+            keepWaker(j.obj("wake"))
+            asleep = false
             if signedOut { withAnimation(Move.soft) { signedOut = false; signInWhy = "" } }
             if tries > 0 {
                 // It's back: catch up right away instead of at the next try.
@@ -276,7 +288,7 @@ enum Phase: String { case idle, read, think, write, wait }
                 if watching != nil { watchList() }
                 if following != nil, let chat { follow(chat.id) }
             }
-            if saying == Api.gone { tell(input.trimmed.isEmpty && pending.isEmpty ? nil : "Your PC is back. Your message hasn't been sent yet.", good: true) }
+            if saying == Api.gone || saying == Api.stillAsleep { tell(input.trimmed.isEmpty && pending.isEmpty ? nil : "Your PC is back. Your message hasn't been sent yet.", good: true) }
             if s.reachable {
                 problem = nil
                 loadingAgain?.cancel()
@@ -297,7 +309,12 @@ enum Phase: String { case idle, read, think, write, wait }
                 askSignIn("That sign-in doesn't work anymore. Please sign in again.")
                 return false
             }
-            problem = e.unreachable ? ("bad", "PC unreachable") : ("bad", e.status > 0 ? "Bridge error \(e.status)" : e.message)
+            let sleeps = e.unreachable && waking == nil ? await checkAsleep() : false
+            guard turn == statusTurn else { return false } // asked again meanwhile, and that one knows better
+            if waking == nil {
+                asleep = sleeps
+                if sleeps { problem = Self.sleeping } else { problem = e.unreachable ? ("bad", "PC unreachable") : ("bad", e.status > 0 ? "Bridge error \(e.status)" : e.message) }
+            }
             // Keep trying until it's back, also when only this one request got lost.
             lookAgain?.cancel()
             let wait = min(3 * pow(1.4, Double(tries)), 15)
@@ -306,6 +323,18 @@ enum Phase: String { case idle, read, think, write, wait }
         } catch {}
         return false
     }
+
+    // It said so itself. The next looks find it asleep until something wakes it, and then catch up.
+    private func fellAsleep() {
+        guard waking == nil else { return }
+        asleep = true
+        problem = Self.sleeping
+        tries = max(tries, 1)
+        lookAgain?.cancel()
+        lookAgain = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { await refreshStatus() } }
+    }
+    // Before the PC is woken: once it answers, everything that was missed is fetched.
+    func lost() { tries = max(tries, 1); lookAgain?.cancel(); lookAgain = nil }
 
     // ------------------------------------------------------------- sign in
     // A name is enough (bridge/people.js). The owner, and others with an access token, use that too.
@@ -329,6 +358,7 @@ enum Phase: String { case idle, read, think, write, wait }
             }
             bridgeUrl = Self.oldBridges.contains(to) ? Self.defaultBridge : to
         }
+        if await checkAsleep(), !(await wakeUp()) { return .failed(Api.stillAsleep) }
         do {
             var to = "", new = false
             if let typed {
@@ -429,7 +459,7 @@ enum Phase: String { case idle, read, think, write, wait }
     // ------------------------------------------------------------- projects
     func loadProjects() async {
         guard ready else { return }
-        if let j = try? await api.json("/api/projects") {
+        if let j = try? await api.json("/api/projects", quiet: true) {
             projects = j.list("projects").compactMap { p in p.str("name").map { Project(name: $0, hasNotes: p.flag("hasClaudeMd") ?? false) } }
             projectsRoot = j.str("root") ?? ""
             if !project.isEmpty, !projects.contains(where: { $0.name == project }) { project = "" }
@@ -485,7 +515,7 @@ enum Phase: String { case idle, read, think, write, wait }
         }
     }
     func loadList() async throws {
-        let j = try await api.json("/api/chats" + listQuery)
+        let j = try await api.json("/api/chats" + listQuery, quiet: true)
         withAnimation(Move.soft) { list = j.list("chats").map(Summary.init) }
     }
     func markSeen(_ id: String, _ at: Double) {
@@ -522,6 +552,7 @@ enum Phase: String { case idle, read, think, write, wait }
                             switch ev.str("type") {
                             case "hello", "hosts": if ev.has("hosts") { hosts = ev.list("hosts").map(Host.init) }
                             case "model_loading": await refreshStatus()
+                            case "sleep": fellAsleep()
                             case "chat": if let c = ev.obj("chat") { upsert(Summary(c)) }
                             case "chat_deleted": withAnimation(Move.soft) { list.removeAll { $0.id == ev.str("id") } }
                             default: break
@@ -634,7 +665,7 @@ enum Phase: String { case idle, read, think, write, wait }
         }
         switch ev.str("type") {
         case "reload":
-            if let j = try? await api.json("/api/chats/\(chat.id)?brief=1"), self.chat?.id == j.str("id") { await show(j) }
+            if let j = try? await api.json("/api/chats/\(chat.id)?brief=1", quiet: true), self.chat?.id == j.str("id") { await show(j) }
         case "deleted": newChat()
         case "message":
             guard let j = ev.obj("message"), message(j.str("id")) == nil else { return }
@@ -859,7 +890,7 @@ enum Phase: String { case idle, read, think, write, wait }
     }
     func openModelMenu() {
         if problem != nil || status == nil {
-            Task { await refreshStatus() }
+            Task { if asleep { await wakeUp() } else { await refreshStatus() } }
             return
         }
         withAnimation(Move.pop) { menu = menu == .model ? nil : .model }

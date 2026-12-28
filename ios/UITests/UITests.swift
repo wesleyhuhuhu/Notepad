@@ -284,6 +284,23 @@ final class PhoneTests: Base {
         if XCTWaiter().wait(for: [e], timeout: 60) != .completed { XCTFail("the chat that was open last didn't come back") }
         pause(1.5); snap("86 same chat again")
     }
+    // The PC sleeps (bridge/sleep.js). The open app only says so; sending wakes it, and so does opening the app.
+    func testHAsleep() {
+        way("up")
+        start(["TEST_BRIDGE": "http://127.0.0.1:8890"])
+        see(label("Model: qwen4-35b"), "connected", 60)
+        way("nap"); see(label("PC asleep"), "PC asleep", 60); pause(8)
+        XCTAssertTrue(label("PC asleep").exists, "an open app alone doesn't wake it"); snap("87 asleep")
+        say("Now write slowly"); see(label("Waking up the PC"), "waking up"); snap("88 waking")
+        see(el("live"), "the message goes out by itself", 90); snap("89 writing"); idle(180)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Now write slowly'")).count <= 1, true, "sent once")
+        app.terminate(); way("nap")
+        start(["TEST_BRIDGE": "http://127.0.0.1:8890", "TEST_FRESH": "0"])
+        see(label("Waking up the PC"), "opening the app wakes it"); snap("89b opening")
+        let e = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: el("greeting"))
+        if XCTWaiter().wait(for: [e], timeout: 90) != .completed { XCTFail("the chat that was open last didn't come back") }
+        XCTAssertFalse(label("PC asleep").exists, "awake"); pause(1.5); snap("89c same chat again")
+    }
     // Letters typed while a reply is being written all stay, from the first one on.
     func test8Typing() {
         start()

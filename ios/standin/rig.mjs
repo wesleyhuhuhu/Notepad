@@ -2,6 +2,7 @@
 // for testing the app:   node ios/standin/rig.mjs
 // Bridge on http://127.0.0.1:8899, login "test-login-only" (only this test copy knows it).
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +15,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.rmSync(D, { recursive: true, force: true });
 for (const d of ['bridge', 'm', 'projects/Weather App', 'projects/demo']) fs.mkdirSync(path.join(D, d), { recursive: true });
 for (const f of fs.readdirSync(path.join(REPO, 'bridge'))) if (/\.js$/.test(f)) fs.copyFileSync(path.join(REPO, 'bridge', f), path.join(D, 'bridge', f));
+// Every page and app gets the address of a stand-in for the device that wakes the PC (below, on 8892).
+{
+  const f = path.join(D, 'bridge/server.js'), s = fs.readFileSync(f, 'utf8'), at = 'invite: user && user.admin ? people.invite() : undefined,';
+  if (!s.includes(at)) throw new Error('the status reply changed: look at the stand-in');
+  fs.writeFileSync(f, s.replace(at, at + " wake: { url: 'http://127.0.0.1:8892', key: 'wake-key' }, sleep: user && user.admin ? { minutes: 0, times: [0, 10, 30, 60], proven: false, ready: true } : undefined,"));
+}
 const sizes = { 'qwen4-35b': 524288, nano: 720896, 'small-one': 9000 };
 fs.copyFileSync(path.join(HERE, 'serve.cjs'), path.join(D, 'm/serve'));
 fs.copyFileSync(path.join(HERE, 'showcase.md'), path.join(D, 'm/showcase.md'));
@@ -68,7 +75,8 @@ const api = async (p, body, method = body ? 'POST' : 'GET', headers = H) => {
 };
 for (let i = 0; ; i++) { try { await api('/api/status'); break; } catch (e) { if (i > 60) throw e; await sleep(500); } }
 
-// ---- a second way in, on 8890, that the tests can cut like a PC that's asleep: "up" or "down" on 8891
+// ---- a second way in, on 8890, that the tests can cut: "up", "down" (nobody knows why) or "nap" (it's asleep) on 8891
+let napping = false;
 const through = new Set();
 const gate = net.createServer((c) => {
   const to = net.connect(8899, '127.0.0.1');
@@ -78,9 +86,20 @@ net.createServer((c) => {
   c.on('error', () => {});
   c.on('data', (d) => {
     const done = () => c.end('ok');
+    napping = String(d).startsWith('nap');
     if (!String(d).startsWith('up')) { for (const s of through) s.destroy(); gate.close(done); } else if (gate.listening) done(); else gate.listen(8890, '127.0.0.1', done);
   });
 }).listen(8891, '127.0.0.1');
+// The device that wakes it: awake 12 seconds after it was asked to.
+http.createServer((q, r) => {
+  let body = '';
+  q.on('data', (c) => (body += c));
+  q.on('end', () => {
+    if (q.url === '/wake' && napping && JSON.parse(body).key === 'wake-key') { console.log('waking'); setTimeout(() => { napping = false; if (!gate.listening) gate.listen(8890, '127.0.0.1'); }, 12000); }
+    r.writeHead(200, { 'content-type': 'application/json' });
+    r.end(JSON.stringify({ ok: true, awake: !napping }));
+  });
+}).listen(8892, '127.0.0.1');
 
 // ---- a computer for Codepad that acts out a small job
 const root = path.join(D, 'projects');
