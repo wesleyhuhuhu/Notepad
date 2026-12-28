@@ -34,6 +34,25 @@ if (process.platform !== 'win32') {
 }
 fs.writeFileSync(path.join(D, 'bridge/config.json'), JSON.stringify(cfg));
 fs.writeFileSync(path.join(D, 'bridge/people.json'), JSON.stringify({ invite: 'test' })); // new people sign in with ...#invite=test
+// ---- a session as big as they get: 10 MB, most of it thinking and output that stay folded
+{
+  const words = 'limiter route bucket token refill server queue timer window header client socket config module handler buffer stream retry'.split(' ');
+  let seed = 7;
+  const text = (n) => { let s = ''; while (s.length < n) { seed = (seed * 48271) % 2147483647; s += words[seed % words.length] + (seed % 9 ? ' ' : `${seed % 1000}. `); } return s.slice(0, n); };
+  const messages = [];
+  for (let i = 1; i <= 160; i++) {
+    const blocks = [], at = Date.now() - 40 * 86400000 + i * 60000;
+    for (let k = 1; k <= 12; k++) {
+      blocks.push({ type: 'thinking', text: text(3400) }, { type: 'tool', id: `h${i}-${k}`, name: k % 3 ? 'Bash' : 'Edit', input: k % 3 ? { command: `node check.js --part ${i}.${k} ` + text(300) } : { file_path: `/demo/part${i}.js`, old_string: text(500), new_string: text(600) }, ok: true, result: `Output of ${i}.${k}: ${text(900)} END` });
+      if (k % 2) blocks.push({ type: 'text', text: `Part ${i}.${k} works. ` + text(160) });
+    }
+    if (i === 160) blocks.push({ type: 'text', text: 'The huge session ends here.' });
+    messages.push({ id: `hugeu${i}`, role: 'user', content: `Huge step ${i}`, at }, { id: `hugea${i}`, role: 'assistant', blocks, at, result: { turns: 13, durationMs: 60000, isError: false } });
+  }
+  const dir = path.join(D, 'bridge/chats/hugesession01'), when = Date.now() - 30 * 86400000;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'chat.json'), JSON.stringify({ id: 'hugesession01', kind: 'code', title: 'Huge session', project: 'demo', host: 'testpc', cwd: path.join(D, 'projects', 'demo'), permissionMode: 'allowAll', createdAt: when, updatedAt: when, seq: 9, messages }));
+}
 const bridge = spawn(process.execPath, [path.join(D, 'bridge/server.js')], { stdio: 'inherit' });
 process.on('exit', () => bridge.kill());
 bridge.on('exit', (c) => { console.log('bridge exit', c); process.exit(1); });

@@ -311,6 +311,21 @@ final class PhoneTests: Base {
         film("many-steps"); tap(el("replyStart"), "Start of reply"); pause(2.5); atTop("Take many steps"); snap("74 past many steps")
         tap(el("latest"), "Latest"); pause(2); see(label("All 240 parts are done"), "the end again"); snap("75 end of many steps")
     }
+    // A 10 MB session opens quickly, and what stays folded is there when it's opened.
+    func testGHuge() {
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        tap(el("chats"), "chats"); bring(el("chat-Huge session"), "Huge session"); film("huge")
+        let t = Date(); el("chat-Huge session").tap(); see(words("The huge session ends here"), "the end of the session", 60)
+        print("HUGE opened after \(String(format: "%.1f", Date().timeIntervalSince(t))) s"); pause(1); snap("h1 huge session"); XCTAssertFalse(el("latest").exists, "opens at its end")
+        tap(el("thinking"), "Thinking"); pause(1.5); snap("h2 its thinking"); XCTAssertFalse(label("Loading…").exists, "the thinking is there")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Thinking (12)'")).firstMatch.exists, "all its parts are counted")
+        tap(el("thinking"), "Thinking"); pause(1)
+        guard let s = reach(app.buttons.matching(identifier: "step"), "a step") else { return }
+        s.tap(); see(el("longText"), "the step's output"); pause(1.5); snap("h3 a step's output")
+        let out = el("longText").value as? String ?? ""; XCTAssertTrue(out.hasPrefix("Output of 160.") && out.hasSuffix("END"), "all of its output: \(out.prefix(40))")
+        for _ in 0..<6 { app.swipeDown(velocity: .fast) }; pause(1); snap("h4 further up")
+    }
     // Both buttons also work while the page is still moving from a swipe. "stops" counts the moving pages
     // they stopped, so a tap that came too late doesn't count as a pass.
     func testCJumpWhileMoving() {

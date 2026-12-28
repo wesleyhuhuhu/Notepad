@@ -65,7 +65,7 @@ struct StepRow: View {
             }
             .frame(width: 25, height: 25).padding(.top, 5)
             VStack(alignment: .leading, spacing: 0) {
-                Button { Haptic.tap(); withAnimation(Move.soft) { b.open.toggle() } } label: {
+                Button { Haptic.tap(); withAnimation(Move.soft) { b.open.toggle() }; if b.open, b.later { Task { await store.fill(m) } } } label: {
                     HStack(spacing: 8) {
                         Text(verbatim: b.line).font(.m(12.5)).foregroundStyle(live ? C.text : C.muted).lineLimit(b.open ? 6 : 1).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(C.muted.opacity(0.6)).rotationEffect(.degrees(b.open ? 180 : 0))
@@ -74,13 +74,14 @@ struct StepRow: View {
                 }
                 .buttonStyle(.plain).accessibilityIdentifier("step")
                 if b.open {
-                    Output(text: b.result.map { $0.isEmpty ? "(no output)" : $0 } ?? "(running…)").padding(.leading, 8).padding(.bottom, 9).transition(.opacity)
+                    Output(text: b.result.map { $0.isEmpty ? "(no output)" : $0 } ?? (b.later ? "Loading…" : "(running…)")).padding(.leading, 8).padding(.bottom, 9).transition(.opacity)
                 }
             }
         }
         .background(alignment: .topLeading) { if joined { Rectangle().fill(C.borderStrong).frame(width: 1).padding(.leading, 12).padding(.top, 30).padding(.bottom, -5) } }
-        .contextMenu { TextActions(text: b.line + (b.result.map { "\n\n" + $0 } ?? "")) }
+        .contextMenu { TextActions(text: whole, load: b.later ? { await store.fill(m) ? whole : nil } : nil) }
     }
+    private var whole: String { b.line + (b.result.map { "\n\n" + $0 } ?? "") }
 }
 
 struct Output: View {
@@ -150,8 +151,8 @@ struct ReplyEnd: View {
     private var thoughts: [Thought] {
         let blocks = m.blocks ?? []
         return blocks.enumerated().compactMap { i, b in
-            guard b.kind == .thinking, !b.text.trimmed.isEmpty else { return nil }
-            guard m.thoughtsOpen else { return Thought(text: "", then: "") } // only counted while closed
+            guard b.hasThought else { return nil }
+            guard m.thoughtsOpen, !m.later else { return Thought(text: "", then: "") } // only counted while closed
             let next = blocks[(i + 1)...].first { $0.kind != .permission }
             let then = next == nil || next!.kind == .thinking ? "" : next!.kind == .tool ? String(next!.line.prefix(200)) : "wrote: " + String(next!.text.trimmed.prefix(300).replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).prefix(120))
             return Thought(text: b.text, then: then)

@@ -133,10 +133,15 @@ struct UserRow: View {
 
 struct TextActions: View {
     let text: String
+    var load: (@MainActor () async -> String?)? // for something that isn't here whole yet
     var body: some View {
-        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
-        Button("Select text", systemImage: "selection.pin.in.out") { Selecting.show(text) }
-        ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+        Button("Copy", systemImage: "doc.on.doc") { with { UIPasteboard.general.string = $0 } }
+        Button("Select text", systemImage: "selection.pin.in.out") { with { Selecting.show($0) } }
+        if load == nil { ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") } } else { Button("Share", systemImage: "square.and.arrow.up") { with { Selecting.share($0) } } }
+    }
+    private func with(_ go: @escaping @MainActor (String) -> Void) {
+        guard let load else { return go(text) }
+        Task { if let all = await load() { go(all) } }
     }
 }
 // iOS copies whole paragraphs of native text at most, so parts are selected in a plain copy.
@@ -151,9 +156,15 @@ struct TextActions: View {
         c.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { _ in n.dismiss(animated: true) })
         n.overrideUserInterfaceStyle = Store.shared.theme == "light" ? .light : Store.shared.theme == "dark" ? .dark : .unspecified
         n.sheetPresentationController?.detents = [.medium(), .large()]
+        present(n)
+    }
+    static func share(_ text: String) { present(UIActivityViewController(activityItems: [text], applicationActivities: nil)) }
+    private static func present(_ c: UIViewController) {
         var top = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
         while let p = top?.presentedViewController { top = p }
-        top?.present(n, animated: true)
+        // On an iPad the share sheet has to point at something.
+        if c is UIActivityViewController, let v = top?.view, let pop = c.popoverPresentationController { pop.sourceView = v; pop.sourceRect = CGRect(x: v.bounds.midX, y: v.bounds.midY, width: 1, height: 1); pop.permittedArrowDirections = [] }
+        top?.present(c, animated: true)
     }
 }
 
@@ -248,7 +259,7 @@ struct ReplyRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .contextMenu { TextActions(text: s.content) }
-            Foot(m: m, text: live ? "" : statsText(m.stats), parts: s.reasoning.isEmpty ? [] : [Thought(text: s.reasoning, then: "")], live: live && s.content.isEmpty)
+            Foot(m: m, text: live ? "" : statsText(m.stats), parts: s.reasoning.isEmpty && !m.later ? [] : [Thought(text: s.reasoning, then: "")], live: live && s.content.isEmpty)
                 .accessibilityElement(children: .contain)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -299,6 +310,7 @@ struct Foot: View {
                             // Without the keyboard there's room for them, and this button stays on screen.
                             if !m.thoughtsOpen { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
                             withAnimation(Move.soft) { m.thoughtsOpen.toggle() }
+                            if m.thoughtsOpen, m.later { Task { await store.fill(m) } }
                         } label: {
                             HStack(spacing: 4) { Text(parts.count > 1 ? "Thinking (\(parts.count))" : "Thinking").contentTransition(.numericText()); Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(m.thoughtsOpen ? 90 : 0)) }
                                 .font(.g(12, 500)).foregroundStyle(m.thoughtsOpen ? C.accent : C.faint).padding(.horizontal, 7).frame(minHeight: 28)
@@ -325,7 +337,7 @@ struct Foot: View {
                 }
                 .padding(.leading, -7)
                 if m.thoughtsOpen, !parts.isEmpty {
-                    LongText(parts: parts.map { .init(text: $0.text.trimmed, note: $0.then.isEmpty ? "" : "→ " + $0.then) }, color: C.muted, inset: UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 0), follow: live)
+                    LongText(parts: m.later ? [.init(text: "Loading…")] : parts.map { .init(text: $0.text.trimmed, note: $0.then.isEmpty ? "" : "→ " + $0.then) }, color: C.muted, inset: UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 0), follow: live)
                     .overlay(alignment: .leading) { Rectangle().fill(C.border.mixed(C.accent, 0.35)).frame(width: 2) }
                     .transition(.opacity)
                 }

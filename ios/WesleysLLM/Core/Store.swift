@@ -567,7 +567,7 @@ enum Phase: String { case idle, read, think, write, wait }
         openingChat = id
         withAnimation(Move.fade) { opening = id }
         do {
-            let j = try await api.json("/api/chats/" + id)
+            let j = try await api.json("/api/chats/\(id)?brief=1")
             guard openingChat == id else { return } // something else was opened meanwhile
             await show(j)
             guard openingChat == id else { return }
@@ -578,6 +578,27 @@ enum Phase: String { case idle, read, think, write, wait }
         }
         withAnimation(Move.soft) { opening = ""; sideOpen = false }
         follow(id)
+    }
+    // A chat opens without its folded parts (what the model thought, and what its steps printed), which are
+    // most of a long one. The first time one is opened, its message is loaded whole. False if it couldn't be.
+    @discardableResult func fill(_ m: Message) async -> Bool {
+        guard m.later, let chat else { return true }
+        if let busy = m.filling { return await busy.value }
+        let load = Task { () -> Bool in
+            do {
+                let j = try await api.json("/api/chats/\(chat.id)/messages/\(m.id)")
+                withAnimation(Move.soft) { m.fill(j) }
+                return true
+            } catch {
+                // Folded again, so opening it is another try.
+                withAnimation(Move.soft) { m.thoughtsOpen = false; for b in m.blocks ?? [] where b.later { b.open = false } }
+                tell(error.localizedDescription)
+                return false
+            }
+        }
+        m.filling = load
+        defer { m.filling = nil }
+        return await load.value
     }
     // Streams the open chat's changes. After a dropped connection it picks up where it left off.
     func follow(_ id: String) {
@@ -611,7 +632,7 @@ enum Phase: String { case idle, read, think, write, wait }
         }
         switch ev.str("type") {
         case "reload":
-            if let j = try? await api.json("/api/chats/" + chat.id), self.chat?.id == j.str("id") { await show(j) }
+            if let j = try? await api.json("/api/chats/\(chat.id)?brief=1"), self.chat?.id == j.str("id") { await show(j) }
         case "deleted": newChat()
         case "message":
             guard let j = ev.obj("message"), message(j.str("id")) == nil else { return }

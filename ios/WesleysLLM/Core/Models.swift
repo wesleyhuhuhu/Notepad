@@ -180,6 +180,7 @@ struct ToolCall: Identifiable, Equatable {
     var ok: Bool?
     var result: String?
     var open = false
+    var later = false // left out when the chat was opened (Store.fill)
     // approvals
     var requestId = ""
     var blockedPath: String?
@@ -202,8 +203,14 @@ struct ToolCall: Identifiable, Equatable {
         b.blockedPath = j.str("blockedPath")
         b.state = j.str("state") ?? ""
         b.always = j.flag("always") ?? false
+        b.later = j.flag("later") ?? false
         return b
     }
+    func fill(_ j: J) {
+        text = j.str("text") ?? ""; take(input: j["input"]); result = j.has("result") ? Block.words(j["result"]) : nil
+        later = false
+    }
+    var hasThought: Bool { kind == .thinking && (later || !text.trimmed.isEmpty) }
     static func words(_ v: Any?) -> String {
         if let s = v as? String { return s }
         guard let v, !(v is NSNull), JSONSerialization.isValidJSONObject(v), let d = try? JSONSerialization.data(withJSONObject: v, options: [.prettyPrinted, .withoutEscapingSlashes]) else { return "" }
@@ -297,6 +304,8 @@ struct TurnResult: Equatable {
     var seconds: Double?
     var waits = false
     // only on this phone
+    var later = false // some of it was left out when the chat was opened
+    @ObservationIgnored var filling: Task<Bool, Never>?
     var thoughtsOpen = false
     var summaryOpen = false
     var fresh = false
@@ -325,6 +334,7 @@ struct TurnResult: Equatable {
         question = j.str("question") ?? ""
         state = j.str("state") ?? ""; seconds = j.dbl("seconds"); waits = j.flag("waits") ?? false
         self.local = local
+        later = j.flag("later") ?? false
         if role == "summary" { ctxContext = j.dbl("context") } else { ctxEstimate = j.dbl("ctxEstimate"); ctxContext = j.dbl("ctxContext") }
         take(usage: j.obj("usage"))
         take(ctx: j.obj("ctx"))
@@ -336,9 +346,14 @@ struct TurnResult: Equatable {
             return c
         }
     }
+    // The whole message, for one that came without its folded parts.
+    func fill(_ j: J) {
+        if let blocks { for (b, all) in zip(blocks, j.list("blocks").filter { $0.str("type").flatMap(Block.Kind.init) != nil }) where b.later { b.fill(all) } } else { reasoning = j.str("reasoning") ?? "" }
+        later = false
+    }
     // This reply starts over (Try again), or shows another of its versions.
     func take(again j: J) {
-        content = j.str("content") ?? ""; reasoning = j.str("reasoning") ?? ""; error = j.str("error") ?? ""; notice = ""; gen = nil
+        content = j.str("content") ?? ""; reasoning = j.str("reasoning") ?? ""; error = j.str("error") ?? ""; notice = ""; gen = nil; later = false
         tools = Self.calls(j); stats = Stats(j.obj("stats"))
         usageUsed = nil; usageContext = nil; usagePeak = 0; take(usage: j.obj("usage"))
         ctxEstimate = j.dbl("ctxEstimate"); ctxContext = j.dbl("ctxContext")
