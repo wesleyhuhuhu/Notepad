@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UserNotifications
 
 struct Command: Identifiable, Equatable {
@@ -78,6 +79,7 @@ enum Phase: String { case idle, read, think, write, wait }
     var asking = false
     var opening = ""
     var sideOpen = false
+    var tightRow = UIDevice.current.userInterfaceIdiom == .phone // little room under the message box (Composer)
     // What was tapped in the open menu. Kept here and not in the menu: iOS can bring a menu that is still
     // closing back as it was, and one that had its tap already would ignore the next.
     var menu: Menu? { didSet { if menu != nil, menu != oldValue { menuPick = nil; menuTurn += 1 } } }

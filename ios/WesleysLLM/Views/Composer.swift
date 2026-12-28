@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 struct Composer: View {
     @Environment(Store.self) private var store
+    let wide: Bool
+    let low: CGFloat
+    @Binding var frames: [Menu: CGRect]
     @State private var focused = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickPhotos = false
@@ -62,9 +65,9 @@ struct Composer: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity)).accessibilityIdentifier("remark")
             }
             box(phase)
-            meta.padding(.top, 8).padding(.horizontal, 2)
+            meta.padding(.top, 8).padding(.leading, 2).padding(.trailing, wide ? 2 : -4).onGeometryChange(for: CGFloat.self) { $0.size.width } action: { let t = !wide && $0 < 560; if store.tightRow != t { store.tightRow = t } }
         }
-        .frame(maxWidth: 800).padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 8).frame(maxWidth: .infinity)
+        .frame(maxWidth: 800).padding(.horizontal, 10).padding(.top, 4).padding(.bottom, low).frame(maxWidth: .infinity)
         .animation(Move.soft, value: live.isEmpty).animation(Move.snap, value: store.commandHits).animation(Move.snap, value: store.pending.count)
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: Media.maxImages, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, items in guard !items.isEmpty else { return }; photos = []; Task { await take(items) } }
@@ -160,7 +163,8 @@ struct Composer: View {
 
     private var meta: some View {
         @Bindable var store = store
-        return HStack(spacing: 8) {
+        let roomy = !store.tightRow // everything with its name; else the notes checkbox is in the notes (NotesSheet)
+        return HStack(spacing: wide ? 8 : 6) {
             if let (u, ctx, level) = store.meter {
                 let compacting = store.chat?.runKind == "compact" && store.running
                 Button { tip = true } label: {
@@ -172,21 +176,24 @@ struct Composer: View {
                     }
                     .animation(.spring(response: 0.5, dampingFraction: 0.9), value: u.used).frame(minHeight: 30).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).popover(isPresented: $tip) { Tip(text: store.meterDetail) }.accessibilityLabel(store.meterDetail).accessibilityIdentifier("meter")
+                .buttonStyle(.plain).popover(isPresented: $tip) { Tip(text: store.meterDetail) }.accessibilityLabel(store.meterDetail).accessibilityIdentifier("meter").layoutPriority(2)
             }
             if !store.isCode {
-                Button { Haptic.tap(); store.openCompact() } label: { Text("Compact").font(.g(12, 500)).padding(.horizontal, 11).frame(minHeight: 26).overlay(Capsule().strokeBorder(C.border)).contentShape(Rectangle()) }
-                    .buttonStyle(Press()).disabled(store.running || store.chat == nil || store.sendable.live.isEmpty).opacity(store.running || store.chat == nil || store.sendable.live.isEmpty ? 0.5 : 1).accessibilityIdentifier("compact")
-                    .transaction(value: store.meter?.0.used) { $0.animation = nil } // out of the way of a longer number at once
+                Button { Haptic.tap(); store.openCompact() } label: {
+                    if roomy { Text("Compact").font(.g(12, 500)).padding(.horizontal, 11).frame(minHeight: 26).overlay(Capsule().strokeBorder(C.border)).contentShape(Rectangle()) } else { Image(systemName: "rectangle.compress.vertical").font(.system(size: 14, weight: .medium)).frame(width: 34, height: 38).contentShape(Rectangle()) }
+                }
+                    .buttonStyle(Press()).accessibilityLabel("Compact").disabled(store.running || store.chat == nil || store.sendable.live.isEmpty).opacity(store.running || store.chat == nil || store.sendable.live.isEmpty ? 0.5 : 1).accessibilityIdentifier("compact")
+                    .layoutPriority(2).transaction(value: store.meter?.0.used) { $0.animation = nil } // out of the way of a longer number at once
             }
             Spacer(minLength: 0)
-            if !store.isCode {
+            if !store.isCode, roomy {
                 Button { Haptic.pick(); withAnimation(Move.pop) { store.allowEdits.toggle() } } label: { HStack(spacing: 7) { Check(on: store.allowEdits); Text("Edit notes") }.frame(minHeight: 30).contentShape(Rectangle()) }
                     .buttonStyle(.plain).disabled(store.status?.allowModelEdits == false).opacity(store.status?.allowModelEdits == false ? 0.5 : 1)
                     .accessibilityLabel("Model can edit project notes").accessibilityValue(store.allowEdits ? "On" : "Off").accessibilityIdentifier("allowEdits")
             }
+            if !wide { HStack(spacing: 0) { ModelButton(frames: $frames, tight: true); NotesButton() }.layoutPriority(1) } // a long name gives way, not the rest
         }
-        .font(.g(12.5)).foregroundStyle(C.muted).frame(minHeight: 30)
+        .font(.g(12.5)).foregroundStyle(C.muted).frame(minHeight: wide ? 30 : 40)
     }
 
     private func take(_ items: [PhotosPickerItem]) async {

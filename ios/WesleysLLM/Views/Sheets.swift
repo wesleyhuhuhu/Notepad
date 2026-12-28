@@ -286,6 +286,11 @@ struct NotesSheet: View {
                 Button("Close") { dismiss() }.buttonStyle(Plain()).accessibilityIdentifier("closeNotes")
             }
             if !path.isEmpty { Text(path).font(.m(12)).foregroundStyle(C.muted).frame(maxWidth: .infinity, alignment: .leading) }
+            if store.tightRow, !store.isCode {
+                Button { Haptic.pick(); withAnimation(Move.pop) { store.allowEdits.toggle() } } label: { HStack(spacing: 10) { Check(on: store.allowEdits); Text("Model can edit project notes").font(.g(14)).foregroundStyle(C.muted); Spacer(minLength: 0) }.frame(minHeight: 36).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).disabled(store.status?.allowModelEdits == false).opacity(store.status?.allowModelEdits == false ? 0.5 : 1)
+                    .accessibilityLabel("Model can edit project notes").accessibilityValue(store.allowEdits ? "On" : "Off").accessibilityIdentifier("allowEdits")
+            }
             TextEditor(text: $text).font(.m(13.5)).foregroundStyle(C.text).lineSpacing(3).scrollContentBackground(.hidden).focused($typing).autocorrectionDisabled().textInputAutocapitalization(.never)
                 .padding(8).background(C.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(alignment: .topLeading) { if text.isEmpty { Text(scope == "project" ? "This project has no notes yet. Write them here, or use \"Generate from code\"." : "The global notes are empty. Write instructions or notes that apply to every chat.").font(.g(14)).foregroundStyle(C.faint).padding(15).allowsHitTesting(false) } }

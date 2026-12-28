@@ -69,7 +69,7 @@ class Base: XCTestCase {
         let e = words(text)
         guard see(e, "the message " + text) else { return }
         let y = still(e)?.minY ?? 0
-        if y < 140 || y > 270 { snap("not at the top " + text); XCTFail("\(text) isn't at the top but at \(y)") }
+        if y < 95 || y > 235 { snap("not at the top " + text); XCTFail("\(text) isn't at the top but at \(y)") }
     }
     // Names a moment, so the frames after it can be cut from the screen recording (standin/strip.swift).
     private static var films = 0
@@ -146,6 +146,14 @@ class Base: XCTestCase {
 }
 
 final class PhoneTests: Base {
+    // With the menu of models open: it and the notes button are in the row under the message box, which ends
+    // just above the bar for the swipe up, and the menu is above them.
+    func underTheBox() {
+        let box = el("input").frame, m = el("model").frame, n = el("notes").frame, row = label("small-one").frame, h = app.frame.height
+        XCTAssertGreaterThan(m.minY, box.maxY, "the model is under the message box"); XCTAssertGreaterThanOrEqual(n.minX, m.maxX - 1, "the notes button is right of it"); XCTAssertEqual(m.midY, n.midY, accuracy: 2, "on one line")
+        XCTAssertLessThan(m.maxY, h - 18, "clear of the bar for the swipe up"); XCTAssertGreaterThan(m.maxY, h - 46, "without much space above that"); XCTAssertLessThanOrEqual(n.maxX, app.frame.width, "on the screen")
+        XCTAssertLessThan(row.maxY, m.minY, "the menu is above its button"); XCTAssertGreaterThan(row.minY, 60, "and on the screen")
+    }
     func test1WelcomeAndMenus() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")
@@ -154,7 +162,7 @@ final class PhoneTests: Base {
         see(el("project"), "project button"); film("project-menu"); el("project").tap(); see(label("New project…"), "project menu"); pause(); snap("02 project menu")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Weather App'")).firstMatch, "Weather App")
         see(label("Explain the forecast page"), "the project's latest chat"); pause(); snap("03 project chat")
-        tap(el("model"), "model button"); see(label("small-one"), "model menu"); pause(); snap("04 model menu")
+        tap(el("model"), "model button"); see(label("small-one"), "model menu"); pause(); snap("04 model menu"); underTheBox()
         label("Close menu").tap(); pause()
         see(el("chats"), "chats button"); film("side-list"); el("chats").tap(); see(el("newChat"), "side list"); pause(); snap("05 side list")
         tap(app.buttons["Everyone"], "Everyone"); pause(1.5); snap("06 everyone")
@@ -215,6 +223,7 @@ final class PhoneTests: Base {
         down(to: el("test"), "Test connection"); el("test").tap(); see(label("Connected as Sam"), "test result"); pause(); snap("41 settings end")
         app.buttons["Cancel"].firstMatch.tap(); pause()
         tap(el("notes"), "notes"); see(el("notesText"), "notes sheet"); pause(1); snap("43 notes")
+        for want in ["Off", "On"] { tap(el("allowEdits"), "the checkbox in the notes"); pause(0.5); XCTAssertEqual(el("allowEdits").value as? String, want, "it switches") }
         el("notesText").tap(); el("notesText").typeText("- Written by the test\n"); tap(el("saveNotes"), "Save"); see(label("Saved."), "saved"); snap("44 notes saved")
         tap(el("closeNotes"), "Close"); pause()
         tap(el("input"), "message box"); el("input").typeText("/"); pause(); snap("45 commands")

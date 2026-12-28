@@ -11,6 +11,9 @@ struct RootView: View {
         GeometryReader { g in
             let wide = g.size.width > 860
             let side = min(300, g.size.width * 0.86)
+            // On an iPhone without a home button the last row reaches down to just above the bar for the swipe
+            // up, instead of leaving that strip empty. With the keyboard open it sits right on that.
+            let bar = g.safeAreaInsets.bottom, low: CGFloat = !wide && bar > 25 && bar < 45 ? 32 - bar : 8
             // 0 closed, 1 open, following the finger in between.
             let open = wide ? 0 : max(0, min(1, (store.sideOpen ? 1 : 0) + drag / side))
             ZStack(alignment: .topLeading) {
@@ -21,7 +24,7 @@ struct RootView: View {
                             SideView(wide: true).frame(width: 276).background(C.side.ignoresSafeArea())
                             Rectangle().fill(C.border).frame(width: 1).ignoresSafeArea()
                         }
-                        ChatScreen(wide: wide, frames: $frames)
+                        ChatScreen(wide: wide, low: low, frames: $frames)
                             .frame(maxWidth: .infinity)
                     }
                     .scaleEffect(1 - 0.035 * open, anchor: .trailing)

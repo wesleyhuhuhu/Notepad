@@ -3,12 +3,13 @@ import SwiftUI
 struct ChatScreen: View {
     @Environment(Store.self) private var store
     let wide: Bool
+    let low: CGFloat // the space under the last row
     @Binding var frames: [Menu: CGRect]
     var body: some View {
         VStack(spacing: 0) {
             HeaderView(wide: wide, frames: $frames)
             Conversation(frames: $frames)
-            Composer()
+            Composer(wide: wide, low: low, frames: $frames)
         }
     }
 }
@@ -17,9 +18,8 @@ struct HeaderView: View {
     @Environment(Store.self) private var store
     let wide: Bool
     @Binding var frames: [Menu: CGRect]
-    @State private var glow = false
     var body: some View {
-        VStack(spacing: 8) {
+        Group {
             if wide {
                 HStack(spacing: 10) {
                     Text("Wesley's Local LLM").font(.g(16, 600)).foregroundStyle(C.text)
@@ -28,7 +28,7 @@ struct HeaderView: View {
                         HStack(spacing: 6) { Image(systemName: "folder"); Text(c.cwd.baseName).foregroundStyle(C.text); Text("· " + (store.host(c.host)?.name ?? c.hostName ?? c.host ?? "")) }
                             .font(.g(13, 500)).foregroundStyle(C.muted).lineLimit(1).transition(.opacity)
                     }
-                    model.frame(maxWidth: 300); Spacer(); buttons
+                    ModelButton(frames: $frames).frame(maxWidth: 300); Spacer(); HStack(spacing: 2) { NotesButton(); settings }
                 }
             } else {
                 HStack(spacing: 8) {
@@ -37,9 +37,8 @@ struct HeaderView: View {
                             .overlay(alignment: .topTrailing) { if unseen { Dot(kind: "approval", size: 6).offset(x: -4, y: 6) } }
                     }
                     .buttonStyle(Press()).accessibilityLabel("Show chats").accessibilityIdentifier("chats")
-                    project
+                    project; settings
                 }
-                HStack(spacing: 8) { model; buttons }
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -47,7 +46,6 @@ struct HeaderView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(C.border).frame(height: 1) }
         .overlay(alignment: .bottom) { if !store.opening.isEmpty { Sweep() } }
         .zIndex(2)
-        .onChange(of: store.notesFlash) { withAnimation(Move.pop) { glow = true }; Task { try? await Task.sleep(for: .seconds(1.6)); withAnimation(.easeOut(duration: 0.6)) { glow = false } } }
     }
     // Something in another chat waits for your approval.
     private var unseen: Bool { store.list.contains { $0.waiting > 0 && $0.id != store.chat?.id } }
@@ -58,7 +56,7 @@ struct HeaderView: View {
                 Image(systemName: store.project.isEmpty ? "bubble.left" : "folder").font(.system(size: 14, weight: .medium)).foregroundStyle(C.accent).contentTransition(.symbolEffect(.replace))
                 Text(store.project.isEmpty ? Store.general : store.project).font(.g(15, 550)).foregroundStyle(C.text).lineLimit(1).contentTransition(.opacity).id(store.project).transition(.push(from: .bottom).combined(with: .opacity))
                 Spacer(minLength: 0)
-                chevron(.project)
+                Chevron(menu: .project)
             }
             .padding(.horizontal, 12).frame(minHeight: 40).clipped()
             .background(C.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -70,35 +68,53 @@ struct HeaderView: View {
         .accessibilityValue("\(store.menusKept)")
         #endif
     }
-    private var model: some View {
+    private var settings: some View {
+        Button { Haptic.tap(); store.sheet = .settings } label: { Image(systemName: "slider.horizontal.3").font(.system(size: 17)).foregroundStyle(C.muted).frame(width: 42, height: 40).contentShape(Rectangle()) }
+            .buttonStyle(Press()).accessibilityLabel("Settings").accessibilityIdentifier("settings")
+    }
+}
+
+// The model in use, which opens the menu of models. On a phone it's under the message box, near your
+// thumb, with the notes button beside it.
+struct ModelButton: View {
+    @Environment(Store.self) private var store
+    @Binding var frames: [Menu: CGRect]
+    var tight = false // beside other things, no wider than its text
+    var body: some View {
         let c = store.chip
         return Button { Haptic.tap(); store.openModelMenu() } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: tight ? 7 : 9) {
                 Dot(kind: c.kind)
                 Text(c.text).font(.g(13, 500)).foregroundStyle(C.muted).lineLimit(1).contentTransition(.opacity).id(c.text).transition(.push(from: .bottom).combined(with: .opacity))
-                Spacer(minLength: 0)
-                chevron(.model)
+                if !tight { Spacer(minLength: 0) }
+                Chevron(menu: .model)
             }
-            .padding(.leading, 13).padding(.trailing, 12).frame(minHeight: 38).clipped()
+            .padding(.leading, tight ? 12 : 13).padding(.trailing, tight ? 10 : 12).frame(minHeight: tight ? 36 : 38).clipped()
             .background(C.chip, in: Capsule()).overlay(Capsule().strokeBorder(store.menu == .model ? C.borderStrong.mixed(C.accent, 0.4) : C.border))
         }
         .animation(Move.snap, value: c.text)
         .buttonStyle(Press(scale: 0.98)).modifier(Anchor(menu: .model, frames: $frames)).accessibilityIdentifier("model").accessibilityLabel("Model: \(c.text)")
     }
-    private var buttons: some View {
-        HStack(spacing: 2) {
-            Button { Haptic.tap(); store.sheet = .notes } label: {
-                Image(systemName: "doc.text").font(.system(size: 17)).foregroundStyle(glow ? C.accent : C.muted).frame(width: 42, height: 38).contentShape(Rectangle())
-                    .background { Circle().fill(C.accent.opacity(glow ? 0.25 : 0)).scaleEffect(glow ? 1.1 : 0.4) }
-                    .symbolEffect(.bounce, value: store.notesFlash)
-            }
-            .buttonStyle(Press()).accessibilityLabel("Project notes").accessibilityIdentifier("notes")
-            Button { Haptic.tap(); store.sheet = .settings } label: { Image(systemName: "slider.horizontal.3").font(.system(size: 17)).foregroundStyle(C.muted).frame(width: 42, height: 38).contentShape(Rectangle()) }
-                .buttonStyle(Press()).accessibilityLabel("Settings").accessibilityIdentifier("settings")
+}
+// Opens the project notes. It glows when the model has just changed them.
+struct NotesButton: View {
+    @Environment(Store.self) private var store
+    @State private var glow = false
+    var body: some View {
+        Button { Haptic.tap(); store.sheet = .notes } label: {
+            Image(systemName: "doc.text").font(.system(size: 17)).foregroundStyle(glow ? C.accent : C.muted).frame(width: 42, height: 38).contentShape(Rectangle())
+                .background { Circle().fill(C.accent.opacity(glow ? 0.25 : 0)).scaleEffect(glow ? 1.1 : 0.4) }
+                .symbolEffect(.bounce, value: store.notesFlash)
         }
+        .buttonStyle(Press()).accessibilityLabel("Project notes").accessibilityIdentifier("notes")
+        .onChange(of: store.notesFlash) { withAnimation(Move.pop) { glow = true }; Task { try? await Task.sleep(for: .seconds(1.6)); withAnimation(.easeOut(duration: 0.6)) { glow = false } } }
     }
-    private func chevron(_ m: Menu) -> some View {
-        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(C.muted).rotationEffect(.degrees(store.menu == m ? 180 : 0)).animation(Move.snap, value: store.menu)
+}
+struct Chevron: View {
+    @Environment(Store.self) private var store
+    let menu: Menu
+    var body: some View {
+        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(C.muted).rotationEffect(.degrees(store.menu == menu ? 180 : 0)).animation(Move.snap, value: store.menu)
     }
 }
 

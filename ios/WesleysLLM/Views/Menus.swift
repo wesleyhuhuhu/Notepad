@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The menus under the header and the session bar, in the site's style. They grow out of their
-// button; choosing slides the highlight to the new row before the menu closes.
+// The menus of the header, the session bar and the row under the message box, in the site's style. They
+// grow out of their button, downwards, or upwards if there's no room below it; choosing slides the highlight to the new row before the menu closes.
 struct MenuLayer: View {
     @Environment(Store.self) private var store
     let frames: [Menu: CGRect]
@@ -11,7 +11,8 @@ struct MenuLayer: View {
             if let m = store.menu, let f = frames[m] {
                 Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { close() }.accessibilityLabel("Close menu").accessibilityAddTraits(.isButton)
                 let w = min(m == .project ? 340 : 390, screen.width - 16)
-                let x = max(8, min(f.minX, screen.width - w - 8)), below = screen.height - f.maxY - 20
+                let x = max(8, min(f.minX, screen.width - w - 8)), below = screen.height - f.maxY - 20, above = f.minY - 14
+                let up = below < 260 && above > below
                 Group {
                     switch m {
                     case .project: ProjectMenu(close: close)
@@ -20,13 +21,14 @@ struct MenuLayer: View {
                     case .sessionModel: SessionModelMenu(close: close)
                     }
                 }
-                .frame(width: w).frame(maxHeight: min(560, max(200, below)), alignment: .top).fixedSize(horizontal: false, vertical: true)
+                .frame(width: w).frame(maxHeight: min(560, max(200, up ? above : below)), alignment: .top).fixedSize(horizontal: false, vertical: true)
                 .background(C.panel, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(C.borderStrong))
                 .shadow(color: C.shadow, radius: 34, y: 18)
-                .offset(x: x, y: f.maxY + 6)
-                .transition(.asymmetric(insertion: .scale(scale: 0.86, anchor: UnitPoint(x: max(0, min(1, (f.midX - x) / w)) * w / screen.width + x / screen.width, y: (f.maxY + 6) / screen.height)).combined(with: .opacity), removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top))))
+                .frame(height: up ? max(0, f.minY - 6) : nil, alignment: .bottom)
+                .offset(x: x, y: up ? 0 : f.maxY + 6)
+                .transition(.asymmetric(insertion: .scale(scale: 0.86, anchor: up ? UnitPoint(x: f.midX / w, y: 1) : UnitPoint(x: max(0, min(1, (f.midX - x) / w)) * w / screen.width + x / screen.width, y: (f.maxY + 6) / screen.height)).combined(with: .opacity), removal: .opacity.combined(with: .scale(scale: 0.96, anchor: up ? .bottom : .top))))
                 .id(m)
             }
         }
