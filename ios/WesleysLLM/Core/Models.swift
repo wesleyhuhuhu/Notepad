@@ -234,6 +234,7 @@ struct ToolCall: Identifiable, Equatable {
         default: return name
         }
     }
+    var whole: String { line + (result.map { "\n\n" + $0 } ?? "") }
     var icon: String {
         switch name {
         case "Bash": return "terminal"

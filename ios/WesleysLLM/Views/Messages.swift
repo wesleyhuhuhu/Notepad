@@ -133,15 +133,16 @@ struct UserRow: View {
 
 struct TextActions: View {
     let text: String
-    var load: (@MainActor () async -> String?)? // for something that isn't here whole yet
+    var step: Block? // for one that may not be here whole yet, and the reply it's in
+    var of: Message?
     var body: some View {
         Button("Copy", systemImage: "doc.on.doc") { with { UIPasteboard.general.string = $0 } }
         Button("Select text", systemImage: "selection.pin.in.out") { with { Selecting.show($0) } }
-        if load == nil { ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") } } else { Button("Share", systemImage: "square.and.arrow.up") { with { Selecting.share($0) } } }
+        if step?.later != true { ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") } } else { Button("Share", systemImage: "square.and.arrow.up") { with { Selecting.share($0) } } }
     }
     private func with(_ go: @escaping @MainActor (String) -> Void) {
-        guard let load else { return go(text) }
-        Task { if let all = await load() { go(all) } }
+        guard let step, let of, step.later else { return go(text) }
+        Task { if await Store.shared.fill(of) { go(step.whole) } }
     }
 }
 // iOS copies whole paragraphs of native text at most, so parts are selected in a plain copy.

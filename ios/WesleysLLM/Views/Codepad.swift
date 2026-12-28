@@ -79,10 +79,8 @@ struct StepRow: View {
             }
         }
         .background(alignment: .topLeading) { if joined { Rectangle().fill(C.borderStrong).frame(width: 1).padding(.leading, 12).padding(.top, 30).padding(.bottom, -5) } }
-        .contextMenu { TextActions(text: whole, load: b.later ? loaded : nil) }
+        .contextMenu { TextActions(text: b.whole, step: b, of: m) }
     }
-    private var whole: String { b.line + (b.result.map { "\n\n" + $0 } ?? "") }
-    private func loaded() async -> String? { await store.fill(m) ? whole : nil }
 }
 
 struct Output: View {
