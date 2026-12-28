@@ -1943,6 +1943,8 @@ async function handleStatus(res, user) {
     loading: loadingModel || undefined,
     // Who is signed in; an admin also gets everyone, to look at their chats.
     user: user ? publicUser(user) : null,
+    wake: sleep.wake(), // how to wake this PC when it doesn't answer
+    sleep: user && user.admin ? sleep.status() : undefined,
     users: user && user.admin ? USERS.map(publicUser) : undefined,
     newNames: user && user.admin ? people.newNames() : undefined,
     newCodepad: user && user.admin ? people.newCodepad() : undefined,
@@ -2196,6 +2198,22 @@ const hosts = require('./hosts')({
   listModels, modelFor, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), useModel, ownGpu: (model) => second.has(model),
 });
 
+// Puts the PC to sleep when nobody needs it (bridge/sleep.js).
+const sleep = require('./sleep')(cfg, log, {
+  busy() {
+    // A session that waits for someone's answer can do that asleep.
+    for (const chat of chats.chats.values()) if (chat.run && !chat.waiting) return 'a reply or task is running';
+    return basalt.busy() ? 'a model is working' : '';
+  },
+  gaming: () => gaming.active(),
+  rest: async () => (await second.rest()) && (await basalt.rest()),
+  wake: () => { if (basalt.enabled) basalt.ensureReady(basalt.current()).catch((e) => log(e.message)); },
+  announce: (ev) => chats.broadcastList(ev),
+});
+// What counts as someone using it: anything they do, and opening the page ("here") or a chat. Not
+// what an open page or a Codepad host asks by itself.
+const isUse = (req, url) => (req.method !== 'GET' ? !url.pathname.startsWith('/api/hosts/') : url.searchParams.has('here') || /^\/api\/chats\/[a-z0-9]+$/.test(url.pathname));
+
 const server = http.createServer(async (req, res) => {
   applyCors(req, res);
   if (req.method === 'OPTIONS') {
@@ -2215,7 +2233,9 @@ const server = http.createServer(async (req, res) => {
     // With just a name (people.js). Gives this browser a token of its own to go on with.
     try {
       const body = await readJson(req, 4096);
-      return json(res, 200, people.signIn(body.name, body.invite || '', addr, body.keys));
+      const signed = people.signIn(body.name, body.invite || '', addr, body.keys);
+      sleep.touch();
+      return json(res, 200, signed);
     } catch (e) {
       return json(res, e.status || 500, { error: e.message });
     }
@@ -2231,6 +2251,7 @@ const server = http.createServer(async (req, res) => {
     if (!/^\/v1\//.test(url.pathname)) return json(res, 403, { error: 'A session\'s own token only reaches the model.' });
     req.headers['x-local-llm-chat'] = req.user.session;
   }
+  if (isUse(req, url) && url.pathname !== '/api/sleep') sleep.touch();
 
   try {
     // Chats stored on this PC and their background runs (bridge/chats.js).
@@ -2263,6 +2284,16 @@ const server = http.createServer(async (req, res) => {
         if (body.action === 'load') return json(res, 200, await second.load());
         if (body.action === 'unload') return json(res, 200, await second.unload());
         return json(res, 200, await second.status());
+      }
+      // When the PC sleeps ({ minutes }), or that it should now ({ now: true }). For the owner.
+      case 'POST /api/sleep': {
+        if (!req.user.admin) return json(res, 403, { error: 'Only the owner can change this.' });
+        if (!sleep.enabled) return json(res, 404, { error: 'Sleep is not set up in bridge/config.json.' });
+        const body = await readJson(req, 4096);
+        if (body.minutes !== undefined) sleep.setMinutes(body.minutes);
+        const why = body.now === true ? await sleep.now() : '';
+        if (why) return json(res, 409, { error: `It can't sleep now: ${why}.` });
+        return json(res, 200, sleep.status());
       }
       // Claude-format API, so Claude Code can use the local model (see cli/claude-local.*).
       case 'POST /v1/messages':
@@ -2378,4 +2409,5 @@ if (require.main === module) chats.init().then(forgetRemovedModels).then(() => h
   if (basalt.enabled) log(`Basalt:           ${basalt.ids.join(', ')} at ${basalt.url}`);
   if (gaming.enabled) log(`Low memory:       while ${cfg.gaming.processes.join(', ')} runs, and ${cfg.gaming.backAfterMinutes ?? 10} minutes after`);
   basalt.start(!!inUse || basalt.has(cfg.model), inUse || cfg.model);
+  sleep.start();
 }));

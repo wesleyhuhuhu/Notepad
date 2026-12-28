@@ -16,3 +16,5 @@ bridge/gaming-state.json
 bridge/model-in-use.json
 bridge/people.json
 bridge/signing-key
+bridge/sleep-state.json
+__pycache__/

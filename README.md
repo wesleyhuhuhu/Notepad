@@ -485,6 +485,32 @@ The RTX 5070 Ti runs the main models in Basalt; the RX 6800 XT (which drives the
   - A 256-token batch saves ~1 GB at 64k for ~7% slower prompt reading.
   - Change them with `"flashAttention"`, `"cacheTypeK"`, `"cacheTypeV"`, `"batch"`, `"context"` or extra `"args"` under `"secondModel"` in `bridge\config.json`. `"enabled": false` turns it off. The bridge needs a restart to pick up changes, and the running `llama-server` has to be stopped as well.
 
+## Sleep when unused, wake on a message
+
+The PC can sleep when nobody needs it and wake when someone opens the website or app, or sends a message. A sleeping PC can't receive anything itself, so a Raspberry Pi Pico W or Pico 2 W in one of its USB ports does: the website leaves the word "wake" on [ntfy.sh](https://ntfy.sh) (a free message service, no account) under a long random name, and the Pico picks it up and wakes the PC, like a keyboard does and with a "magic packet" over the home network.
+
+- `wake/main.py`: the program on the Pico (MicroPython). `wake/setup.ps1` puts it there.
+- `bridge/sleep.js` and `bridge/power.ps1`: decide when the PC sleeps, put it to sleep, and talk to the Pico over the cable. No Windows setting is changed.
+
+**Setting it up**
+1. `powershell -ExecutionPolicy Bypass -File wake\setup.ps1`, and do what it says. It asks for your Wi-Fi name and password (2.4 GHz); they go to the Pico over the cable and nowhere else. Leave the Pico plugged in.
+2. In `bridge/config.json`: `"sleep": { "pico": true }`, then restart the bridge.
+3. At home, open Settings on the website, press **Sleep now**, and open the website on your phone. Only after that has woken the PC once can you choose a time there ("After 30 min unused").
+
+**When it sleeps:** nobody used the website, the app, the model API, the keyboard or the mouse for that long; no reply, Codepad task or model load is going; no game runs; no other program keeps the PC awake (a video, a download, Claude while it works); and the Pico answered within the last 5 minutes and is connected. Without the Pico the PC stays awake.
+
+**What wakes it:** opening the page or app, sending, opening a chat, starting to type, signing in. A page that is just left open doesn't.
+
+**What ntfy.sh gets to see:** the words "wake", "asleep" and "awake", the random name, and the internet address they come from. No chats, no tokens. Whoever knows the name could wake the PC and see whether it's asleep, nothing else. To change it, delete `bridge/sleep-state.json` and restart the bridge.
+
+**Good to know**
+- The models are unloaded before it sleeps, because what's on a graphics card may not outlast it. After waking, the one in use loads again as soon as someone uses the PC.
+- Woken by something else (Windows' own maintenance, for example), it goes back to sleep after 5 minutes.
+- The PC has to be sleeping, not shut down: the bridge starts after you sign in to Windows.
+- For people who sign in for the first time while it's asleep: make up a name, put it in `"door"` in `bridge/config.json` and in `DEFAULT_WAKER` in `docs/index.html`. The Pico follows it 4 times an hour, because everyone can read it there.
+- The Pico's light: steady means ready, blinking means no connection.
+- Other remote access to the PC doesn't work while it sleeps either.
+
 ## One-time setup
 
 ### 1. Turn on Tailscale Funnel
