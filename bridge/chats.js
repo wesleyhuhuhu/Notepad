@@ -144,6 +144,47 @@ module.exports = function createChats(d) {
   };
   const inView = (view, c) => view === 'all' || ownerOf(c) === view;
 
+  // -------------------------------------------------- opening a long chat --
+  // Most of a long Codepad session is thinking and command output, which stay folded until someone
+  // opens them (9 of 10 MB in one of them). GET /api/chats/<id>?brief=1 leaves them out and marks where
+  // (`later`); GET /api/chats/<id>/messages/<message id> sends one message whole, for when they're opened.
+  const SHORT = 200;
+  const LINE = ['command', 'file_path', 'pattern', 'path', 'url', 'query']; // what the line of a step is made of
+  const cut = (s, max) => (typeof s === 'string' && s.length > max ? s.slice(0, max) + '…' : s);
+  function briefInput(input) {
+    let a = input;
+    if (typeof a === 'string') try { a = JSON.parse(a); } catch { return cut(a, SHORT); }
+    if (!a || typeof a !== 'object') return a;
+    return Object.fromEntries(LINE.filter((k) => a[k] !== undefined).map((k) => [k, cut(a[k], SHORT)]));
+  }
+  const size = (v) => (v === undefined ? 0 : typeof v === 'string' ? v.length : JSON.stringify(v).length);
+  function briefBlock(b) {
+    if (b.type === 'thinking') return /\S/.test(b.text) ? { type: b.type, text: '', later: true } : b;
+    if ((b.type !== 'tool' && b.type !== 'permission') || b.state === 'pending' || size(b.input) + size(b.result) <= SHORT) return b;
+    const out = { ...b, input: briefInput(b.input), later: true };
+    if (size(b.result) > SHORT) delete out.result;
+    return out;
+  }
+  function briefMessage(m) {
+    if (m.blocks) {
+      // The id of a step only matters until its output is there.
+      const blocks = m.blocks.map(briefBlock).map((b) => (b.type === 'tool' && b.ok !== undefined ? { ...b, id: undefined } : b));
+      return { ...m, blocks, later: blocks.some((b) => b.later) || undefined };
+    }
+    if (m.role !== 'assistant') return m;
+    const out = { ...m };
+    if (size(m.reasoning) > SHORT) Object.assign(out, { reasoning: '', later: true });
+    // The output of a step that worked is never shown in a chat, and of the earlier answers only how many there are.
+    if (m.tools) out.tools = m.tools.map((t) => (t.ok ? { ...t, result: undefined } : t));
+    if (m.versions) out.versions = m.versions.map(() => null);
+    return out;
+  }
+  function briefChat(chat) {
+    const now = chat.run && chat.run.messageId; // still being written: its changes go on from what's there
+    const all = (list) => list.map((m) => (m.id === now ? m : briefMessage(m)));
+    return { ...chat, messages: all(chat.messages), ...(chat.rewound ? { rewound: { ...chat.rewound, messages: all(chat.rewound.messages) } } : {}) };
+  }
+
   // ------------------------------------------------------------- events --
   const summaryOf = (c) => ({
     id: c.id,
@@ -949,13 +990,20 @@ module.exports = function createChats(d) {
         return true;
       }
     }
+    const one = /^\/api\/chats\/([a-z0-9]+)\/messages\/([a-z0-9]+)$/.exec(p);
+    if (one && req.method === 'GET') {
+      const msg = getChat(one[1], req.user).messages.find((x) => x.id === one[2]);
+      if (!msg) throw httpError(404, 'That message is no longer in the conversation.');
+      json(res, 200, msg);
+      return true;
+    }
     const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|queue|retry|stop|compact|stream|permission|mode|model|rewind|aside))?$/.exec(p);
     if (!m) return false;
     const chat = getChat(m[1], req.user);
     const action = `${req.method} ${m[2] || ''}`;
     switch (action) {
       case 'GET ':
-        json(res, 200, chat);
+        json(res, 200, url.searchParams.get('brief') ? briefChat(chat) : chat);
         return true;
       case 'PATCH ': {
         const body = await readJson(req);

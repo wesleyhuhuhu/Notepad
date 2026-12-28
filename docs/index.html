@@ -261,6 +261,7 @@ header .actions { display: flex; gap: 4px; margin-left: auto; flex: none; }
 }
 /* While another chat loads: this one dims, and after a moment a line runs along the top. */
 body.opening #messages { opacity: .5; transition-delay: .12s; }
+#messages.filling { overflow-anchor: none; } /* drawAbove() keeps the place itself */
 .msgwrap::before {
   content: ""; position: absolute; top: 0; left: 0; z-index: 2; width: 34%; height: 2px; border-radius: 2px; opacity: 0;
   background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2), transparent);
@@ -2792,7 +2793,7 @@ void main(){
     stopFollowing();
     setOpening(id);
     try {
-      const c = await apiJson('/api/chats/' + id);
+      const c = await apiJson(`/api/chats/${id}?brief=1`);
       if (opening !== id) return; // something else was opened meanwhile
       setOpening('');
       showChat(c);
@@ -2822,6 +2823,23 @@ void main(){
       await sleep(delay);
       delay = Math.min(delay * 2, 15000);
     }
+  }
+
+  // A chat opens without its folded parts (`later`: what the model thought, and what its steps printed),
+  // which are most of a long one. The first time one is opened, its message is loaded whole.
+  function fill(m) {
+    if (!m.later || m.filling) return;
+    m.filling = apiJson(`/api/chats/${chat.id}/messages/${m.id}`).then((all) => {
+      if (m.blocks) (all.blocks || []).forEach((b, i) => { const mine = m.blocks[i]; if (mine && mine.later) { delete mine.later; Object.assign(mine, b); } });
+      else m.reasoning = all.reasoning;
+      delete m.later;
+    }).catch((e) => {
+      // Fold it again, so opening it is another try.
+      m.thoughtsOpen = false;
+      const el = elOf.get(m);
+      if (el) for (const d of el.querySelectorAll('.blk-tool[open]')) d.open = false;
+      tell(e.message, 6000);
+    }).then(() => { delete m.filling; repaint(m); });
   }
 
   const byId = (id) => (id ? messages.find((m) => m.id === id) : null);
@@ -2855,7 +2873,7 @@ void main(){
     switch (ev.type) {
       case 'reload': {
         // Too far behind to catch up event by event: load the whole chat again.
-        const c = await apiJson('/api/chats/' + chat.id);
+        const c = await apiJson(`/api/chats/${chat.id}?brief=1`);
         if (chat && chat.id === c.id) showChat(c);
         return;
       }
@@ -2934,11 +2952,15 @@ void main(){
           if (e) e.classList.add('archived');
         }
         const after = byId(ev.after);
-        messages.splice(after ? messages.indexOf(after) + 1 : messages.length, 0, ev.summary);
-        const el = entering(msgEl(ev.summary));
-        const ae = after && elOf.get(after);
-        if (ae && ae.isConnected) ae.after(el);
-        else $('list').appendChild(el);
+        const at = after ? messages.indexOf(after) + 1 : messages.length;
+        messages.splice(at, 0, ev.summary);
+        if (undrawn && at <= undrawn) undrawn++; // drawn with the messages around it
+        else {
+          const el = entering(msgEl(ev.summary));
+          const ae = after && elOf.get(after);
+          if (ae && ae.isConnected) ae.after(el);
+          else $('list').appendChild(el);
+        }
         markRewind();
         updateMeter();
         return;
@@ -2948,6 +2970,7 @@ void main(){
         const at = messages.indexOf(byId(ev.from));
         if (at < 0) return;
         const removed = messages.splice(at);
+        undrawn = Math.min(undrawn, at);
         chat.rewound = { at, messages: [...removed, ...((chat.rewound && chat.rewound.messages) || [])] };
         const els = removed.map((m) => elOf.get(m)).filter((e) => e && e.isConnected);
         if (!messages.length || calm.matches || document.hidden) render();
@@ -2988,6 +3011,7 @@ void main(){
       case 'aside_gone': {
         const m = byId(ev.id);
         if (!m) return;
+        if (messages.indexOf(m) < undrawn) undrawn--;
         messages.splice(messages.indexOf(m), 1);
         const el = elOf.get(m);
         if (!el) return;
@@ -3392,6 +3416,7 @@ void main(){
     f.link.title = m.thoughtsOpen ? 'Hide what the model thought' : 'Show what the model thought';
     f.link.onclick = () => {
       m.thoughtsOpen = !m.thoughtsOpen;
+      if (m.thoughtsOpen) fill(m);
       repaint(m);
       if (!m.thoughtsOpen) return;
       f.box.scrollTop = 0;
@@ -3406,7 +3431,7 @@ void main(){
       if (f.parts.length) { f.box.textContent = ''; f.parts = []; }
       return;
     }
-    partsOf().forEach((p, i) => {
+    (m.later ? [{ text: 'Loading…', then: '' }] : partsOf()).forEach((p, i) => {
       let e = f.parts[i];
       if (!e) {
         e = f.parts[i] = { text: div('part'), then: div('then') };
@@ -3418,7 +3443,7 @@ void main(){
     if (streaming) followBox(f.box);
   }
   // A Codepad reply's thinking, each part with the step that came after it.
-  const thought = (b) => b.type === 'thinking' && /\S/.test(b.text);
+  const thought = (b) => b.type === 'thinking' && (b.later || /\S/.test(b.text));
   function thoughtsOf(blocks) {
     const out = [];
     blocks.forEach((b, i) => {
@@ -3470,7 +3495,7 @@ void main(){
     if (m.error) v.err.textContent = m.error;
 
     v.gen.hidden = true; // shown above the message box instead (updateLiveBar)
-    drawFoot(v.foot, m, (streaming ? '' : statsText(m.stats)) || '', reasoning ? 1 : 0, () => [{ text: reasoning, then: '' }], streaming && !content);
+    drawFoot(v.foot, m, (streaming ? '' : statsText(m.stats)) || '', reasoning || m.later ? 1 : 0, () => [{ text: reasoning, then: '' }], streaming && !content);
   }
 
   function render() {
@@ -3528,6 +3553,8 @@ void main(){
       return;
     }
     list.innerHTML = '';
+    undrawn = 0;
+    clearTimeout(fillTimer);
     updateLiveBar();
     if (isCode()) {
       list.appendChild(codeBar());
@@ -3538,8 +3565,7 @@ void main(){
         e.querySelector('p').textContent = 'Tell it what to do in this folder. It asks here before running commands or changing files.';
         list.appendChild(e);
       }
-      for (const m of messages) list.appendChild(msgEl(m, isStreaming(m)));
-      scrollDown(true);
+      drawEnd();
       return;
     }
     if (!messages.length) {
@@ -3574,9 +3600,54 @@ void main(){
       updateMeter();
       return;
     }
-    for (const m of messages) list.appendChild(msgEl(m, isStreaming(m)));
-    scrollDown(true);
+    drawEnd();
     updateMeter();
+  }
+
+  // ---- a long chat is drawn from its end
+  // What you see first is there right away. The messages above it follow in small portions while the page
+  // has nothing else to do, or as you scroll up to them: drawing hundreds at once held a phone up for seconds.
+  let undrawn = 0; // this many messages, from the first on, aren't in the page yet
+  let fillTimer = 0;
+  let portion = 40; // how much to draw in one go, adjusted to how fast this device is
+  let scrolledAt = 0;
+  let touching = false;
+  const seam = div('seam'); // they go right below this
+  function drawAbove(amount) {
+    let from = undrawn;
+    for (let n = 0; from > 0 && n < amount;) n += 1 + (messages[--from].blocks || []).length;
+    const part = document.createDocumentFragment();
+    for (const m of messages.slice(from, undrawn)) part.appendChild(msgEl(m, isStreaming(m)));
+    undrawn = from;
+    const next = seam.nextElementSibling;
+    const at = next && next.getBoundingClientRect().top;
+    seam.after(part);
+    // What you're looking at stays where it is.
+    if (page.on) page.toBottom();
+    else if (next) box.scrollTop += next.getBoundingClientRect().top - at;
+  }
+  function drawEnd() {
+    $('list').appendChild(seam);
+    undrawn = messages.length;
+    page.on = true;
+    do drawAbove(40); while (undrawn && box.scrollHeight < box.clientHeight * 3);
+    scrollDown(true);
+    fillAbove();
+  }
+  function fillAbove() {
+    clearTimeout(fillTimer);
+    box.classList.toggle('filling', !!undrawn);
+    if (!undrawn) return;
+    fillTimer = setTimeout(() => {
+      // Moving what's on screen would stop a scroll that's under way, so that goes first, unless it's about to reach the end.
+      const close = box.scrollTop < box.clientHeight * 2;
+      if (page.going || (!close && !page.on && (touching || Date.now() - scrolledAt < 250))) return fillAbove();
+      const t = performance.now();
+      drawAbove(portion);
+      markRewind();
+      portion = Math.min(400, Math.max(8, Math.round((portion * 25) / Math.max(4, performance.now() - t))));
+      fillAbove();
+    }, 30);
   }
 
   const elOf = new WeakMap(); // message object -> its element
@@ -4000,6 +4071,8 @@ void main(){
     $('jump').classList.toggle('live', running());
   };
   const page = follower(box, updateJump);
+  box.addEventListener('scroll', () => { scrolledAt = Date.now(); }, { passive: true });
+  for (const [type, on] of [['touchstart', true], ['touchend', false], ['touchcancel', false]]) box.addEventListener(type, () => { touching = on; }, { passive: true });
   function scrollDown(force) {
     if (force) page.on = true;
     if (page.on) page.toBottom();
@@ -4019,6 +4092,7 @@ void main(){
   $('jumpUp').addEventListener('click', () => {
     const el = longReply();
     if (!el) return updateJump();
+    if (undrawn && el.previousElementSibling === seam) drawAbove(1); // your message, above it
     const start = el.getBoundingClientRect().top;
     const before = el.previousElementSibling ? start - el.previousElementSibling.getBoundingClientRect().top : 0;
     const room = before < 170 ? before + 22 : 150; // all of a short message
@@ -4987,6 +5061,7 @@ void main(){
           it.sum = document.createElement('summary');
           it.pre = document.createElement('pre');
           it.el.append(it.sum, it.pre);
+          it.el.addEventListener('toggle', () => { if (it.el.open && blocks[i].later) fill(m); });
         } else it.el = div('perm');
         v.blocks.appendChild(it.el);
         if (streaming && el.isConnected && b.type !== 'text') anim(it.el, RISE);
@@ -5001,7 +5076,7 @@ void main(){
         it.waiting = b.ok === undefined;
         it.sum.textContent = toolLine(b.name, b.input);
         it.sum.title = it.sum.textContent;
-        const res = b.result === undefined ? '(running…)' : b.result || '(no output)';
+        const res = b.result === undefined ? (b.later ? 'Loading…' : '(running…)') : b.result || '(no output)';
         if (it.pre.textContent !== res) it.pre.textContent = res;
       } else if (b.type === 'permission' && it.key !== b.state) {
         const was = it.key === 'pending' ? it.el.offsetHeight : 0;

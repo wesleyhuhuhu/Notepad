@@ -21,6 +21,7 @@ const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const dns = require('dns').promises;
 const net = require('net');
 
@@ -2038,9 +2039,16 @@ function log(msg) {
   console.log(`[${new Date().toLocaleTimeString()}] ${msg}`);
 }
 
+// Compressed if it's worth it and the client can read that: a phone gets it over this PC's upload.
 function json(res, status, obj) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(obj));
+  const head = { 'Content-Type': 'application/json; charset=utf-8' };
+  const text = JSON.stringify(obj);
+  if (text.length < 1500 || !/\bgzip\b/.test(res.req.headers['accept-encoding'] || '')) {
+    res.writeHead(status, head);
+    return res.end(text);
+  }
+  res.writeHead(status, { ...head, 'Content-Encoding': 'gzip', Vary: [res.getHeader('Vary'), 'Accept-Encoding'].filter(Boolean).join(', ') });
+  zlib.gzip(text, { level: 5 }, (err, small) => (err ? res.destroy(err) : res.end(small)));
 }
 
 function readJson(req, limit = 4 * 1024 * 1024) {
