@@ -416,7 +416,7 @@ final class PhoneTests: Base {
         tap(el("newCodepad"), "Codepad"); see(words("It works in projects you made"), "what a guest can do"); see(label("There is no project yet"), "no projects of others"); pause(1); snap("a7 a guest's Codepad")
         tap(el("start"), "New project"); fill("projectName", mia + " App"); tap(el("create"), "Create"); pause(1.5)
         tap(el("start"), "Start"); see(label("Codepad on"), "the session"); say("Something short"); see(words("Nothing to change here"), "the answer", 60); idle(); snap("a8 a guest's session")
-        tap(el("settings"), "settings"); see(el("copy-myLink"), "their sign-in link"); XCTAssertFalse(el("url").exists, "no address or token to look after"); XCTAssertFalse(el("copy-inviteLink").exists, "no invite link"); pause(); snap("a9 a guest's settings")
+        tap(el("settings"), "settings"); see(el("copy-myLink"), "their sign-in link"); XCTAssertFalse(el("url").exists, "no address or token to look after"); XCTAssertFalse(el("copy-inviteLink").exists, "no invite link"); XCTAssertFalse(label("Secondary model").exists, "the second model isn't theirs to load"); pause(); snap("a9 a guest's settings")
         // It says so for only 1.6 s, which a slow Mac can miss.
         var copied = false
         for _ in 0..<4 where !copied { tap(el("copy-myLink"), "Copy"); copied = label("Copied").waitForExistence(timeout: 1.5) }
