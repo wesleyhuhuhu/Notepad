@@ -57,7 +57,8 @@ class Base: XCTestCase {
     func reach(_ q: XCUIElementQuery, _ what: String) -> XCUIElement? {
         for _ in 0..<20 {
             let bottom = el("input").frame.minY - 75, all = q.allElementsBoundByIndex
-            if let e = all.first(where: { let y = still($0)?.midY ?? 0; return y > 170 && y < bottom }) { return e }
+            func fits(_ f: CGRect?) -> Bool { f.map { $0.midY > 170 && $0.midY < bottom } ?? false }
+            if let e = all.first(where: { $0.exists && fits($0.frame) && fits(still($0)) }) { return e } // waits only for what's on the screen
             let below = all.first.map { $0.exists && $0.frame.midY >= bottom } ?? false
             let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)), b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
             (below ? b : a).press(forDuration: 0.05, thenDragTo: below ? a : b, withVelocity: .slow, thenHoldForDuration: 0.1)
@@ -327,13 +328,18 @@ final class PhoneTests: Base {
         tap(el("chats"), "chats"); bring(el("chat-Huge session"), "Huge session"); film("huge")
         let t = Date(); el("chat-Huge session").tap(); see(words("The huge session ends here"), "the end of the session", 60)
         print("HUGE opened after \(String(format: "%.1f", Date().timeIntervalSince(t))) s"); pause(1); snap("h1 huge session"); XCTAssertFalse(el("latest").exists, "opens at its end")
-        tap(el("thinking"), "Thinking"); pause(1.5); snap("h2 its thinking"); XCTAssertFalse(label("Loading…").exists, "the thinking is there")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Thinking (12)'")).firstMatch.exists, "all its parts are counted")
-        tap(el("thinking"), "Thinking"); pause(1)
+        // Older replies above the screen have such a button too.
+        let thinking = app.buttons.matching(identifier: "thinking")
+        guard let open = shown(thinking) else { snap("no thinking"); return XCTFail("no Thinking on the screen") }
+        XCTAssertTrue(open.label.contains("Thinking (12)"), "all its parts are counted: \(open.label)")
+        open.tap(); see(el("longText"), "its thinking"); pause(1.5); snap("h2 its thinking")
+        let thoughts = el("longText").value as? String ?? ""; XCTAssertTrue(thoughts.count > 3000 && !thoughts.contains("Loading…"), "the thinking is there: \(thoughts.prefix(40))")
+        guard let close = shown(thinking) else { snap("no thinking"); return XCTFail("the button left the screen") }
+        close.tap(); pause(1); XCTAssertFalse(el("longText").exists, "it closes again")
         guard let s = reach(app.buttons.matching(identifier: "step"), "a step") else { return }
         s.tap(); see(el("longText"), "the step's output"); pause(1.5); snap("h3 a step's output")
         let out = el("longText").value as? String ?? ""; XCTAssertTrue(out.hasPrefix("Output of 160.") && out.hasSuffix("END"), "all of its output: \(out.prefix(40))")
-        for _ in 0..<6 { app.swipeDown(velocity: .fast) }; pause(1); snap("h4 further up")
+        for _ in 0..<6 { app.swipeDown(velocity: .fast) }; pause(1); snap("h4 further up"); XCTAssertTrue(el("latest").exists, "it scrolls up through the older part")
     }
     // Both buttons also work while the page is still moving from a swipe. "stops" counts the moving pages
     // they stopped, so a tap that came too late doesn't count as a pass.
