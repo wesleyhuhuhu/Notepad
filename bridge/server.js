@@ -1581,7 +1581,7 @@ function contextOverflow(status, text) {
 
 async function handleAnthropic(req, res, route) {
   const body = await readJson(req, 64 * 1024 * 1024);
-  const known = (await listModels().catch(() => [])).map((m) => m.id);
+  const known = (await listModels(req.user).catch(() => [])).map((m) => m.id);
   let model = known.includes(body.model) ? body.model : await resolveModel(null);
   body.messages = foldSystemMessages(body.messages);
   // A website session names the model it was started on. In a terminal it's the user's own choice.
@@ -1739,7 +1739,7 @@ async function handleAnthropic(req, res, route) {
 const NOTE_MODEL = 'note';
 // "note-lite" picks the second model (the smaller one on the other GPU), when there is one.
 const NOTE_LITE = 'note-lite';
-const noteModels = () => [NOTE_MODEL, ...(second.enabled ? [NOTE_LITE] : [])];
+const noteModels = (who) => [NOTE_MODEL, ...(second.enabled && maySecond(who) ? [NOTE_LITE] : [])];
 
 // The model's chat template only allows a system message at the start: keep the leading ones
 // there and fold later ones into the neighbouring user turn (as for Claude Code).
@@ -1755,7 +1755,7 @@ function foldOpenAiSystem(messages) {
 
 async function handleNoteChat(req, res) {
   const body = await readJson(req, 64 * 1024 * 1024);
-  const alias = body.model === NOTE_LITE && second.enabled ? NOTE_LITE : NOTE_MODEL;
+  const alias = noteModels(req.user).includes(body.model) ? body.model : NOTE_MODEL;
   const model = alias === NOTE_LITE ? second.id : await resolveModel(null);
   body.model = model;
   body.messages = foldOpenAiSystem(body.messages);
@@ -1922,7 +1922,7 @@ function summarizeArgs(args) {
 }
 
 async function handleStatus(res, user) {
-  const models = await listModels();
+  const models = await listModels(user);
   const modelServer = { reachable: models.length > 0, models };
   json(res, 200, {
     ok: true,
@@ -1937,7 +1937,7 @@ async function handleStatus(res, user) {
     webSearch: webSearchReady(),
     projectsRoot: cfg.projectsRootAbs || null,
     globalClaudeMd: people.limited(user) ? null : cfg.claudeMdAbs,
-    secondModel: await second.status(),
+    secondModel: maySecond(user) ? await second.status() : null,
     basalt: await basalt.status(),
     loading: loadingModel || undefined,
     // Who is signed in; an admin also gets everyone, to look at their chats.
@@ -1981,6 +1981,12 @@ async function follow(model, tokens) {
   return !ctx || tokens() <= ctx ? now : model;
 }
 
+// The second model is for people with an access token: someone with just a name can't load it, and as a
+// message to it loads it too, for them it isn't there. By user or by user id.
+const maySecond = (who) => !((typeof who === 'string' ? USERS.find((u) => u.id === who) : who) || {}).guest;
+const NOT_SECOND = 'The second model is only for people with an access token.';
+const modelFor = (who, requested) => (second.has(requested) && !maySecond(who) ? undefined : requested);
+
 // The model a request gets: the one it asks for, or the one in use. Chats and sessions can still name
 // a model that has since been removed or replaced: they carry on with the one in use.
 const retired = new Set();
@@ -2010,11 +2016,11 @@ async function prepareModel(model, onStatus = () => {}, images = false) {
   }
 }
 
-// Basalt's models, then the second model (if there is one).
-async function listModels() {
+// Basalt's models, then the second model (if there is one, and `who` may use it).
+async function listModels(who) {
   // maxContext: the context a model has, or had when it was last loaded (the website compares it
   // with the conversation's size before switching).
-  return [...(await basalt.models()), ...(await second.models())].map((m) => ({ ...m, maxContext: rememberContext(m.id, m.context) || contexts[m.id] || m.maxContext || null }));
+  return [...(await basalt.models()), ...(maySecond(who) ? await second.models() : [])].map((m) => ({ ...m, maxContext: rememberContext(m.id, m.context) || contexts[m.id] || m.maxContext || null }));
 }
 
 function friendlyError(e) {
@@ -2158,6 +2164,7 @@ const chats = require('./chats')({
     return { id, loaded: !!id && (await isLoaded(id)), parallel: basalt.parallel(id) };
   },
   laneOf: (model) => (second.has(model) ? 'second' : 'main'),
+  modelFor,
   people,
 });
 // Computers that run Claude Code sessions for the website (bridge/hosts.js, host/claude-remote.mjs).
@@ -2178,7 +2185,7 @@ async function ensureProjectMd(name) {
 }
 const hosts = require('./hosts')({
   log, httpError, readJson, json, openEventStream, chats, projectForFolder, ensureProjectMd, getProjectDir, people, readMd, mdTarget,
-  listModels, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), useModel, ownGpu: (model) => second.has(model),
+  listModels, modelFor, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), useModel, ownGpu: (model) => second.has(model),
 });
 
 const server = http.createServer(async (req, res) => {
@@ -2232,8 +2239,10 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, await useModel((await readJson(req)).model));
       // The second model (bridge/second-model.js): its state, and loading / unloading it.
       case 'GET /api/second-model':
+        if (!maySecond(req.user)) return json(res, 403, { error: NOT_SECOND });
         return json(res, 200, (await second.status()) || { error: 'No second model is set up.' });
       case 'POST /api/second-model': {
+        if (!maySecond(req.user)) return json(res, 403, { error: NOT_SECOND });
         if (!second.enabled) return json(res, 404, { error: 'No second model is set up in bridge/config.json.' });
         const body = await readJson(req);
         if (body.idleMinutes !== undefined) {
@@ -2252,7 +2261,7 @@ const server = http.createServer(async (req, res) => {
       case 'POST /v1/messages/count_tokens':
         return await handleAnthropic(req, res, url.pathname.replace(/\/+$/, ''));
       case 'GET /v1/models':
-        return json(res, 200, { data: (await listModels()).map((m) => ({ type: 'model', id: m.id, display_name: m.id })), has_more: false });
+        return json(res, 200, { data: (await listModels(req.user)).map((m) => ({ type: 'model', id: m.id, display_name: m.id })), has_more: false });
       // Note, the terminal agent (OpenAI format; the model is always called "note").
       case 'POST /note/v1/chat/completions':
         return await handleNoteChat(req, res);
@@ -2261,7 +2270,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {
           object: 'list',
           data: await Promise.all(
-            noteModels().map(async (id) => ({
+            noteModels(req.user).map(async (id) => ({
               id,
               object: 'model',
               created: 0,
@@ -2272,7 +2281,7 @@ const server = http.createServer(async (req, res) => {
         });
       case 'GET /api/claude-code': {
         // What the launcher scripts need: the model to use and its context size, as KEY=VALUE lines.
-        const model = await resolveModel(url.searchParams.get('model'));
+        const model = await resolveModel(modelFor(req.user, url.searchParams.get('model')));
         let ctx = (await loadedContext(model)) || 0;
         if (!ctx && model && url.searchParams.get('load') === '1') {
           // Not in memory: load it to learn its context.

@@ -460,6 +460,7 @@ The RTX 5070 Ti runs the main models in Basalt; the RX 6800 XT (which drives the
   - **Unloaded by you:** it stays off, also through bridge restarts and reboots, until you load it. Messages to it get "unloaded, load it…" instead of an answer.
   - **Unloaded after being unused:** the next message to it loads it again, then answers.
   - The choice is saved in `bridge\second-model-state.json`. The bridge never unloads it in the middle of a reply.
+- **Who:** you and the people in `users` in `bridge\config.json`. Someone who signs in with just a name can't load or unload it, doesn't see it in Settings or the model menu, and a request of theirs that names it anyway is answered by the model in use. They can still switch the main model.
 - **Using it:**
   - **Website:** pick `qwen3.8-9b-heretic` in **Model**. Chats on the two models run at the same time; chats on the same model take turns.
   - **Note:** `note setup` (version 0.28.5 or newer) adds a second model, **Lite**; switch with `/model`. Note calls it `note-lite` and never sees the real name.
