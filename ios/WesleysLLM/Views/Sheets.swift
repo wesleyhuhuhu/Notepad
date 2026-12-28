@@ -151,12 +151,15 @@ struct SettingsSheet: View {
         }
     }
     private func sleep(_ s: SleepState) -> some View {
-        let hint = !s.ready ? "The device that wakes the PC can't be reached\(s.problem.map { " (\($0))" } ?? ""), so the PC stays awake."
+        let hint = !s.ready ? "The Pico that wakes the PC isn't ready\(s.problem.map { " (\($0))" } ?? ""), so the PC stays awake."
             : !s.proven ? "Try it once first, while you're at home: press Sleep now, then open this app again. If that wakes the PC, you can choose a time here."
             : "It wakes up when someone opens the website or app, or sends a message. It stays awake during replies, games, videos and downloads, and while someone uses it."
         return Labeled(label: "Let the PC sleep", hint: hint) {
             Dropdown(choices: s.times.map { Choice(id: String($0), title: Self.after($0)) }, value: String(s.minutes), name: "Let the PC sleep", disabled: !s.proven) { v in setSleep(["minutes": Int(v) ?? 0]) }
             Button("Sleep now") { Haptic.tap(); setSleep(["now": true]) }.buttonStyle(Plain()).disabled(!s.ready).accessibilityIdentifier("sleepNow")
+        }
+        .task(id: s.ready) { // it may just be connecting
+            while !s.ready, (try? await Task.sleep(for: .seconds(3))) != nil { await store.refreshStatus() }
         }
     }
     private static func after(_ n: Int) -> String { n == 0 ? "Never by itself" : n < 60 ? "After \(n) min unused" : n == 60 ? "After 1 hour unused" : "After \(n / 60) hours unused" }

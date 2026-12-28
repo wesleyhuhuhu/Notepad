@@ -114,7 +114,7 @@ enum Phase: String { case idle, read, think, write, wait }
     @ObservationIgnored private var loadingAgain: Task<Void, Never>?
     @ObservationIgnored private var lookAgain: Task<Void, Never>? // while the PC can't be reached
     @ObservationIgnored private var tries = 0
-    var asleep = false // the PC sleeps, says the device that wakes it (Waker.swift)
+    var asleep = false // the PC sleeps, says the note its Pico left (Waker.swift)
     @ObservationIgnored var waking: Task<Bool, Never>?
     @ObservationIgnored private var statusTurn = 0
     @ObservationIgnored private var plainSwitch: (chat: String, from: String, to: String)?
