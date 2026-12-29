@@ -1,9 +1,10 @@
 'use strict';
 // Puts the PC to sleep when nobody needs it. A Raspberry Pi Pico in one of its USB ports (wake/main.py)
-// wakes it again when someone opens the website or app, or sends a message: they leave a note on
-// ntfy.sh, under a name this bridge made up, and the Pico picks it up.
+// wakes it again when someone opens the website or app, or sends a message: they leave a note in a
+// mailbox (a Supabase project with wake/mailbox.sql), under a name this bridge made up, and the Pico
+// finds it there.
 //
-//   "sleep": { "pico": true, "door": "" }     door: see DEFAULT_WAKER in docs/index.html
+//   "sleep": { "url": "https://....supabase.co", "key": "sb_publishable_..." }
 //
 // How long it has to be unused is set in Settings on the website ("Never" until someone picks a time),
 // and only once a wake-up has worked: "Sleep now" there, then open the website on a phone.
@@ -12,7 +13,7 @@
 //   - no reply, Codepad task or model load is going (a session that waits for an answer may wait asleep)
 //   - nobody used the website, the app or the model API for that long, nor the keyboard or mouse
 //   - no other program keeps the PC awake (a video, a download), and no game runs
-//   - the Pico answered within the last few minutes, and is connected to ntfy.sh
+//   - the Pico answered within the last few minutes, and reaches the mailbox
 // The models are unloaded first: a sleeping PC keeps its RAM, but maybe not what's on a graphics card.
 
 const fs = require('fs');
@@ -25,8 +26,8 @@ const NONE = { enabled: false, touch() {}, status: () => undefined, wake: () => 
 
 module.exports = function sleepy(cfg, log, d) {
   const c = cfg.sleep || {};
-  if (!c.pico) return NONE;
-  const server = String(c.server || 'https://ntfy.sh').replace(/\/+$/, '');
+  const url = String(c.url || '').replace(/\/+$/, '');
+  if (!url || !c.key) return NONE;
   const STATE_FILE = d.stateFile || path.join(__dirname, 'sleep-state.json');
   const every = Number(c.checkMs) || 30000;
   const AFTER_WAKE = Number(c.afterWakeMs) || 5 * 60000; // woken and not used: back to sleep after this
@@ -35,9 +36,9 @@ module.exports = function sleepy(cfg, log, d) {
   let state = { minutes: 0, proven: false, key: '' };
   try { state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }; } catch {}
   const save = () => fs.writeFileSync(STATE_FILE, JSON.stringify(state));
-  // The name of the notes. Whoever has it can wake the PC and see whether it's asleep, nothing else.
+  // The name in the mailbox. Whoever has it can wake the PC and see whether it's asleep, nothing else.
   if (!state.key) { state.key = crypto.randomBytes(18).toString('base64url'); save(); }
-  const topic = 'pc-' + state.key;
+  const box = { url, key: c.key, name: 'pc-' + state.key };
 
   let last = Date.now(); // when someone last used it
   let uses = 0;
@@ -108,16 +109,25 @@ module.exports = function sleepy(cfg, log, d) {
     const mine = cards();
     if (!mine.macs.length) { delete mine.macs; delete mine.nets; } // not on the network yet: it knows from before
     try {
-      const j = await power('pico ' + JSON.stringify({ say: 'hello', asleep: now === 'asleep', topic, door: String(c.door || ''), ...mine }));
+      const j = await power('pico ' + JSON.stringify({ say: 'hello', asleep: now === 'asleep', box, ...mine }));
       if (j.error) throw new Error(j.error);
+      // It says so once, to whichever part of this program asks first after waking.
+      if (j.woke && !state.proven) {
+        state.proven = true;
+        save();
+        log('Sleep: waking this PC from the website works. Automatic sleep can be turned on in Settings.');
+      }
       // It answers over the cable as soon as the PC is up. Its own connection may come later.
-      if (!j.online) throw Object.assign(new Error(j.wifi ? "it can't reach ntfy.sh" : "it isn't on the Wi-Fi"), { answer: j });
+      if (!j.online) throw Object.assign(new Error(!j.wifi ? "it isn't on the Wi-Fi" : j.why === 'unknown name' ? "its mailbox doesn't know this PC" : "it can't reach its mailbox"), { answer: j });
       if (!picoAt) log(`Sleep: the Pico is ready${j.key ? '' : ', but only over the network: it has no keyboard part'}`);
       picoAt = Date.now();
       problem = '';
       return j;
     } catch (e) {
-      if (problem !== e.message) log(`Sleep: the Pico isn't ready (${e.message}), so the PC stays awake`);
+      if (problem !== e.message) {
+        log(`Sleep: the Pico isn't ready (${e.message}), so the PC stays awake`);
+        if (e.answer && e.answer.why === 'unknown name') log(`Sleep: add this to pc.names there (wake/mailbox.sql): ${crypto.createHash('sha256').update(box.name).digest('hex')}`);
+      }
       problem = e.message;
       picoAt = 0;
       return e.answer || null;
@@ -184,15 +194,7 @@ module.exports = function sleepy(cfg, log, d) {
     if (used) load();
     // The USB port takes a moment to come back.
     for (let i = 0; i < 40; i++) {
-      const j = await tell('awake');
-      if (j) {
-        if (j.woke && !state.proven) {
-          state.proven = true;
-          save();
-          log('Sleep: waking this PC from the website works. Automatic sleep can be turned on in Settings.');
-        }
-        return;
-      }
+      if (await tell('awake')) return;
       await pause(d.retryMs || 3000);
     }
   }
@@ -229,7 +231,7 @@ module.exports = function sleepy(cfg, log, d) {
       if (!going) load();
     },
     // For devices that signed in here: how to wake the PC when it doesn't answer.
-    wake: () => ({ server, topic }),
+    wake: () => box,
     status: () => ({ minutes: state.minutes, times: TIMES, proven: state.proven, ready: Date.now() - picoAt < 5 * 60000, problem: problem || undefined }),
     // "Sleep now". Resolves with why not, or '' if it is about to.
     async now() {

@@ -487,27 +487,31 @@ The RTX 5070 Ti runs the main models in Basalt; the RX 6800 XT (which drives the
 
 ## Sleep when unused, wake on a message
 
-The PC can sleep when nobody needs it and wake when someone opens the website or app, or sends a message. A sleeping PC can't receive anything itself, so a Raspberry Pi Pico W or Pico 2 W in one of its USB ports does: the website leaves the word "wake" on [ntfy.sh](https://ntfy.sh) (a free message service, no account) under a long random name, and the Pico picks it up and wakes the PC, like a keyboard does and with a "magic packet" over the home network.
+The PC can sleep when nobody needs it and wake when someone opens the website or app, or sends a message. A sleeping PC can't receive anything itself, so a Raspberry Pi Pico W or Pico 2 W in one of its USB ports does: the website leaves a note in a small mailbox on the internet (a free [Supabase](https://supabase.com) project), and the Pico, which looks there every 3 seconds while the PC sleeps, wakes it, like a keyboard does and with a "magic packet" over the home network.
 
 - `wake/main.py`: the program on the Pico (MicroPython). `wake/setup.ps1` puts it there.
+- `wake/mailbox.sql`: the mailbox.
 - `bridge/sleep.js` and `bridge/power.ps1`: decide when the PC sleeps, put it to sleep, and talk to the Pico over the cable. No Windows setting is changed.
 
 **Setting it up**
-1. `powershell -ExecutionPolicy Bypass -File wake\setup.ps1`, and do what it says. It asks for your Wi-Fi name and password (2.4 GHz); they go to the Pico over the cable and nowhere else. Leave the Pico plugged in.
-2. In `bridge/config.json`: `"sleep": { "pico": true }`, then restart the bridge.
-3. At home, open Settings on the website, press **Sleep now**, and open the website on your phone. Only after that has woken the PC once can you choose a time there ("After 30 min unused").
+1. Make a Supabase project (the free plan is enough) and run `wake/mailbox.sql` in its SQL editor.
+2. `powershell -ExecutionPolicy Bypass -File wake\setup.ps1`, and do what it says. It asks for your Wi-Fi name and password (2.4 GHz); they go to the Pico over the cable and nowhere else. Leave the Pico plugged in.
+3. In `bridge/config.json`: `"sleep": { "url": "https://....supabase.co", "key": "sb_publishable_..." }` (the project's URL and publishable key), then restart the bridge. Its log shows a line to add to `pc.names`: the SHA-256 of this PC's secret name. Add it in the SQL editor: `insert into pc.names (hash, per_hour) values ('...', 60);`
+4. At home, open Settings on the website, press **Sleep now**, and open the website on your phone. Only after that has woken the PC once can you choose a time there ("After 30 min unused").
 
-**When it sleeps:** nobody used the website, the app, the model API, the keyboard or the mouse for that long; no reply, Codepad task or model load is going; no game runs; no other program keeps the PC awake (a video, a download, Claude while it works); and the Pico answered within the last 5 minutes and is connected. Without the Pico the PC stays awake.
+**When it sleeps:** nobody used the website, the app, the model API, the keyboard or the mouse for that long; no reply, Codepad task or model load is going; no game runs; no other program keeps the PC awake (a video, a download, Claude while it works); and the Pico answered within the last 5 minutes and reaches the mailbox. Without the Pico the PC stays awake.
 
 **What wakes it:** opening the page or app, sending, opening a chat, starting to type, signing in. A page that is just left open doesn't.
 
-**What ntfy.sh gets to see:** the words "wake", "asleep" and "awake", the random name, and the internet address they come from. No chats, no tokens. Whoever knows the name could wake the PC and see whether it's asleep, nothing else. To change it, delete `bridge/sleep-state.json` and restart the bridge.
+**What the mailbox holds:** whether the PC is asleep, how many notes there were and when the last one came, and the SHA-256 of the PC's secret name. No chats, no tokens. Whoever knows the name could wake the PC (at most 60 times an hour) and see whether it's asleep, nothing else. To change it, delete `bridge/sleep-state.json`, restart the bridge and add the new line from its log.
 
 **Good to know**
 - The models are unloaded before it sleeps, because what's on a graphics card may not outlast it. After waking, the one in use loads again as soon as someone uses the PC.
 - Woken by something else (Windows' own maintenance, for example), it goes back to sleep after 5 minutes.
 - The PC has to be sleeping, not shut down: the bridge starts after you sign in to Windows.
-- For people who sign in for the first time while it's asleep: make up a name, put it in `"door"` in `bridge/config.json` and in `DEFAULT_WAKER` in `docs/index.html`. The Pico follows it 4 times an hour, because everyone can read it there.
+- For people who sign in for the first time while it's asleep: make up a second name, add its SHA-256 with `per_hour` 4 and `trusted` false, and put the name in `DEFAULT_WAKER` in `docs/index.html`. Everyone can read it there, so it can only wake the PC, and only 4 times an hour.
+- Supabase pauses free projects after a week without activity. The Pico looks in at least every 20 seconds, which should count. If it's paused anyway, the PC simply stays awake, and Settings says the Pico isn't ready.
+- Why not ntfy.sh: it [takes no notes from websites](https://blog.ntfy.sh/2026/12/16/abuse-cross-site-publishing/) since December 2026.
 - The Pico's light: steady means ready, blinking means no connection.
 - Other remote access to the PC doesn't work while it sleeps either.
 

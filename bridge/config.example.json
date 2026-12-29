@@ -72,7 +72,7 @@
     "port": 8090
   },
   "gaming": { "processes": ["cs2.exe"], "backAfterMinutes": 10 },
-  "sleep": { "pico": false, "door": "" },
+  "sleep": { "url": "", "key": "" },
   "ownerName": "",
   "users": [
     { "name": "Partner", "token": "", "admin": false }

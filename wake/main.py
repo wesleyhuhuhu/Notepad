@@ -1,14 +1,15 @@
 # Wakes the PC. Runs on a Raspberry Pi Pico W or Pico 2 W (MicroPython) that stays in one of the PC's
 # USB ports, and is put there by setup.ps1.
 #
-# A sleeping PC can't receive anything, so the website and the app leave a note on ntfy.sh, under a
-# name only they know. This picks it up and wakes the PC two ways: over the USB cable, like a keyboard,
-# and with a "magic packet" over the home network. It also leaves word whether the PC is asleep.
+# A sleeping PC can't receive anything, so the website and the app leave a note in a mailbox on the
+# internet (mailbox.sql), under a name only they know. This looks there every few seconds while the PC
+# sleeps, and wakes it two ways: over the USB cable, like a keyboard, and with a "magic packet" over the
+# home network. It also leaves word there whether the PC is asleep.
 # The bridge (bridge/sleep.js) talks to it over the same cable, one line of JSON each way:
-#   {"say": "hello", "asleep": false, "topic": "...", "door": "...", "macs": [...], "nets": [...]}
+#   {"say": "hello", "asleep": false, "box": {"url": "...", "key": "...", "name": "..."}, "macs": [...], "nets": [...]}
 #   {"say": "wifi", "ssid": "...", "password": "..."}   from setup.ps1
 #   {"say": "look"}                                     how it is doing
-# It never sees chats, messages or access tokens. The certificate of ntfy.sh isn't checked: whoever
+# It never sees chats, messages or access tokens. The mailbox's certificate isn't checked: whoever
 # could pretend to be it could wake the PC, and nothing else.
 import asyncio
 import gc
@@ -24,24 +25,25 @@ import network
 FILE = "wake.json"
 SILENT = 150         # seconds without the bridge's hello, after which the PC counts as asleep
 TRY_FOR = 120        # seconds to keep trying to wake it
-AGAIN = 5 * 3600     # ntfy.sh forgets after 12 hours, so "asleep" is said again
-MOST = {"topic": 60, "door": 4}  # wake-ups an hour: from signed-in devices, from the sign-in page
+LOOK = 3, 20         # seconds between looks into the mailbox: while the PC sleeps, while it's awake
+OLD = 120            # seconds after which a note doesn't count any more
 
-keep = {"ssid": "", "password": "", "topic": "", "door": "", "macs": [], "nets": [], "server": "ntfy.sh", "port": 443, "tls": True}
+keep = {"ssid": "", "password": "", "box": {}, "macs": [], "nets": []}
 wlan = network.WLAN(network.STA_IF)
 led = machine.Pin("LED", machine.Pin.OUT)
 key = False          # the PC sees a keyboard that may wake it
-online = False       # listening on ntfy.sh
+online = False       # the mailbox can be reached
+reached = 0          # when it last could
+trouble = ""         # why not
 asleep = None        # None until the bridge said hello
 heard = 0            # its last hello
-told = None          # what was last left there about the PC (asleep: True or False), and when
-said = 0
+told = None          # what was last said there about the PC (asleep: True or False)
 asked = 0            # when that was last tried
 tried = 0            # when the keyboard part was last fetched
 signalled = False    # a wake-up was asked for since the PC fell asleep
 waking = None
-notes = {"topic": [], "door": []}
-changed = False      # connect again: other Wi-Fi or names
+link = None          # the open connection to the mailbox: its address, reader, writer
+turn = asyncio.Lock()
 alive = 0
 
 
@@ -56,7 +58,7 @@ def since(t):
 def load():
     try:
         with open(FILE) as f:
-            keep.update(json.load(f))
+            keep.update({k: v for k, v in json.load(f).items() if k in keep})
     except (OSError, ValueError):
         pass
 
@@ -140,106 +142,138 @@ async def wake():
         waking = None
 
 
-def note(which):
+def note():
     global signalled, waking
-    if waking:
-        return
-    notes[which] = [t for t in notes[which] if since(t) < 3600]
-    if len(notes[which]) >= MOST[which]:
-        return
-    notes[which].append(now())
     if asleep is not False:
         signalled = True
-    waking = asyncio.create_task(wake())
+    if not waking:
+        waking = asyncio.create_task(wake())
 
 
-# ----------------------------------------------------------------- ntfy.sh --
-async def shut(w):
-    try:
-        w.close()
-        await asyncio.wait_for(w.wait_closed(), 5)  # MicroPython closes it here
-    except Exception:
-        pass
-    gc.collect()
+# ------------------------------------------------------------- the mailbox --
+async def hang_up():
+    global link
+    old, link = link, None
+    if old:
+        try:
+            old[2].close()
+            await asyncio.wait_for(old[2].wait_closed(), 5)  # MicroPython closes it here
+        except Exception:
+            pass
+        gc.collect()
 
 
-async def call(method, path, body=""):
-    tls = None
-    if keep["tls"]:
+async def connect(url):
+    global link
+    tls, port = None, 80
+    kind, host = url.split("://")
+    if kind == "https":
         import ssl
 
+        port = 443
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         if hasattr(tls, "check_hostname"):
             tls.check_hostname = False
         tls.verify_mode = ssl.CERT_NONE
-    r, w = await asyncio.wait_for(asyncio.open_connection(keep["server"], keep["port"], ssl=tls), 15)
-    try:
-        w.write(("%s %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: wake\r\nContent-Length: %d\r\n\r\n%s" % (method, path, keep["server"], len(body), body)).encode())
-        await asyncio.wait_for(w.drain(), 15)
-        line = await asyncio.wait_for(r.readline(), 15)
-        if b" 200" not in line:
-            raise OSError("refused")
-        while (await asyncio.wait_for(r.readline(), 15)).strip():
-            pass
-        return r, w
-    except (Exception, asyncio.CancelledError):
-        await shut(w)
-        raise
+    if ":" in host:
+        host, port = host.split(":")
+    r, w = await asyncio.wait_for(asyncio.open_connection(host, int(port), ssl=tls), 15)
+    link = url, r, w
+
+
+async def exchange(what, more):
+    url, r, w = link
+    box = keep["box"]
+    body = json.dumps(dict(more, name=box["name"]))
+    head = "POST /rest/v1/rpc/%s HTTP/1.1\r\nHost: %s\r\napikey: %s\r\nUser-Agent: wake\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n"
+    w.write((head % (what, url.split("://")[1], box["key"], len(body)) + body).encode())
+    await asyncio.wait_for(w.drain(), 10)
+    status = int((await asyncio.wait_for(r.readline(), 10)).split()[1])
+    size, parts = 0, False
+    while True:
+        h = (await asyncio.wait_for(r.readline(), 10)).decode().strip().lower()
+        if not h:
+            break
+        if h.startswith("content-length:"):
+            size = int(h.split(":")[1])
+        elif h.startswith("transfer-encoding:"):
+            parts = "chunked" in h
+    data = b""
+    if parts:
+        while True:
+            size = int((await asyncio.wait_for(r.readline(), 10)).decode().split(";")[0].strip(), 16)
+            piece = await asyncio.wait_for(r.readexactly(size + 2), 10)
+            if not size:
+                break
+            data += piece[:-2]
+    elif size:
+        data = await asyncio.wait_for(r.readexactly(size), 10)
+    return status, data
+
+
+async def ask(what, **more):
+    # The connection stays open between questions: a new one takes about a second.
+    global online, reached, trouble
+    async with turn:
+        while True:
+            if link and link[0] != keep["box"]["url"]:
+                await hang_up()
+            fresh = not link
+            try:
+                if fresh:
+                    await connect(keep["box"]["url"])
+                status, data = await exchange(what, more)
+                break
+            except (Exception, asyncio.CancelledError) as e:
+                await hang_up()
+                if fresh or isinstance(e, asyncio.CancelledError):
+                    trouble = "no answer"
+                    raise
+                # It was only closed meanwhile: once more, with a new one.
+        if status != 200:
+            await hang_up()
+            online = False
+            trouble = "unknown name" if status == 404 else "error %d" % status
+            raise OSError(status)
+        online, reached, trouble = True, now(), ""
+        return json.loads(data)
 
 
 async def leave_word():
     # True once it is known there whether the PC sleeps.
-    global said, told, asked
+    global told, asked
     word, asked = asleep, now()
     try:
-        r, w = await call("POST", "/%s-s" % keep["topic"], "asleep" if word else "awake")
-        await shut(w)
-        said, told = now(), word
+        await ask("pc_say", asleep=word)
+        told = word
         return True
     except Exception:
         return False
 
 
-async def listen():
-    global online, changed
-    last, last_id, failed = 0, "", 0
+async def watch():
+    global online
+    seen, failed = None, 0
     while True:
-        w = None
-        failed += 1
         try:
             await wifi()
             if not key:
                 fetch_keyboard()
-            names = [n for n in (keep["topic"], keep["door"]) if n]
-            if not names:
-                await asyncio.sleep(1)
-                continue
-            changed = False
-            r, w = await call("GET", "/%s/json%s" % (",".join(names), "?since=%d" % last if last else ""))
-            opened = 0
-            while not changed:
-                line = await asyncio.wait_for(r.readline(), 100)  # it says something every 45 seconds
-                if not line:
-                    break
-                try:
-                    j = json.loads(line)
-                except ValueError:
-                    continue
-                online, failed = True, 0
-                last = max(last, j.get("time", 0))
-                if j.get("event") == "open":
-                    opened = last
-                # Notes from while it was away count too, but not old ones.
-                elif j.get("event") == "message" and j.get("id") != last_id:
-                    last_id = j.get("id")
-                    if j.get("message") == "wake" and j["time"] > opened - 120:
-                        note("topic" if j.get("topic") == keep["topic"] else "door")
+            if keep["box"]:
+                j = await ask("pc_look")
+                failed = 0
+                # A note from while it was away counts too, but not an old one.
+                if j["note"] != seen and j["age"] is not None and j["age"] < OLD:
+                    note()
+                seen = j["note"]
         except Exception:
-            pass
-        online = False
-        if w:
-            await shut(w)
-        await asyncio.sleep(0.2 if changed else min(60, 5 + 5 * failed))
+            failed += 1
+            if since(reached) > 45:
+                online = False
+        waited = 0
+        while waited < (min(60, 5 * failed) if failed else LOOK[0] if asleep or not keep["box"] else LOOK[1]):
+            await asyncio.sleep(1)
+            waited += 1
 
 
 async def wifi():
@@ -264,17 +298,17 @@ async def wifi():
 
 # --------------------------------------------------------------- the cable --
 async def answer(j):
-    global asleep, heard, signalled, changed
-    out = {"wake": 1, "ok": True, "wifi": wlan.isconnected(), "key": key, "online": online}
+    global asleep, heard, signalled, told
+    out = {"wake": 1, "ok": True, "wifi": wlan.isconnected(), "key": key}
     if j.get("say") == "wifi":
         keep["ssid"], keep["password"] = str(j.get("ssid", "")), str(j.get("password", ""))
         save()
         wlan.disconnect()
-        changed = True
     elif j.get("say") == "hello":
-        new = {k: j[k] for k in ("topic", "door", "macs", "nets") if k in j}
+        new = {k: j[k] for k in ("box", "macs", "nets") if k in j}
         if any(keep[k] != v for k, v in new.items()):
-            changed = changed or any(keep[k] != new.get(k, keep[k]) for k in ("topic", "door"))
+            if keep["box"] != new.get("box", keep["box"]):
+                told = None
             keep.update(new)
             save()
         asleep, heard = bool(j.get("asleep")), now()
@@ -286,7 +320,9 @@ async def answer(j):
                 known = await asyncio.wait_for(leave_word(), 12)  # the bridge waits 16 seconds
             except asyncio.TimeoutError:
                 known = False
-            out["online"] = known and online
+            out["online"] = known
+    out.setdefault("online", online)
+    out["why"] = trouble
     return out
 
 
@@ -320,7 +356,7 @@ async def tick():
         # The PC went to sleep by itself or was shut down. A Pico that just started doesn't know either.
         if not asleep and since(heard) > SILENT:
             asleep = True
-        if online and asleep is not None and since(asked) > 20 and (told != asleep or (asleep and since(said) > AGAIN)):
+        if online and asleep is not None and told != asleep and since(asked) > 20:
             await leave_word()
         await asyncio.sleep(1)
 
@@ -335,7 +371,7 @@ async def main():
     load()
     keyboard()
     alive, heard = time.ticks_ms(), now()
-    await asyncio.gather(cable(), tick(), listen())
+    await asyncio.gather(cable(), tick(), watch())
 
 
 def run():

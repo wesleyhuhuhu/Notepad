@@ -1536,9 +1536,9 @@ void main(){
   const DEFAULT_BRIDGE = 'https://wesley.cloudforest-mackarel.ts.net';
   // Addresses that no longer work (the tailnet was renamed) are replaced with the default.
   const OLD_BRIDGES = ['https://wesley.tail67fd7a.ts.net'];
-  // Where a page that never signed in leaves a note to wake that PC: a name on ntfy.sh that the Pico
-  // listens to 4 times an hour ("door" in bridge/config.json). The others got a name from the bridge.
-  const DEFAULT_WAKER = '';
+  // Where a page that never signed in leaves a note to wake that PC: { url, key, name }, with a name that
+  // wake/mailbox.sql allows only a few times an hour. The others got theirs from the bridge.
+  const DEFAULT_WAKER = null;
 
   // One-click setup: index.html#bridge=<url>&token=<token>. The invite link: index.html#invite=<code>
   function consumeHash() {
@@ -1636,7 +1636,7 @@ void main(){
   const GONE = 'Could not reach your PC. Is it on, with the bridge running?';
   // For what someone does here, which wakes a sleeping PC. What the page asks by itself is `quiet`.
   async function apiJson(path, { quiet, ...opts } = {}) {
-    if (!quiet && !(await up())) throw new Error(STILL_ASLEEP);
+    if (!quiet && !(await up())) throw new Error(unsent ? UNSENT : STILL_ASLEEP);
     const r = await api(path, opts).catch((e) => {
       if (e.name !== 'AbortError') lostPC();
       throw e.name === 'AbortError' ? e : new Error(GONE);
@@ -1673,7 +1673,7 @@ void main(){
     asleep = false;
     if (!away) return;
     away = false;
-    if ([GONE, STILL_ASLEEP].includes($('saying').textContent)) tell($('input').value.trim() || pending.length ? 'Your PC is back. Your message hasn\'t been sent yet.' : '', 0, true);
+    if ([GONE, STILL_ASLEEP, UNSENT].includes($('saying').textContent)) tell($('input').value.trim() || pending.length ? 'Your PC is back. Your message hasn\'t been sent yet.' : '', 0, true);
     if (!listAbort) { connect(); return; } // it was never reached since the page opened
     loadProjects();
     watchList();
@@ -1681,26 +1681,30 @@ void main(){
   }
 
   // The PC sleeps when nobody needs it (bridge/sleep.js). A Raspberry Pi Pico in its USB port wakes it when
-  // it finds a note on ntfy.sh, under the name the bridge gave this page. Sending, opening a chat or the
-  // page, or starting to type leaves one.
+  // it finds a note in a mailbox on the internet (wake/mailbox.sql), under the name the bridge gave this
+  // page. Sending, opening a chat or the page, or starting to type leaves one.
   const STILL_ASLEEP = 'The PC is asleep and didn\'t wake up. Try again in a minute.';
+  const UNSENT = 'The PC is asleep, and it couldn\'t be asked to wake up. Try again in a few minutes.';
   let heard = 0; // when the PC last said something
   let asleep = false;
+  let dozing = 0; // when it said it was about to sleep. For a moment it still answers.
   let waking = null;
+  let unsent = false; // the note couldn't be left
   function waker() {
     const w = store.get('waker', null);
-    if (w && w.topic && w.at === base()) return w;
-    return DEFAULT_WAKER && base() === DEFAULT_BRIDGE ? { server: 'https://ntfy.sh', door: DEFAULT_WAKER } : null;
+    if (w && w.name && w.at === base()) return w;
+    return DEFAULT_WAKER && base() === DEFAULT_BRIDGE ? { ...DEFAULT_WAKER, stranger: true } : null;
   }
   const within = (ms) => (AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
   const answers = (ms) => fetch(base() + '/health', within(ms)).then((r) => r.ok, () => false);
+  const mailbox = (w, what, ms) => fetch(`${w.url}/rest/v1/rpc/${what}`, { method: 'POST', headers: { apikey: w.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: w.name }), ...within(ms) })
+    .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
   // The Pico leaves word there whether the PC is asleep. If that can't be read, nobody knows: false.
   async function checkAsleep() {
     const w = waker();
     if (!w) return false;
-    if (!w.topic) return !(await answers(6000)); // never signed in: all it can do is try
-    return fetch(`${w.server}/${w.topic}-s/json?poll=1&since=latest`, within(6000)).then((r) => r.text())
-      .then((t) => JSON.parse(t.trim().split('\n').at(-1) || '{}').message === 'asleep').catch(() => false);
+    if (w.stranger) return !(await answers(6000)); // it may not ask, only try
+    return mailbox(w, 'pc_look', 6000).then((j) => j.asleep === true, () => false);
   }
   const paintAsleep = () => { problem = true; paintChip('', 'PC asleep', 'It wakes up when you send a message or open a conversation. Click to wake it now.'); };
   // Before something is asked of the PC: true once it's awake, or if nothing says it isn't.
@@ -1719,11 +1723,14 @@ void main(){
       sayWaking();
       const end = Date.now() + 120000;
       let told = 0;
+      let misses = 0;
+      unsent = false;
       while (Date.now() < end) {
         if (Date.now() - told > 40000) {
           told = Date.now();
-          fetch(`${w.server}/${w.topic || w.door}`, { method: 'POST', body: 'wake', ...within(8000) }).catch(() => { told -= 35000; });
+          mailbox(w, 'pc_wake', 8000).then((ok) => { misses = ok ? 0 : 3; }, (e) => { misses += /^HTTP/.test(e.message) ? 2 : 1; told -= 39000; }); // refused, or no internet
         }
+        if (misses > 2) { unsent = true; return false; } // no use waiting for a PC that doesn't know
         if (await answers(5000)) { heard = Date.now(); return true; }
         await sleep(1500);
       }
@@ -2091,6 +2098,7 @@ void main(){
       if (r.status === 401) { setStatus('bad', 'Not signed in'); settings.token = ''; showSignIn('That sign-in doesn\'t work anymore. Please sign in again.'); return null; }
       if (!r.ok) return lostPC('Bridge error ' + r.status);
       status = await r.json();
+      if (Date.now() - dozing < 4000) return lostPC();
       store.set('waker', status.wake ? { ...status.wake, at: base() } : null);
       leaveSignIn();
       backAgain();
@@ -2797,7 +2805,7 @@ void main(){
     try {
       if (waker() && (await checkAsleep())) {
         $('siGo').textContent = 'Waking up the PC…';
-        if (!(await wakeUp())) throw new Error(STILL_ASLEEP);
+        if (!(await wakeUp())) throw new Error(unsent ? UNSENT : STILL_ASLEEP);
       }
       const go = (path, opts) => fetch(base() + path, opts).catch(() => { $('siSettings').hidden = false; throw new Error('Can\'t connect right now. Try again in a moment.'); });
       let isNew = false;
@@ -2878,7 +2886,7 @@ void main(){
         await readEvents(r, (ev) => {
           if (ev.type === 'hello' || ev.type === 'hosts') { if (ev.hosts) { hostList = ev.hosts; hostsChanged(); } }
           else if (ev.type === 'model_loading') refreshStatus().then(() => { if (!ev.model) refreshCodeBar(); });
-          else if (ev.type === 'sleep') { asleep = true; lostPC(); }
+          else if (ev.type === 'sleep') { asleep = true; dozing = Date.now(); lostPC(); }
           else if (ev.type === 'chat') upsertSummary(ev.chat);
           else if (ev.type === 'chat_deleted') {
             chatList = chatList.filter((c) => c.id !== ev.id);
