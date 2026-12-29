@@ -2,7 +2,8 @@ name: iOS app
 # Builds the app for iPhone and tests it in a simulator against the real bridge, with a stand-in
 # model and a stand-in computer (ios/standin). Nothing here is signed: Sideloadly or AltStore signs
 # the .ipa with your own Apple ID when it installs it.
-# "[quick]" in a commit message leaves out the .ipa.
+# In a commit message, "[quick]" leaves out the .ipa, and "[ipa]" makes only that: tests of an earlier
+# commit then go on.
 on:
   push:
     branches: [ios-app]
@@ -10,9 +11,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: true
 env:
   METAL: xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
 jobs:
@@ -38,6 +36,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: ipa, path: /tmp/ipa/WesleysLLM.ipa, retention-days: 30 }
   test:
+    if: ${{ !contains(github.event.head_commit.message, '[ipa]') }}
+    concurrency:
+      group: ios-${{ github.ref }}-${{ matrix.name }}
+      cancel-in-progress: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
