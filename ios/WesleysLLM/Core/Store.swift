@@ -456,7 +456,8 @@ enum Phase: String { case idle, read, think, write, wait }
         bridgeUrl = b; self.token = t; self.system = system; self.theme = theme
         Saved.set("bridgeUrl", b); Saved.token = t; Saved.set("system", system); Saved.set("theme", theme)
         sheet = nil
-        if !same || problem != nil { Task { await connect() } }
+        // Connecting wakes the PC, which someone who just pressed "Sleep now" doesn't want.
+        if !same || (problem != nil && !asleep) { Task { await connect() } }
     }
 
     // ------------------------------------------------------------- projects
