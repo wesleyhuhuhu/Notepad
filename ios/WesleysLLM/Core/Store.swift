@@ -195,7 +195,7 @@ enum Phase: String { case idle, read, think, write, wait }
         guard let m = message(chat.runMessage) else { return "" }
         if !m.notice.isEmpty { return m.notice }
         if let blocks = m.blocks {
-            if blocks.contains(where: { $0.kind == .permission && $0.state == "pending" }) { return "Waiting for your approval…" }
+            if let b = blocks.first(where: { $0.kind == .permission && $0.state == "pending" }) { return "Waiting for your \(b.name == "AskUserQuestion" ? "answer" : "approval")…" }
             let g = genText(m.gen)
             if !g.isEmpty { return g }
             if let t = blocks.last(where: { $0.kind == .tool && $0.ok == nil }) { return "Running \(t.name)…" }
@@ -209,7 +209,7 @@ enum Phase: String { case idle, read, think, write, wait }
     var phase: Phase {
         let t = liveText
         if t.isEmpty { return .idle }
-        if t.contains("your approval") { return .wait }
+        if t.hasPrefix("Waiting for your") { return .wait }
         if t.hasPrefix("Reading") || t.hasPrefix("Starting") || t.hasPrefix("Waiting") { return .read }
         return t.hasPrefix("Writing") ? .write : .think
     }
@@ -787,6 +787,7 @@ enum Phase: String { case idle, read, think, write, wait }
         case "tool_use":
             let b = Block(.tool)
             b.toolId = ev.str("toolId") ?? ""; b.name = ev.str("name") ?? ""; b.take(input: ev["input"])
+            b.asked = m.blocks?.contains { $0.isAsk && $0.requestId == b.toolId } ?? false
             add(b)
         case "tool_result":
             guard let b = m.blocks?.last(where: { $0.kind == .tool && $0.toolId == ev.str("toolId") }) else { return }
@@ -794,12 +795,14 @@ enum Phase: String { case idle, read, think, write, wait }
         case "permission_request":
             let b = Block(.permission)
             b.requestId = ev.str("requestId") ?? ""; b.name = ev.str("toolName") ?? ""; b.take(input: ev["input"]); b.blockedPath = ev.str("blockedPath"); b.state = "pending"
+            if b.isAsk { withAnimation(Move.soft) { m.blocks?.last(where: { $0.kind == .tool && $0.toolId == b.requestId })?.asked = true } }
             add(b)
             Haptic.warn()
             scrollTick += 1
         case "permission_resolved":
             guard let b = m.blocks?.last(where: { $0.kind == .permission && $0.requestId == ev.str("requestId") }), b.state == "pending" else { return }
-            withAnimation(Move.soft) { b.state = ev.flag("allow") == true ? "allowed" : "denied"; b.always = ev.flag("always") ?? false; b.answering = false }
+            withAnimation(Move.soft) { b.state = ev.flag("allow") == true ? "allowed" : "denied"; b.always = ev.flag("always") ?? false; b.answering = false; if b.isAsk, ev.has("answers") || ev.has("message") || ev.has("mode") { b.take(answer: ev) } }
+        case "checklist": withAnimation(Move.soft) { m.checklist = ev.list("items").map(Todo.init) }
         case "result": withAnimation(Move.soft) { m.result = ev.obj("result").map(TurnResult.init); m.notice = ""; m.gen = nil }
         case "ctx_usage": withAnimation(Move.soft) { m.take(ctx: ev.obj("ctx")) }
         case "gen": m.gen = Gen(ev)
@@ -1262,6 +1265,11 @@ enum Phase: String { case idle, read, think, write, wait }
             switch await command(text) { case .yes: input = ""; return; case .keep: return; case .no: break }
         }
         guard ready else { askSignIn(); return }
+        if typed, atts.isEmpty, let b = openAsk {
+            withAnimation(Move.snap) { input = "" }
+            if await !answer(b, typed: text) { input = [text, input].filter { !$0.isEmpty }.joined(separator: "\n\n") }
+            return
+        }
         let keepText = input, keepPending = pending
         if typed { withAnimation(Move.snap) { input = ""; pending = [] } }
         sending = true
@@ -1289,16 +1297,33 @@ enum Phase: String { case idle, read, think, write, wait }
     }
 
     // ------------------------------------------------------------- Codepad
-    func answer(_ b: Block, allow: Bool, always: Bool) {
-        guard let chat else { return }
+    func answer(_ b: Block, allow: Bool, always: Bool = false, more: J = [:]) {
+        Task { await tell(b, ["allow": allow, "always": always].merging(more) { $1 }) }
+    }
+    // The picks on a question's card, for each question in the order they're listed.
+    func answer(_ b: Block, picked all: [Question]) {
+        let picks = all.map { q in (q.text, q.options.map(\.label).filter { b.picks[q.id]?.contains($0) ?? false }.joined(separator: ", ")) }
+        answer(b, allow: true, more: ["answers": Dictionary(picks, uniquingKeysWith: { $1 })])
+    }
+    @discardableResult private func tell(_ b: Block, _ body: J) async -> Bool {
+        guard let chat else { return false }
         withAnimation(Move.fade) { b.answering = true }
         Haptic.firm()
-        Task {
-            do { try await api.json("/api/chats/\(chat.id)/permission", method: "POST", body: ["requestId": b.requestId, "allow": allow, "always": always]) } catch {
-                withAnimation(Move.fade) { b.answering = false }
-                flash(error.localizedDescription)
-            }
+        do {
+            try await api.json("/api/chats/\(chat.id)/permission", method: "POST", body: body.merging(["requestId": b.requestId]) { $1 })
+            if b.isAsk { b.take(answer: body) }
+            return true
+        } catch {
+            withAnimation(Move.fade) { b.answering = false }
+            flash(error.localizedDescription)
+            return false
         }
+    }
+    // A question or a plan that waits for you: what's typed in the message box answers it.
+    var openAsk: Block? { chat?.running == true ? message(chat?.runMessage)?.blocks?.last(where: { $0.isAsk && $0.state == "pending" }) : nil }
+    private func answer(_ b: Block, typed text: String) async -> Bool {
+        let all = b.name == "AskUserQuestion" ? b.questions : []
+        return await tell(b, all.count == 1 ? ["allow": true, "answers": [all[0].text: text]] : ["allow": false, "message": text])
     }
     // What "for this session" covers, said on the button (alwaysAllow in bridge/hosts.js).
     func alwaysWhat(_ b: Block) -> String? {

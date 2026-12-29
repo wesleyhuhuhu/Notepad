@@ -141,7 +141,7 @@ struct Sweep: View {
 
 // One line of the conversation. Codepad replies are split into their steps.
 enum Row: Identifiable {
-    case bar, codeWelcome, welcome, message(Message), step(Message, Block, joined: Bool), end(Message), undo
+    case bar, codeWelcome, welcome, message(Message), step(Message, Block, joined: Bool), checklist(Message), end(Message), undo
     var id: RowWindow.Key {
         switch self {
         case .bar: .init(s: "bar")
@@ -149,6 +149,7 @@ enum Row: Identifiable {
         case .welcome: .init(s: "welcome")
         case .message(let m): .init(s: m.id)
         case .step(let m, let b, _): .init(s: m.id, b: b.id)
+        case .checklist(let m): .init(s: m.id + "-list")
         case .end(let m): .init(s: m.id + "-end")
         case .undo: .init(s: "undo")
         }
@@ -169,8 +170,13 @@ struct Conversation: View {
         if store.isCode { out.append(.bar); if store.messages.isEmpty { out.append(.codeWelcome) } } else if store.messages.isEmpty { out.append(.welcome) }
         for m in store.messages {
             guard let blocks = m.blocks else { out.append(.message(m)); continue }
-            let shown = blocks.filter { $0.kind != .thinking && !($0.kind == .text && !$0.text.contains { !$0.isWhitespace } && !store.isStreaming(m)) }
-            for (i, b) in shown.enumerated() { out.append(.step(m, b, joined: b.kind == .tool && i + 1 < shown.count && shown[i + 1].kind == .tool)) }
+            // The checklist is one card, where it last changed, instead of a step for every change.
+            let list = m.checklist.isEmpty ? nil : blocks.last(where: \.isList)?.id
+            let shown = blocks.filter { $0.kind != .thinking && !$0.asked && (list == nil || !$0.isList || $0.id == list) && !($0.kind == .text && !$0.text.contains { !$0.isWhitespace } && !store.isStreaming(m)) }
+            for (i, b) in shown.enumerated() {
+                if b.id == list { out.append(.checklist(m)); continue }
+                out.append(.step(m, b, joined: b.kind == .tool && i + 1 < shown.count && shown[i + 1].kind == .tool && shown[i + 1].id != list))
+            }
             out.append(.end(m))
         }
         if store.chat?.rewound != nil { out.append(.undo) }
@@ -254,6 +260,7 @@ struct Conversation: View {
         case .welcome: Welcome(short: short)
         case .undo: UndoRow().padding(.bottom, 20)
         case .step(let m, let b, let joined): StepRow(m: m, b: b, joined: joined).opacity(m.archived ? 0.45 : 1)
+        case .checklist(let m): Checklist(m: m).opacity(m.archived ? 0.45 : 1)
         case .end(let m): ReplyEnd(m: m).padding(.bottom, 28).opacity(m.archived ? 0.45 : 1)
         case .message(let m):
             Group {

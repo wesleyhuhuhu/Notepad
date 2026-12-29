@@ -215,6 +215,36 @@ final class PhoneTests: Base {
         tap(el("mode"), "mode"); pause(); snap("38 mode menu")
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Plan,'")).firstMatch, "Plan"); pause(1); snap("39 plan")
     }
+    // A question from Codepad and its finished plan: picked, typed, sent back and approved.
+    func testICards() {
+        start()
+        open("Cards")
+        let options = app.buttons.matching(identifier: "option"), answered = app.descendants(matching: .any).matching(identifier: "answered")
+        say("Ask a question"); see(el("option"), "the question", 60); pause(); snap("90 question")
+        XCTAssertEqual(options.count, 3, "three choices"); XCTAssertFalse(el("sendAnswer").isEnabled, "nothing picked yet"); see(label("Waiting for your answer"), "what it waits for")
+        tap(options.element(boundBy: 1), "Red"); tap(options.element(boundBy: 2), "Green"); pause(); snap("91 picked")
+        XCTAssertTrue(options.element(boundBy: 2).isSelected, "the pick is marked"); XCTAssertFalse(options.element(boundBy: 1).isSelected, "only one")
+        film("answer"); tap(el("sendAnswer"), "Send answer"); see(answered.firstMatch, "what became of it"); idle(60); see(words("Green"), "the answer stays"); snap("92 answered")
+        // typed in the message box
+        say("Ask a question"); see(el("option"), "the question again", 60); type("Purple please"); snap("93 typing the answer"); tap(el("queue"), "the button beside Stop"); idle(60)
+        see(words("Purple please"), "your own words"); XCTAssertFalse(el("queueHead").exists, "it isn't a message that waits")
+        say("Ask two questions"); see(el("option"), "two questions", 60); pause(); snap("94 two questions"); tap(el("skip"), "Skip"); idle(60); see(words("Skipped"), "skipped"); snap("95 skipped")
+        // a plan
+        say("Make a plan"); see(el("approve"), "the plan", 60); pause(); snap("96 plan"); see(words("Create"), "its text")
+        tap(el("changePlan"), "Ask for changes"); pause(); el("input").typeText("Use French"); pause(); snap("97 what to change"); tap(el("queue"), "the button beside Stop"); idle(60)
+        see(words("Changes to the plan: Use French"), "what you asked for")
+        say("Make a plan"); see(el("approveEdits"), "the plan again", 60); tap(el("approveEdits"), "Approve and allow file changes"); idle(60); see(words("Plan approved, file changes allowed"), "approved"); pause(); snap("98 approved")
+        // still there when the chat is opened again
+        app.terminate(); start(); open("Cards"); see(words("Plan approved"), "the plan's outcome"); snap("99 opened again")
+    }
+    func testJChecklist() {
+        start()
+        open("Cards")
+        say("Work through a checklist"); see(el("checklist"), "the checklist", 60); see(words("Writing the fix"), "the step it's on", 60); snap("100 checklist")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "todo").count, 3, "three steps"); XCTAssertFalse(words("Checklist: update").exists, "changes to it aren't listed one by one")
+        idle(60); see(words("3 of 3 done"), "all done"); pause(1); XCTAssertFalse(el("todo").exists, "it folds when everything is done"); snap("101 all done")
+        tap(el("checklist"), "the folded checklist"); see(el("todo"), "its steps"); pause(); snap("102 open again")
+    }
     func test4Sheets() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")

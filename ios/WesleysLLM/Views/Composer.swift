@@ -79,7 +79,7 @@ struct Composer: View {
     }
 
     private var hint: String {
-        store.placeholder ?? (store.isCode ? "Tell \(store.inTerminal ? "Note" : "Codepad") what to do…" : "Message your local model…")
+        store.placeholder ?? store.openAsk.map { $0.name == "ExitPlanMode" ? "Say what to change in the plan…" : "Type your answer…" } ?? (store.isCode ? "Tell \(store.inTerminal ? "Note" : "Codepad") what to do…" : "Message your local model…")
     }
 
     private func box(_ phase: Phase) -> some View {

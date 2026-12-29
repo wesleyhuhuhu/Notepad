@@ -93,7 +93,7 @@ import UIKit
             switch r {
             case .message(let x) where x.role == "user": newest = i; start = nil; of = ""; return nil
             case .message(let x) where x.role == "assistant": m = x
-            case .step(let x, _, _), .end(let x): m = x
+            case .step(let x, _, _), .checklist(let x), .end(let x): m = x
             default: start = nil; of = ""; return nil
             }
             if m.id != of { start = i; of = m.id }
@@ -146,7 +146,8 @@ import UIKit
         func text(_ s: String) -> CGFloat { CGFloat(s.utf8.count) * 200 / width + CGFloat(s.utf8.reduce(0) { $1 == 10 ? $0 + 1 : $0 }) * 10 + 24 }
         let g: CGFloat = switch r {
         case .message(let m): m.role == "assistant" ? 60 + text(m.content) : m.role == "user" ? 90 + text(m.content) : 80
-        case .step(_, let b, _): b.kind == .text ? 16 + text(b.text) : 40
+        case .step(_, let b, _): b.kind == .text ? 16 + text(b.text) : b.isAsk ? (b.state != "pending" ? 80 : b.name == "ExitPlanMode" ? 220 + text(b.plan) : 130 + b.questions.reduce(0) { $0 + 40 + 66 * CGFloat($1.options.count) }) : 40
+        case .checklist(let m): m.listOpen ?? true ? 60 + 28 * CGFloat(m.checklist.count) : 58
         case .end: 68
         case .bar: 130
         case .undo: 70

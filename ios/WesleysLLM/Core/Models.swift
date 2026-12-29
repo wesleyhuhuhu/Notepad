@@ -176,6 +176,25 @@ struct ToolCall: Identifiable, Equatable {
     }
 }
 
+// A step on the checklist Codepad keeps while it works (bridge/checklist.js).
+struct Todo: Equatable, Identifiable {
+    let id: String, text: String, state: String
+    init(_ j: J) {
+        id = j.str("id") ?? UUID().uuidString; state = j.str("state") ?? ""
+        text = (state == "in_progress" ? j.str("doing") : nil) ?? j.str("text") ?? ""
+    }
+}
+
+// A question from Codepad, and what to pick from.
+struct Question: Identifiable {
+    struct Option {
+        let label: String, about: String
+        var tip: Bool { label.lowercased().hasSuffix("(recommended)") }
+        var name: String { tip ? String(label.dropLast(13)).trimmed : label }
+    }
+    let id: Int, text: String, many: Bool, options: [Option]
+}
+
 // A part of a Codepad reply: text, thinking, a step, or an approval.
 @MainActor @Observable final class Block: Identifiable {
     enum Kind: String { case text, thinking, tool, permission }
@@ -197,6 +216,10 @@ struct ToolCall: Identifiable, Equatable {
     var state = ""
     var always = false
     var answering = false
+    // questions and plans, which come as approvals with a card of their own (Views/Asks.swift)
+    var asked = false // the step one came with, which isn't shown
+    var picks: [Int: Set<String>] = [:] // picked, not sent yet
+    var answers: [String: String] = [:], said = "", how = "" // what you made of it: picks, your own words, the approval mode
     @ObservationIgnored let body = BodyModel()
 
     init(_ kind: Kind, text: String = "") { self.kind = kind; self.text = text }
@@ -214,11 +237,28 @@ struct ToolCall: Identifiable, Equatable {
         b.state = j.str("state") ?? ""
         b.always = j.flag("always") ?? false
         b.later = j.flag("later") ?? false
+        b.asked = j.flag("asked") ?? false
+        b.take(answer: j)
         return b
     }
     func fill(_ j: J) {
         text = j.str("text") ?? ""; take(input: j["input"]); result = j.has("result") ? Block.words(j["result"]) : nil
         later = false
+    }
+    func take(answer j: J) {
+        answers = (j.obj("answers") ?? [:]).compactMapValues { $0 as? String }; said = j.str("message") ?? ""; how = j.str("mode") ?? ""
+    }
+    var isAsk: Bool { kind == .permission && (name == "AskUserQuestion" || name == "ExitPlanMode") }
+    var isList: Bool { kind == .tool && ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"].contains(name) }
+    var plan: String {
+        let t = input?.str("plan")?.trimmed ?? ""
+        return t.isEmpty ? "*The plan is in the reply above.*" : t
+    }
+    var questions: [Question] {
+        (input?.list("questions") ?? []).enumerated().compactMap { i, q in
+            guard let text = q.str("question") else { return nil }
+            return Question(id: i, text: text, many: q.flag("multiSelect") ?? false, options: q.list("options").map { .init(label: $0.str("label") ?? "", about: $0.str("description") ?? "") })
+        }
     }
     var hasThought: Bool { kind == .thinking && (later || !text.trimmed.isEmpty) }
     static func words(_ v: Any?) -> String {
@@ -241,13 +281,19 @@ struct ToolCall: Identifiable, Equatable {
         case "Glob", "Grep": return name + " " + (a.str("pattern") ?? "") + (a.str("path").map { " in " + $0 } ?? "")
         case "WebFetch": return "WebFetch " + (a.str("url") ?? "")
         case "WebSearch": return "WebSearch \"" + (a.str("query") ?? "") + "\""
+        case "TaskStop": return "Stop a command running in the background"
+        case "TaskCreate": return "Checklist: add " + (a.str("subject") ?? "a step")
+        case "TaskUpdate": return "Checklist: update a step"
+        case "TaskList", "TaskGet": return "Checklist: look at it"
+        case "AskUserQuestion": return "Ask you a question"
+        case "ExitPlanMode": return "Show you the plan"
         default: return name
         }
     }
     var whole: String { line + (result.map { "\n\n" + $0 } ?? "") }
     var icon: String {
         switch name {
-        case "Bash": return "terminal"
+        case "Bash", "TaskStop": return "terminal"
         case "Read": return "doc.text"
         case "Write", "Edit", "NotebookEdit": return "pencil"
         case "Glob", "Grep": return "magnifyingglass"
@@ -291,6 +337,8 @@ struct TurnResult: Equatable {
     var reasoning = ""
     var tools: [ToolCall] = []
     var blocks: [Block]?
+    var checklist: [Todo] = []
+    var listOpen: Bool? // folded or opened by hand
     var gen: Gen?
     var stats: Stats?
     var result: TurnResult?
@@ -336,6 +384,7 @@ struct TurnResult: Equatable {
         tools = Message.calls(j)
         versions = (j["versions"] as? [Any])?.count ?? 0; version = j.int("version") ?? 0; model = j.str("model") ?? ""
         blocks = (j["blocks"] as? [Any])?.compactMap { ($0 as? J).flatMap(Block.of) }
+        checklist = j.list("checklist").map(Todo.init)
         stats = Stats(j.obj("stats"))
         result = j.obj("result").map(TurnResult.init)
         attachments = j.list("attachments").map(Attached.init)

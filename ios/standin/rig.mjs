@@ -128,6 +128,28 @@ async function job(c) {
   // One that goes on until it's stopped, or for five minutes.
   if (c.content.includes('patiently')) { for (let i = 1; i <= 300 && !off(); i++) { await say(`Step ${i} is done. `); await sleep(900); } return end(); }
   await sleep(500);
+  // A question, a plan and a checklist: each has a card of its own.
+  const ask = async (toolName, input) => {
+    const requestId = 'q' + Date.now();
+    await send(id, { type: 'tool_use', toolId: requestId, name: toolName, input: JSON.stringify(input) }, { type: 'permission_request', requestId, toolName, input: JSON.stringify(input) });
+    const a = await new Promise((r) => waiting.set(id, { requestId, r }));
+    waiting.delete(id);
+    if (!a) return null;
+    await send(id, { type: 'permission_resolved', requestId, allow: a.allow, answers: a.answers, message: a.message, mode: a.mode }, { type: 'tool_result', toolId: requestId, ok: a.allow, result: 'answered' });
+    return a;
+  };
+  const colour = { question: 'Which colour should the button be?', header: 'Colour', multiSelect: false, options: [{ label: 'Blue (Recommended)', description: 'Matches the rest of the page' }, { label: 'Red', description: 'Stands out more' }, { label: 'Green', description: 'Reads as "go"' }] };
+  const extras = { question: 'Which extras do you want?', header: 'Extras', multiSelect: true, options: [{ label: 'Dark mode', description: 'Follows the system' }, { label: 'Sounds', description: 'A click when it is pressed' }] };
+  if (/question/.test(c.content)) { if (await ask('AskUserQuestion', { questions: /two/.test(c.content) ? [colour, extras] : [colour] })) { await say('Your answer is noted.'); await seen(21500); await end(); } return; }
+  if (/make a plan/i.test(c.content)) { if (await ask('ExitPlanMode', { plan: '# A greeting\n\n**Context:** the page has no greeting yet.\n\n1. Create `greet.txt`\n2. Show it on the page\n3. Check it in the browser\n\n| File | Change |\n|---|---|\n| greet.txt | new |' })) { await say('The plan is settled.'); await seen(21800); await end(); } return; }
+  if (/checklist/.test(c.content)) {
+    const names = ['Read the code', 'Write the fix', 'Run the tests'], step = (n, status) => tool(`u${n}${status}`, 'TaskUpdate', { taskId: String(n), status }, `Updated task #${n} status`);
+    for (const [i, subject] of names.entries()) await tool('c' + i, 'TaskCreate', { subject, description: subject, activeForm: ['Reading the code', 'Writing the fix', 'Running the tests'][i] }, `Task #${i + 1} created successfully: ${subject}`);
+    for (const n of [1, 2, 3]) { await step(n, 'in_progress'); await tool('w' + n, 'Read', { file_path: `part${n}.js` }, 'const a = 1;'); await sleep(1800); await step(n, 'completed'); }
+    await say('All three steps are done.');
+    await seen(22000);
+    return end();
+  }
   if (c.content.includes('short')) { await say('Nothing to change here.'); await seen(21000); return end(); }
   await send(id, { type: 'gen', phase: 'thinking', tokens: 60, tps: 101 });
   await say('The limiter should sit in front of the routes. First find where requests come in, then check what the tests expect.', 'thinking', 8);
@@ -183,6 +205,7 @@ async function chat(title, body, headers, ...texts) {
 await chat('Rate limiter', {}, H, 'Write a rate limiter for the bridge, fast please');
 await chat('Forecast page', { project: 'Weather App' }, H, 'Explain the forecast page');
 await chat("Alex's trip", {}, { ...H, Authorization: 'Bearer test-login-for-alex' }, 'Plan a weekend trip');
+await chat('Cards', { kind: 'code', host: 'testpc', cwd: path.join(root, 'demo'), permissionMode: 'default' }, H, 'A short one');
 await chat('Many steps', { kind: 'code', host: 'testpc', cwd: path.join(root, 'demo'), permissionMode: 'allowAll' }, H, 'Take many steps');
 const long = await chat('Long chat', {}, H, ...Array.from({ length: 12 }, (_, i) => `Fast showcase number ${i + 1}: write the limiter again`));
 await idle(long);
