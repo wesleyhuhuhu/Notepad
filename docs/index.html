@@ -255,12 +255,14 @@ header .actions { display: flex; gap: 4px; margin-left: auto; flex: none; }
 .chat-col { outline: 2px dashed transparent; outline-offset: -2px; border-radius: 18px; transition: outline-color .15s, outline-offset .2s var(--ease), background-color .15s; }
 .chat-col.drag { outline-color: var(--accent); outline-offset: -10px; background-color: color-mix(in srgb, var(--accent) 5%, transparent); }
 .msgwrap { flex: 1; min-height: 0; position: relative; display: flex; }
-#messages { flex: 1; overflow-y: auto; padding: 32px 20px 12px; overscroll-behavior: contain; transition: opacity .15s; }
+#messages { --lead: 32px; flex: 1; overflow-y: auto; padding: var(--lead) 20px 12px; overscroll-behavior: contain; transition: opacity .15s; }
 /* Text fades out at the top and just above the message box instead of being cut off. */
 #messages {
-  -webkit-mask: linear-gradient(to bottom, transparent, #000 18px, #000 calc(100% - 26px), transparent);
-  mask: linear-gradient(to bottom, transparent, #000 18px, #000 calc(100% - 26px), transparent);
+  -webkit-mask: linear-gradient(to bottom, transparent, #000 var(--fade), #000 calc(100% - 26px), transparent);
+  mask: linear-gradient(to bottom, transparent, #000 var(--fade), #000 calc(100% - 26px), transparent);
+  --fade: 18px;
 }
+#messages.pinned { --fade: 0px; } /* the header of a code block is up there */
 /* While another chat loads: this one dims, and after a moment a line runs along the top. */
 body.opening #messages { opacity: .5; transition-delay: .12s; }
 #messages.filling { overflow-anchor: none; } /* drawAbove() keeps the place itself */
@@ -275,7 +277,8 @@ body.opening .msgwrap::before { animation: sweep 1.1s ease-in-out .15s infinite;
   border-radius: 999px; padding: 6px 16px; font-size: 13px; box-shadow: var(--shadow);
   transition: background-color .15s, opacity .18s, transform .22s var(--ease), display .18s allow-discrete;
 }
-#jumpUp { bottom: auto; top: 14px; --from: -10px; }
+#jumpUp { bottom: auto; top: 14px; --from: -10px; transition-property: background-color, opacity, transform, display, top; }
+.pinned ~ #jumpUp { top: 46px; }
 /* Scrolled up while a reply is still being written below. */
 #jump.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 #jump:active, #jumpUp:active { transform: translateX(-50%) translateY(1px); }
@@ -343,15 +346,25 @@ body.opening .msgwrap::before { animation: sweep 1.1s ease-in-out .15s infinite;
 .hljs-meta, .hljs-params { color: #c4c5da; }
 .hljs-deletion { color: #ff9a9f; } .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 600; }
 .body .codeblock {
-  margin: .9em 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+  margin: .9em 0; border: 1px solid var(--border); border-radius: 12px; /* no overflow: hidden, or the header couldn't stick */
   background: var(--pre-bg); box-shadow: var(--shadow-sm);
 }
-.body .codeblock pre { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.body .codeblock pre { margin: 0; border: 0; border-radius: 0 0 11px 11px; box-shadow: none; }
 .codehead {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  position: sticky; top: calc(-1 * var(--lead, 0px)); /* the space above the first message doesn't count */
+  z-index: 1; display: flex; align-items: center; gap: 10px; min-height: 35px;
   padding: 5px 6px 5px 14px; border-bottom: 1px solid color-mix(in srgb, var(--pre-text) 12%, transparent);
+  border-radius: 11px 11px 0 0; background: var(--pre-bg); transition: box-shadow .2s;
   color: color-mix(in srgb, var(--pre-text) 60%, transparent); font-family: var(--mono); font-size: 12px; line-height: 1.2;
 }
+.codehead.stuck { border-radius: 0; box-shadow: 0 10px 14px -10px rgba(0, 0, 0, .55); }
+.codehead .lang { flex: none; }
+.codehead .file { display: flex; min-width: 0; color: var(--pre-text); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.codehead .lang + .file { padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--pre-text) 18%, transparent); }
+.codehead .dir, .codehead .file .name { overflow: hidden; text-overflow: ellipsis; padding-block: 2px; }
+.codehead .dir { flex: 0 1000 auto; min-width: 0; color: color-mix(in srgb, var(--pre-text) 60%, transparent); }
+.codehead .file .name { flex: 0 1 auto; min-width: 0; }
+.codehead .copy-code { flex: none; margin-left: auto; }
 .copy-code {
   display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 7px;
   border: 1px solid transparent; background: transparent; color: inherit;
@@ -905,7 +918,7 @@ body.out > header, body.out > .layout { visibility: hidden; }
 @media (pointer: coarse) { .perm.ask input[type="text"], .perm.ask textarea { font-size: 16px; } } /* or iOS zooms in */
 .perm.ask textarea { resize: vertical; margin-bottom: 8px; }
 .perm.ask .row { margin-top: 14px; flex-wrap: wrap; }
-.perm.ask .plan { max-height: min(56vh, 560px); overflow: auto; margin: 0; padding: 2px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overscroll-behavior: contain; }
+.perm.ask .plan { --lead: 2px; max-height: min(56vh, 560px); overflow: auto; margin: 0; padding: var(--lead) 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overscroll-behavior: contain; }
 .said { margin: 10px 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); font-size: 14px; }
 .said div + div { margin-top: 8px; }
 .said span { display: block; font-size: 12.5px; color: var(--muted); }
@@ -1033,7 +1046,7 @@ dialog .row { margin-top: 22px; }
   header .actions { order: 2; }
   header .actions .lbl, .meta .lbl { display: none; }
   header .actions button { padding: 0; width: 38px; height: 38px; }
-  #messages { padding: 22px 14px 8px; }
+  #messages { --lead: 22px; padding: var(--lead) 14px 8px; }
   /* The row under the box reaches down to just above the bar for the swipe up. */
   .composer { padding: 4px 10px max(10px, env(safe-area-inset-bottom) - 2px); }
   .composer .meta { min-height: 40px; margin-top: 8px; gap: 4px; }
@@ -3472,11 +3485,157 @@ void main(){
     }
   }
 
-  // Markdown to safe HTML. Every code block gets a Copy button (top right); clicks are handled by
-  // one listener on the page (below), so the buttons keep working while a reply streams and re-renders.
+  // ---- which file a code block is, for its header (the same in docs/index.html and the app's render.js)
+  // From the line that opens it (```js src/app.js), the text or heading before it, or a comment in its
+  // first line. The name has to fit the block's language, and if it isn't clear which of several is
+  // meant there is none: a wrong name is worse than no name.
+  const nameFiles = (() => {
+  const LANGS = `python py python3: py pyw pyi|javascript js jsx mjs node typescript ts tsx vue svelte: js mjs cjs jsx ts tsx mts cts vue svelte|html htm xhtml jinja: html htm xhtml vue svelte ejs hbs jinja j2 njk php|css scss sass less: css scss sass less|json jsonc json5: json jsonc json5 webmanifest geojson ipynb|yaml yml: yml yaml|toml: toml|ini cfg conf properties editorconfig: ini cfg conf properties cnf|xml svg xaml plist: xml svg xaml plist csproj vcxproj props targets config html storyboard|markdown md mdx: md mdx markdown|bash sh shell zsh fish: sh bash zsh fish|bat batch cmd dos: bat cmd|powershell ps1 pwsh ps: ps1 psm1 psd1|c h: c h|cpp c++ cc cxx hpp arduino: cpp cc cxx c h hpp hh ino|csharp cs c#: cs csx|java: java|kotlin kt kts: kt kts|groovy gradle: groovy gradle|swift: swift|objectivec objc objective-c: m mm h|go golang: go|rust rs: rs|ruby rb: rb rake|php: php|sql sqlite postgres postgresql mysql: sql|lua luau: lua luau|r: r|dart: dart|scala: scala|perl pl: pl pm|proto protobuf: proto|graphql gql: graphql gql|terraform hcl tf: tf tfvars hcl|asm nasm x86asm armasm assembly: asm s|glsl hlsl shader wgsl: glsl vert frag hlsl shader wgsl|vb vbnet vbscript vbs: vb vbs|registry reg: reg|autohotkey ahk: ahk|gdscript gd: gd|julia jl: jl|zig: zig|elixir ex exs: ex exs|haskell hs: hs|matlab: m|cmake: cmake|makefile make mk: mk|csv tsv: csv tsv|latex tex: tex bib|java-properties: properties|log: log`;
+  const EXTS = {}; // language -> its extensions
+  const LANG_OF = {}; // extension -> its language
+  for (const l of LANGS.split('|')) {
+    const [names, exts] = l.split(': ').map((x) => x.split(' '));
+    for (const n of names) EXTS[n] = exts;
+    for (const x of exts) LANG_OF[x] = LANG_OF[x] || names[0];
+  }
+  for (const x of ['txt', 'log', 'env', 'lock', 'sln', 'spec', 'service', 'desktop', 'map']) LANG_OF[x] = LANG_OF[x] || '';
+  const PLAIN = /^(|text|txt|plain|plaintext|none|console|output|terminal|code|file)$/;
+  const BARE = '(?:Dockerfile(?:\\.\\w+)?|Containerfile|Makefile|GNUmakefile|CMakeLists\\.txt|Jenkinsfile|Vagrantfile|Procfile|Gemfile|Rakefile|Caddyfile|\\.env(?:\\.\\w+)*|\\.(?:gitignore|gitattributes|dockerignore|npmrc|nvmrc|editorconfig|htaccess|bashrc|zshrc|profile|bash_profile|vimrc|babelrc|eslintrc|prettierrc))';
+  const FOLDERS = '(?:[A-Za-z]:[\\\\/]|[~.]{0,2}[\\\\/])?(?:[\\w@.+-]+[\\\\/])*';
+  const FILE = FOLDERS + '(?:' + BARE + '|[\\w@+][\\w@.+-]*\\.[A-Za-z]\\w{0,11})(?![\\w\\\\/])';
+  const WHOLE = new RegExp('^' + FILE + '$');
+  // Names of things that end like a file: Node.js, Next.js, Socket.io …
+  const NOT_FILES = /^(?:[A-Z]\w*|p5|d3)\.js$/;
+  const baseOf = (f) => f.replace(/^.*[\\/]/, '');
+  const extOf = (f) => (/\.(\w+)$/.exec(baseOf(f)) || [])[1]?.toLowerCase();
+  const isFile = (f) => new RegExp('^' + BARE + '$').test(baseOf(f)) || (extOf(f) in LANG_OF && /[^.]/.test(baseOf(f).replace(/\.\w+$/, '')));
+  // 2: this language's kind of file. 1: the language doesn't say. 0: another language's.
+  function fits(f, lang) {
+    const base = baseOf(f);
+    if (/^(diff|patch)$/.test(lang)) return 2;
+    if (PLAIN.test(lang)) return 1;
+    if (/^(Docker|Container)file/.test(base)) return /^docker/.test(lang) ? 2 : 0;
+    if (/makefile$/i.test(base)) return /^(make|makefile|mk)$/.test(lang) ? 2 : 0;
+    if (base === 'CMakeLists.txt') return lang === 'cmake' ? 2 : 0;
+    if (/^\./.test(base)) return /^(bash|sh|shell|env|dotenv|ini|conf|properties|gitignore|git|json|yaml|yml|toml|apache|apacheconf|nginx)$/.test(lang) ? 2 : 0;
+    const x = extOf(f);
+    if (EXTS[lang]) return EXTS[lang].includes(x) ? 2 : 0;
+    return x === lang ? 2 : 1;
+  }
+
+  // A block's words, with the start and end of `inline code` marked.
+  function wordsOf(t) {
+    if (t.type === 'codespan') return '\u0002' + t.text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&') + '\u0003';
+    if (t.type === 'br') return '\n';
+    if (t.type === 'list') return t.items.length ? wordsOf(t.items[t.items.length - 1]) : '';
+    if (t.type === 'code' || t.type === 'html') return '';
+    if (t.tokens) return t.tokens.map(wordsOf).join(t.type === 'list_item' || t.type === 'blockquote' ? '\n' : '');
+    return t.text || t.raw || '';
+  }
+  // The files a line of text names: { name, before, after }, with what stands around each.
+  function filesIn(line, lang) {
+    const out = [];
+    const clean = (s) => s.replace(/[\u0002\u0003*_]/g, '');
+    const add = (name, at, end) => {
+      if (!isFile(name)) return;
+      const before = clean(line.slice(0, at));
+      // "run app.py", "imported by app.py": the block is something else.
+      if (/\b(?:run|running|runs|start|execute|used by|called by|calls?|imports?|imported (?:by|in|from)|not in|isn't in|unlike|same as|next to|output of|see|import|include|put)\s+(?:your |the )?$/i.test(before)) return;
+      out.push({ name, before, after: clean(line.slice(end)), fit: fits(name, lang) });
+    };
+    const re = new RegExp('\\u0002([^\\u0003]*)\\u0003|https?:\\/\\/\\S+|(?<![\\w@.+\\\\/-])' + FILE, 'g');
+    for (let m; (m = re.exec(line)); ) {
+      if (m[1] !== undefined) {
+        const s = m[1].trim().replace(/:$/, '');
+        if (WHOLE.test(s) || /^(?:[A-Za-z]:|~|\.{0,2})[\\/][^<>:"|?*\n]+\.\w{1,12}$/.test(s) || (/^[\w@.+()[\]\\/-]+\.\w{1,12}$/.test(s) && /[()[\]]/.test(s))) add(s, m.index, re.lastIndex);
+      } else if (!/^https?:/.test(m[0]) && !NOT_FILES.test(m[0])) add(m[0], m.index, re.lastIndex);
+    }
+    return out;
+  }
+  // "app.py", "3. app.py: the core", "File: app.py (new)", "Here's the updated app.py:"
+  const LEAD = /^[^\p{L}]*(?:(?:here(?:'|’)?s|here is|this is|and|now|then|the|your|a|an|new|full|complete|updated|modified|corrected|fixed|final|whole|entire|main|file|filename|file name|path|save(?: this| it)? as|create|step \d+)[\s:.,–—-]*)*$/iu;
+  const strong = (f) => LEAD.test(f.before) && /^\s*(?:$|[:：—–(,]|-\s|\.$|\.\s)/.test(f.after);
+  const AND_MORE = new RegExp('^\\s*(?:and|or|&|,|\\/|\\+)\\s+(?:and\\s+)?' + FILE, 'i'); // "a.js and b.js"
+  const STOP = /(?<!\b(?:e\.g|i\.e|etc|vs|approx))[.!?]\s+(?=\S)/;
+  const one = (list) => (list.length && list.every((f) => f.name === list[0].name) ? list[0].name : '');
+  function pick(text, lang, heading) {
+    const lines = text.split('\n').filter((l) => l.trim()).slice(heading ? 0 : -2).reverse();
+    for (const l of lines) {
+      const all = filesIn(l, lang).filter((f) => f.fit);
+      const s = all.find(strong);
+      if (s) return s.name;
+      const sure = all.filter((f) => f.fit === 2);
+      if (!sure.length) continue;
+      if (one(sure)) return sure[0].name;
+      // Several: the one its last sentence is about ("In server.js, replace the import of config.js:").
+      const end = sure.filter((f) => !STOP.test(f.after));
+      if (one(end)) return end[0].name;
+      return end.length && end[0].before.split(STOP).pop().length < 40 && !AND_MORE.test(end[0].after) ? end[0].name : '';
+    }
+    return '';
+  }
+
+  // The language and file of one block; `seen` are the blocks before it.
+  function fileOf(token, seen) {
+    const info = (token.lang || '').trim();
+    let lang = (/^\{?\.?([^\s:{}=]*)/.exec(info) || [])[1].toLowerCase();
+    let file = '';
+    const named = /(?:title|file|filename|file_name|path|name)\s*[=:]\s*(?:"([^"]+)"|'([^']+)'|([^\s}]+))/i.exec(info);
+    if (named) { file = named[1] || named[2] || named[3]; if (!named.index) lang = ''; }
+    else file = info.split(/\s+|:(?![\\/])/).find((x) => WHOLE.test(x) && isFile(x)) || '';
+    if (file && (lang === file.toLowerCase() || /^\d*$/.test(lang) || !/^[\w+#.-]+$/.test(lang) || /[\\/]/.test(lang) || (lang in EXTS === false && lang === baseOf(file).toLowerCase()))) lang = '';
+    if (!file && /^(diff|patch)$/.test(lang)) file = (/^\+\+\+ (?:b\/)?([^\s]+)/m.exec(token.text.slice(0, 1000)) || [])[1] || '';
+    if (file === '/dev/null') file = '';
+    const before = seen[seen.length - 1];
+    if (!file && before) file = pick(before.text, lang, before.heading);
+    if (!file) {
+      const line = token.text.split('\n', 3).filter((l) => l.trim() && !/^#!|^\s*(?:@echo off|<\?php|<!doctype[^>]*>)\s*$/i.test(l))[0] || '';
+      const m = new RegExp('^\\s*(?:#+|\\/\\/+|\\/\\*+|\\{\\/\\*|<!--|--|;+|%+|::|(?:@?rem)\\b|"""|\'\'\'|\')\\s*(?:(?:file|filename|path)\\s*[:=]\\s*)?(' + FILE + ')\\s*(?:$|\\*\\/|-->|"""|\'\'\'|[—–:(,|]|-\\s)', 'i').exec(line);
+      if (m && isFile(m[1]) && !NOT_FILES.test(m[1]) && fits(m[1], lang)) file = m[1];
+    }
+    // Further up, as far as the heading: only one that is what the text or heading is about.
+    // Not for one without a language, which is as likely to be a command or its output.
+    for (let i = seen.length - 2; !file && !PLAIN.test(lang) && i >= 0 && i >= seen.length - 5 && !(before && before.heading); i--) {
+      if (seen[i].stop) break;
+      file = seen[i].heading ? pick(seen[i].text, lang, true) : (filesIn(seen[i].text.split('\n')[0], lang).find((f) => f.fit === 2 && strong(f)) || {}).name || '';
+      if (seen[i].heading) break;
+    }
+    if (file && PLAIN.test(lang)) lang = LANG_OF[extOf(file)] || lang;
+    return { lang, file: file.replace(/^\.[\\/]/, '') };
+  }
+  // Goes through a reply's blocks and gives each code block `file` and its language as `kind`.
+  return function name(tokens, seen = []) {
+    for (const t of tokens || []) {
+      if (t.type === 'space') continue;
+      if (t.type === 'code') { const f = fileOf(t, seen); t.kind = f.lang; t.file = f.file; seen.push({ stop: true, text: '' }); continue; }
+      if (t.type === 'hr') { seen.push({ stop: true, text: '' }); continue; }
+      if (t.type === 'list') for (const x of t.items) name(x.tokens, seen.slice());
+      if (t.type === 'blockquote') name(t.tokens, seen.slice());
+      const hasCode = (x) => x.type === 'code' || (x.items || x.tokens || []).some(hasCode);
+      seen.push({ text: wordsOf(t), heading: t.type === 'heading', stop: (t.type === 'list' || t.type === 'blockquote') && hasCode(t) });
+    }
+    return tokens;
+  };
+  })();
+  marked.use({ renderer: {
+    // `lang` is what nameFiles found, passed on by md(): the language, and the file after a \u0001.
+    code(code, lang) {
+      const esc = (x) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const [kind, file] = String(lang || '').split('\u0001');
+      return `<pre${file ? ` data-file="${esc(file)}"` : ''}><code${kind ? ` class="language-${esc(kind)}"` : ''}>${esc(code.replace(/\n$/, ''))}\n</code></pre>\n`;
+    },
+  } });
+
+  // Markdown to safe HTML. Every code block gets a header with its language, its file if the reply
+  // names one, and a Copy button; clicks are handled by one listener on the page (below), so the
+  // buttons keep working while a reply streams and re-renders.
   const md = (t) => {
     mathFound = [];
-    let html = DOMPurify.sanitize(marked.parse(t || '', { gfm: true, breaks: true }));
+    const opts = { ...marked.defaults, gfm: true, breaks: true };
+    const tokens = marked.lexer(t || '', opts);
+    nameFiles(tokens);
+    marked.walkTokens(tokens, (x) => { if (x.type === 'code') x.lang = (x.kind || '') + '\u0001' + (x.file || ''); });
+    let html = DOMPurify.sanitize(marked.parser(tokens, opts));
     if (mathFound.length) html = html.replace(new RegExp(mathMark + '(\\d+)x', 'g'), (_, i) => (mathFound[i] ? drawMath(mathFound[i]) : ''));
     if (!html.includes('<pre')) return html;
     const tpl = document.createElement('template');
@@ -3490,15 +3649,33 @@ void main(){
       btn.title = 'Copy code';
       btn.setAttribute('aria-label', 'Copy code');
       btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><span>Copy</span>';
-      // A header bar above the code: the language (```python) on the left, Copy on the right.
+      // A header bar above the code: the language (```python) and the file on the left, Copy on the
+      // right. It stays at the top of the page while you scroll through a long block (updateJump).
       const head = document.createElement('div');
       head.className = 'codehead';
       const lang = document.createElement('span');
+      lang.className = 'lang';
       const code = pre.querySelector('code');
       const m = code && /(?:^|\s)language-([\w+#.-]+)/.exec(code.className);
       lang.textContent = m ? m[1] : '';
       if (m) paintCode(code, m[1].toLowerCase());
-      head.append(lang, btn);
+      if (lang.textContent) head.append(lang);
+      const file = pre.dataset.file;
+      if (file) {
+        const el = document.createElement('span');
+        el.className = 'file';
+        el.title = file;
+        const cut = file.search(/[^\\/]*$/); // when there's little room the folders give way first
+        for (const [name, text] of [['dir', file.slice(0, cut)], ['name', file.slice(cut)]]) {
+          if (!text) continue;
+          const part = document.createElement('span');
+          part.className = name;
+          part.textContent = text;
+          el.append(part);
+        }
+        head.append(el);
+      }
+      head.append(btn);
       pre.replaceWith(wrap);
       wrap.append(head, pre);
     }
@@ -4279,7 +4456,20 @@ void main(){
     for (let i = all.length - 1; i >= lo; i--) if (all[i].classList.contains('user')) return all[i].getBoundingClientRect().top < bottom ? null : el;
     return el;
   }
+  // The header of a long code block stays at the top while you scroll through it: nothing fades it out
+  // there, and "Start of reply" makes room.
+  let stuck = null;
+  function updateStuck() {
+    const { left, width, top } = box.getBoundingClientRect();
+    const at = document.elementFromPoint(left + width / 2, top + 3)?.closest('.codehead');
+    const head = at && box.contains(at) && at.parentElement.getBoundingClientRect().top < top - 1 ? at : null;
+    if (stuck !== head) stuck?.classList.remove('stuck');
+    head?.classList.add('stuck');
+    stuck = head;
+    box.classList.toggle('pinned', !!head);
+  }
   const updateJump = () => {
+    updateStuck();
     $('jumpUp').hidden = !longReply();
     $('jump').hidden = distanceOf(box) < 200;
     $('jump').classList.toggle('live', running());
