@@ -93,6 +93,7 @@ const second = require('./second-model')(cfg, log);
 const gaming = require('./gaming')(cfg, log); // is a game running? (low-memory settings beside it)
 const basalt = require('./basalt')(cfg, log, gaming);
 const { shrinkImages, hasImages } = require('./images');
+const { weigh, fit } = require('./documents');
 const { loopWatcher, LOOP_NOTE } = require('./loops');
 // Where requests for `model` go: the second model's llama-server or Basalt.
 // A request to a model (its "model" field says which). Basalt's go through its gate, so a model
@@ -702,20 +703,20 @@ const imageTokens = (url) => {
   return Math.ceil((w * h) / pixelsPerImageToken) + 4;
 };
 
-// Returns { chars, images } for one chat message (text characters and image tokens).
+// Returns { chars, images } for one chat message (text characters, weighed, and image tokens).
 function messageWeight(m) {
-  if (typeof m.content === 'string') return { chars: m.content.length, images: 0 };
+  if (typeof m.content === 'string') return { chars: weigh(m.content), images: 0 };
   let chars = 0;
   let images = 0;
   for (const p of m.content || []) {
-    if (p.type === 'text') chars += p.text.length;
+    if (p.type === 'text') chars += weigh(p.text);
     else if (p.type === 'image_url') images += imageTokens(p.image_url.url);
   }
   return { chars, images };
 }
 
 function estimate(messages, tools) {
-  let chars = tools ? JSON.stringify(tools).length : 0;
+  let chars = tools ? weigh(JSON.stringify(tools)) : 0;
   let images = 0;
   for (const m of messages) {
     const w = messageWeight(m);
@@ -851,15 +852,20 @@ async function summarize({ messages, previous, instructions, model, ctxLen, sign
   const budgetChars = Math.floor(budgetTokens / tokensPerChar);
   const pieces = [];
   let cur = '';
+  let room = budgetChars;
   for (const m of messages) {
     let t = transcriptOf(m) + '\n\n';
-    while (t.length > budgetChars) {
-      if (cur) { pieces.push(cur); cur = ''; }
-      pieces.push(t.slice(0, budgetChars));
-      t = t.slice(budgetChars);
+    let size = weigh(t);
+    while (size > budgetChars) {
+      if (cur) { pieces.push(cur); cur = ''; room = budgetChars; }
+      const first = fit(t, budgetChars);
+      pieces.push(first);
+      t = t.slice(first.length);
+      size = weigh(t);
     }
-    if (cur.length + t.length > budgetChars) { pieces.push(cur); cur = ''; }
+    if (size > room) { pieces.push(cur); cur = ''; room = budgetChars; }
     cur += t;
+    room -= size;
   }
   if (cur) pieces.push(cur);
 
@@ -1618,7 +1624,7 @@ function anthropicTokens(body) {
     }
     return v;
   };
-  const chars = JSON.stringify(body.system || '').length + JSON.stringify(body.tools || []).length + JSON.stringify(body.messages || [], strip).length;
+  const chars = weigh(JSON.stringify(body.system || '')) + weigh(JSON.stringify(body.tools || [])) + weigh(JSON.stringify(body.messages || [], strip));
   return Math.round(chars * tokensPerChar) + images;
 }
 

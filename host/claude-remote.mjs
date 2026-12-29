@@ -249,30 +249,16 @@ function documentTools(s, refuse) {
   });
 }
 
-// A browser, to open and try the pages it makes (Microsoft's Playwright MCP server): the Chrome or
-// Edge installed here, without a window, and with an empty profile of its own, so none of the user's
-// logins. Not for people with limited access: a page can reach whatever this computer can.
-const BROWSER_CLI = path.join(HERE, 'node_modules', '@playwright', 'mcp', 'cli.js');
-const BROWSER = fs.existsSync(BROWSER_CLI) && [
-  ['chrome', process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe')],
-  ['chrome', process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe')],
-  ['msedge', process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Microsoft/Edge/Application/msedge.exe')],
-  ['chrome', '/Applications/Google Chrome.app'],
-  ['chrome', '/opt/google/chrome/chrome'],
-].find(([, p]) => p && fs.existsSync(p))?.[0];
-// Left out: running code in the server itself (outside the page), and what a local model hardly needs.
-const BROWSER_OFF = ['run_code_unsafe', 'file_upload', 'drop', 'find', 'network_request', 'emulate_media'].map((n) => 'mcp__browser__browser_' + n);
-// Folders of sessions that ended with the computer or this program.
-const SHOTS = path.join(os.tmpdir(), 'codepad-browser-');
+// A browser, to open and try the pages it makes (browser.mjs). Not for people with limited access: a
+// page can reach whatever this computer can.
+let browserFor = null;
 try {
-  for (const f of fs.readdirSync(os.tmpdir())) if (f.startsWith('codepad-browser-') && Date.now() - fs.statSync(path.join(os.tmpdir(), f)).mtimeMs > 86400000) fs.rmSync(path.join(os.tmpdir(), f), { recursive: true, force: true });
-} catch {}
-const browserServer = (out) => ({
-  type: 'stdio',
-  command: process.execPath,
-  // It closes the browser after 5 minutes without use, and opens it again when needed.
-  args: [BROWSER_CLI, '--headless', '--isolated', '--browser', BROWSER, '--viewport-size', '1280x800', '--codegen', 'none', '--console-level', 'warning', '--idle-timeout', '300000', '--file-paths', 'absolute', '--output-dir', out],
-});
+  const b = await import('./browser.mjs');
+  b.sweep();
+  browserFor = b.browserFor;
+} catch (e) {
+  if (e.code !== 'ERR_MODULE_NOT_FOUND') console.log(`The browser tools can't be used: ${e.message}`);
+}
 
 // Claude Code names the path when a command reaches outside the folder (blockedPath), but not when a
 // file change does, so that is checked here. Returns the outside path, or null.
@@ -351,7 +337,8 @@ async function answerAside(cmd) {
       s = null;
     }
     if (!s) s = await openSession(id, cmd);
-    const r = await s.q.askSideQuestion(cmd.question, { signal: ac.signal });
+    s.asides = (s.asides || 0) + 1;
+    const r = await s.q.askSideQuestion(cmd.question, { signal: ac.signal }).finally(() => { s.asides--; s.quietSince = Date.now(); });
     if (!r) return reply({ error: 'There is nothing to ask about yet. Send a normal message first.' });
     // Its own words when the model tried to use a tool instead of answering.
     if (r.synthetic) return reply({ error: /tried to call/.test(r.response) ? 'That needs a file, a command or a search, which side questions can\'t do. Ask it as a normal message.' : r.response });
@@ -473,11 +460,8 @@ async function startSession(chatId, cmd) {
     mcpServers.files = documentTools(s, (a) => (limited ? limited.refuse(READ_DOCUMENT, a) : null));
     env.MAX_MCP_OUTPUT_TOKENS = '50000'; // a part that is all numbers has many
   }
-  let shots = null; // the folder for what the browser saves by itself
-  if (BROWSER && !limited) {
-    shots = fs.mkdtempSync(SHOTS);
-    mcpServers.browser = browserServer(shots);
-  }
+  const browser = browserFor && !limited ? await browserFor(cwd).catch((e) => void log(`No browser for ${chatId}: ${e.message}`)) : null;
+  if (browser) mcpServers.browser = browser.config;
   const { hooks = {}, settings = {}, ...limits } = limited ? limited.options : {};
   if (reader) {
     // Claude Code's own Read can't open these, or sends them in a form the model doesn't take.
@@ -493,7 +477,7 @@ async function startSession(chatId, cmd) {
       pathToClaudeCodeExecutable: CLAUDE,
       tools: TOOLS,
       mcpServers,
-      ...(shots ? { additionalDirectories: [shots], disallowedTools: BROWSER_OFF } : {}),
+      ...(browser ? { additionalDirectories: [browser.out] } : {}), // what's too long to show is there
       hooks,
       // Plan mode would otherwise ask the model whether what it wants to do is safe, not the user.
       settings: { ...settings, useAutoModeDuringPlan: false },
@@ -536,13 +520,25 @@ async function startSession(chatId, cmd) {
   }).finally(() => {
     s.closed = true;
     if (sessions.get(chatId) === s) sessions.delete(chatId);
-    if (shots) setTimeout(() => fs.rm(shots, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 }, () => {}), 3000); // its browser closes first
+    browser?.close();
     // A session closed to switch models carries on in its replacement: nothing ended.
     if (!s.retired) send(chatId, { type: 'ended' });
   });
   log(`Session ${chatId} started in ${cwd} on ${model} (${ctx} context, ${replyCap(ctx)} reply cap, compacts at ~${compactPoint(ctx)})${cmd.resume ? ' (resumed)' : ''}`);
   return s;
 }
+
+// An open session holds about 400 MB, so one that nobody used for a while is closed. The next message
+// resumes it, with the conversation the model has already read. Not while a command it started still
+// runs (a web server, say), which would end with it.
+const IDLE_CLOSE_MS = Number(process.env.CLAUDE_REMOTE_IDLE_MS) || 30 * 60 * 1000;
+setInterval(() => {
+  for (const s of sessions.values()) {
+    if (s.busy || s.tasks || s.perms.size || s.asides || s.closed || !s.quietSince || Date.now() - s.quietSince < IDLE_CLOSE_MS) continue;
+    log(`Session ${s.chatId} closed: not used for ${Math.round(IDLE_CLOSE_MS / 60000)} min`);
+    retire(s);
+  }
+}, Math.min(60000, IDLE_CLOSE_MS / 4)).unref();
 
 // Closes a session so the next message resumes it on another model; waits (up to 15 s) for its
 // Claude Code process to finish, so two never write the same conversation.
@@ -628,6 +624,7 @@ async function pump(s) {
           genStart(s);
         } else if (m.subtype === 'status' && m.status) send(id, { type: 'status', text: String(m.status) });
         else if (m.subtype === 'api_retry') send(id, { type: 'status', text: `Retrying the model (attempt ${m.attempt})…` });
+        else if (m.subtype === 'background_tasks_changed') s.tasks = (m.tasks || []).filter((t) => !t.ambient).length;
         else if (m.subtype === 'compact_boundary') {
           send(id, { type: 'status', text: 'Compacted the conversation to free up context.' });
           const c = m.compact_metadata || {};
@@ -687,6 +684,7 @@ async function pump(s) {
       case 'result': {
         genEnd(s);
         s.busy = false;
+        s.quietSince = Date.now();
         const t = s.turn || { tokens: 0, thinking: 0, genSeconds: 0, ttft: null, calls: 0 };
         s.turn = null;
         const u = m.usage || {};
