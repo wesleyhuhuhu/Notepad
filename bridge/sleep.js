@@ -158,9 +158,11 @@ module.exports = function sleepy(cfg, log, d) {
   }
   let wokeAt = 0;
 
-  async function sleepNow() {
+  let pressed = false; // someone pressed "Sleep now", and it isn't asleep yet
+  async function sleepNow(byHand = false) {
     if (going) return;
     going = true;
+    pressed = byHand;
     const before = uses;
     const changed = () => uses !== before || !!d.busy();
     try {
@@ -172,7 +174,8 @@ module.exports = function sleepy(cfg, log, d) {
       log('Sleep: going to sleep');
       const at = Date.now();
       await pause(d.settleMs === undefined ? 1500 : d.settleMs); // for the log and the open pages
-      if (changed()) return;
+      if (changed()) return log('Sleep: used again at the last moment, so it stays awake');
+      pressed = false;
       held = false; // power.ps1 lets go before it sleeps
       const r = await power('sleep');
       if (r.error) problem = r.error;
@@ -180,7 +183,7 @@ module.exports = function sleepy(cfg, log, d) {
     } catch (e) {
       log(`Sleep: ${e.message}`);
     } finally {
-      going = false;
+      going = pressed = false;
       await awake(uses !== before);
     }
   }
@@ -224,9 +227,11 @@ module.exports = function sleepy(cfg, log, d) {
 
   return {
     enabled: true,
-    // Someone used the website, the app or the API.
-    touch() {
+    // Someone used the website, the app or the API. `onlyLooked`: they only opened a page or a chat, which
+    // doesn't call off a "Sleep now".
+    touch(onlyLooked) {
       last = Date.now();
+      if (onlyLooked && pressed) return;
       uses++;
       if (!going) load();
     },
@@ -238,7 +243,7 @@ module.exports = function sleepy(cfg, log, d) {
       if (going) return '';
       if (Date.now() - picoAt > 60000) await tell('awake');
       const why = await reason(true);
-      if (!why) setTimeout(sleepNow, d.settleMs === undefined ? 500 : d.settleMs);
+      if (!why) setTimeout(() => sleepNow(true), d.settleMs === undefined ? 500 : d.settleMs);
       return why;
     },
     setMinutes(n) {

@@ -2251,7 +2251,7 @@ const server = http.createServer(async (req, res) => {
     if (!/^\/v1\//.test(url.pathname)) return json(res, 403, { error: 'A session\'s own token only reaches the model.' });
     req.headers['x-local-llm-chat'] = req.user.session;
   }
-  if (isUse(req, url) && url.pathname !== '/api/sleep') sleep.touch();
+  if (isUse(req, url) && url.pathname !== '/api/sleep') sleep.touch(req.method === 'GET');
 
   try {
     // Chats stored on this PC and their background runs (bridge/chats.js).

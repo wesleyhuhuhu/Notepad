@@ -5511,6 +5511,7 @@ void main(){
 
   $('settings').addEventListener('close', () => {
     if ($('settings').returnValue !== 'save') return;
+    const { bridgeUrl, token } = settings;
     settings = {
       bridgeUrl: $('sUrl').value.trim(),
       token: $('sToken').value.trim(),
@@ -5519,7 +5520,8 @@ void main(){
     };
     for (const k of Object.keys(settings)) store.set(k, settings[k]);
     applyTheme();
-    connect();
+    // Not every time: connecting wakes the PC, or keeps it from sleeping after "Sleep now".
+    if (settings.bridgeUrl !== bridgeUrl || settings.token !== token) connect();
   });
 
   $('sTest').addEventListener('click', async () => {
