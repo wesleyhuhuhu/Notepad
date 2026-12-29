@@ -15,11 +15,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.rmSync(D, { recursive: true, force: true });
 for (const d of ['bridge', 'm', 'projects/Weather App', 'projects/demo']) fs.mkdirSync(path.join(D, d), { recursive: true });
 for (const f of fs.readdirSync(path.join(REPO, 'bridge'))) if (/\.js$/.test(f)) fs.copyFileSync(path.join(REPO, 'bridge', f), path.join(D, 'bridge', f));
-// Every page and app gets a name on a stand-in for ntfy.sh, where a note wakes the PC (below, on 8892).
+// Every page and app gets a name in a stand-in for the mailbox, where a note wakes the PC (below, on 8892).
 {
   const f = path.join(D, 'bridge/server.js'), s = fs.readFileSync(f, 'utf8'), at = 'invite: user && user.admin ? people.invite() : undefined,';
   if (!s.includes(at)) throw new Error('the status reply changed: look at the stand-in');
-  fs.writeFileSync(f, s.replace(at, at + " wake: { server: 'http://127.0.0.1:8892', topic: 'pc-test' }, sleep: user && user.admin ? { minutes: 0, times: [0, 10, 30, 60], proven: false, ready: true } : undefined,"));
+  fs.writeFileSync(f, s.replace(at, at + " wake: { url: 'http://127.0.0.1:8892', key: 'test-key', name: 'pc-test' }, sleep: user && user.admin ? { minutes: 0, times: [0, 10, 30, 60], proven: false, ready: true } : undefined,"));
 }
 const sizes = { 'qwen4-35b': 524288, nano: 720896, 'small-one': 9000 };
 fs.copyFileSync(path.join(HERE, 'serve.cjs'), path.join(D, 'm/serve'));
@@ -90,14 +90,17 @@ net.createServer((c) => {
     if (!String(d).startsWith('up')) { for (const s of through) s.destroy(); gate.close(done); } else if (gate.listening) done(); else gate.listen(8890, '127.0.0.1', done);
   });
 }).listen(8891, '127.0.0.1');
-// ntfy.sh and the Pico that wakes the PC: awake 12 seconds after a note. There it can be read whether it sleeps.
+// The mailbox (wake/mailbox.sql) and the Pico that wakes the PC: awake 12 seconds after a note.
 http.createServer((q, r) => {
   let body = '';
   q.on('data', (c) => (body += c));
   q.on('end', () => {
-    if (q.method === 'POST' && q.url === '/pc-test' && napping && body === 'wake') { console.log('waking'); setTimeout(() => { napping = false; if (!gate.listening) gate.listen(8890, '127.0.0.1'); }, 12000); }
-    r.writeHead(200, { 'content-type': 'application/x-ndjson' });
-    r.end(JSON.stringify({ id: 'a1', time: 1, event: 'message', topic: 'pc-test-s', message: q.url.startsWith('/pc-test-s/json') && napping ? 'asleep' : 'awake' }) + '\n');
+    let name = '';
+    try { name = JSON.parse(body).name; } catch {}
+    if (name !== 'pc-test' || q.headers.apikey !== 'test-key') { r.writeHead(404); return r.end('{}'); }
+    if (q.url === '/rest/v1/rpc/pc_wake' && napping) { console.log('waking'); setTimeout(() => { napping = false; if (!gate.listening) gate.listen(8890, '127.0.0.1'); }, 12000); }
+    r.writeHead(200, { 'content-type': 'application/json' });
+    r.end(JSON.stringify(q.url.endsWith('pc_look') ? { asleep: napping, note: 0, age: null } : true));
   });
 }).listen(8892, '127.0.0.1');
 

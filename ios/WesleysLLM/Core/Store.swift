@@ -114,7 +114,8 @@ enum Phase: String { case idle, read, think, write, wait }
     @ObservationIgnored private var loadingAgain: Task<Void, Never>?
     @ObservationIgnored private var lookAgain: Task<Void, Never>? // while the PC can't be reached
     @ObservationIgnored private var tries = 0
-    var asleep = false // the PC sleeps, says the note its Pico left (Waker.swift)
+    var asleep = false // the PC sleeps, says the mailbox (Waker.swift)
+    @ObservationIgnored private var dozing = Date.distantPast // when it said it was about to sleep. For a moment it still answers.
     @ObservationIgnored var waking: Task<Bool, Never>?
     @ObservationIgnored private var statusTurn = 0
     @ObservationIgnored private var plainSwitch: (chat: String, from: String, to: String)?
@@ -278,6 +279,7 @@ enum Phase: String { case idle, read, think, write, wait }
         let turn = statusTurn
         do {
             let j = try await api.json("/api/status" + (here ? "?here=1" : ""), timeout: 20, quiet: true), s = Status(j)
+            if dozing.timeIntervalSinceNow > -4 { throw ApiError(message: "", unreachable: true) }
             status = s
             keepWaker(j.obj("wake"))
             asleep = false
@@ -328,6 +330,7 @@ enum Phase: String { case idle, read, think, write, wait }
     private func fellAsleep() {
         guard waking == nil else { return }
         asleep = true
+        dozing = Date()
         problem = Self.sleeping
         tries = max(tries, 1)
         lookAgain?.cancel()
