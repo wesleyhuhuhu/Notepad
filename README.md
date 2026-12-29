@@ -27,7 +27,8 @@ GitHub Pages only serves static files, so the page can't run the model itself. I
 | `bridge/hosts.js` | Computers that run Claude Code sessions for the website, and those sessions. |
 | `bridge/people.js` | What each person may reach with Codepad: everything, their own projects, or nothing. |
 | `host/folder-guard.mjs` | Refuses commands that reach outside the session's folder, for people with limited access. |
-| `bridge/chats/` | Your chats and sessions, one folder each (messages plus attached images). Never committed. |
+| `bridge/chats/` | Your chats and sessions, one folder each (messages plus attached images and files). Never committed. |
+| `reader/` | Turns PDF, Word, Excel, PowerPoint and EPUB files into text, with [MarkItDown](https://github.com/microsoft/markitdown). Set it up once with `reader\setup.ps1`. |
 | `host/claude-remote.mjs` | The program that runs Claude Code sessions on a computer (uses the Claude Agent SDK). The PC starts its own copy. |
 | `cli/` | `claude-local` (Claude Code in a terminal with your model) and `claude-remote` (let the website run sessions on another computer). |
 | `bridge/config.json` | Your settings and **secret access token**. Created on first run; never committed. |
@@ -76,6 +77,11 @@ If the model can see images (the model menu says so), attach them with the paper
 - Up to 16 images per message, counting each video frame.
 - Images use context: on Qwen3.8 27B, one token per 32×32 pixels, so a 1280×800 image is about 1,000 tokens and a video frame about 350. Earlier images are sent again with every message in the same chat.
 - Attached images are saved on the PC with the chat (`bridge/chats/<id>/files/`), so the model can still see them after a reload or from another device.
+
+**Files** can be attached to a chat, too, up to 10 MB each and 25 MB per message, with any model:
+- **Text files** (code, `.txt`, `.html`, `.bat`, `.csv`, …) go to the model as they are. **PDF, Word (`.docx`), Excel, PowerPoint (`.pptx`) and EPUB** files go as their text, with tables and speaker notes but without pictures (`bridge/documents.js`, `reader/`). A scan has no text: attach photos of its pages instead.
+- The model gets up to 600,000 characters per message, less if its context is small. If a file is longer, its label says how much was sent ("first 27%").
+- **Set up the reader** (once, needs Python 3.10+, about 90 MB to download): `powershell -ExecutionPolicy Bypass -File reader\setup.ps1`, then restart the bridge. Without it, only text files work. It makes its own Python environment in `reader/.venv`, with the exact versions in `reader/requirements.txt`. Each file is read in a process of its own that is ended after 90 seconds, and nothing in a document is opened or run: no links, no linked pictures, no macros.
 
 ## Context and compaction
 
@@ -266,6 +272,9 @@ The website calls these sessions **Codepad**; underneath, they are Claude Code. 
 - **Plans** (`ExitPlanMode`): in Plan mode the finished plan comes as a card: **Approve** (it then asks before each change and command), **Approve and allow file changes**, or **Ask for changes**, which keeps it in Plan mode. For guests the plan file is in the project, under `.claude/plans/`.
 - **Checklist** (`TaskCreate`, `TaskUpdate`, `TaskList`, `TaskGet`): what it set itself to do, as one card in the reply that follows the work and folds when it's done (`bridge/checklist.js`). The list is kept outside the conversation, so it survives compacting; what's still open comes back in a later reply.
 - **Background commands** can be stopped by the model itself (`TaskStop`), instead of ending every program with that name.
+- **Documents** (`read_document`): PDF and Office files in the folder are read as text through `reader/`, long ones in parts of 40,000 characters. Like Read, it asks only outside the folder.
+- **A browser** (`@playwright/mcp`, Microsoft's [Playwright MCP](https://github.com/microsoft/playwright-mcp)): the model can open the pages it makes, click, type, read errors and take screenshots, which you see by opening the step. It's the Chrome or Edge on that computer, without a window and with an empty profile, so none of your logins. It asks the first time; **Allow the browser this session** covers the rest. It starts when it's first used, needs about 0.6 GB while it's open, and closes after 5 minutes without use. Adds about 3,000 tokens of tool descriptions. **Not for people with limited access**: a page can reach whatever this PC can, and Playwright says itself that it's no security boundary. The tool that runs code outside the page is left out (`BROWSER_OFF` in `host/claude-remote.mjs`).
+- **Plan mode asks you**, not the model, before a command: Claude Code would otherwise let the model judge that itself (`useAutoModeDuringPlan`).
 
 **Set up the PC** (once): `npm install --omit=optional` in the `host` folder, then restart the bridge. New project folders show up in the Codepad dialog within a few seconds. The bridge window shows `Claude Code host "<name>" connected`. To turn it off, set `"codeHost": false` in `bridge/config.json`; `"codeHostName"` changes the name shown.
 

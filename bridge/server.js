@@ -2250,6 +2250,7 @@ const chats = require('./chats')({
   },
   laneOf: (model) => (second.has(model) ? 'second' : 'main'),
   modelFor,
+  contextOf: knownContext,
   people,
 });
 // Computers that run Claude Code sessions for the website (bridge/hosts.js, host/claude-remote.mjs).
