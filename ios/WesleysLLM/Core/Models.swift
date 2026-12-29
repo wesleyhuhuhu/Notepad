@@ -219,7 +219,9 @@ struct Question: Identifiable {
     // questions and plans, which come as approvals with a card of their own (Views/Asks.swift)
     var asked = false // the step one came with, which isn't shown
     var picks: [Int: Set<String>] = [:] // picked, not sent yet
-    var answers: [String: String] = [:], said = "", how = "" // what you made of it: picks, your own words, the approval mode
+    var answers: [String: String] = [:] // what you made of it: picks,
+    var said = "" // your own words,
+    var how = "" // and the approval mode for a plan
     @ObservationIgnored let body = BodyModel()
 
     init(_ kind: Kind, text: String = "") { self.kind = kind; self.text = text }

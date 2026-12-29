@@ -1,7 +1,7 @@
 import SwiftUI
 
 // A question from Codepad, or its finished plan: a card to answer, then what was made of it.
-struct AskCard: View {
+struct CodepadAsk: View {
     @Environment(Store.self) private var store
     let m: Message
     @Bindable var b: Block
