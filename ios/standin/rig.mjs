@@ -1,6 +1,7 @@
 // The real bridge from this repository, with a stand-in model and a stand-in computer for Codepad,
 // for testing the app:   node ios/standin/rig.mjs
 // Bridge on http://127.0.0.1:8899, login "test-login-only" (only this test copy knows it).
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -142,6 +143,21 @@ async function job(c) {
   const extras = { question: 'Which extras do you want?', header: 'Extras', multiSelect: true, options: [{ label: 'Dark mode', description: 'Follows the system' }, { label: 'Sounds', description: 'A click when it is pressed' }] };
   if (/question/.test(c.content)) { if (await ask('AskUserQuestion', { questions: /two/.test(c.content) ? [colour, extras] : [colour] })) { await say('Your answer is noted.'); await seen(21500); await end(); } return; }
   if (/make a plan/i.test(c.content)) { if (await ask('ExitPlanMode', { plan: '# A greeting\n\n**Context:** the page has no greeting yet.\n\n1. Create `greet.txt`\n2. Show it on the page\n3. Check it in the browser\n\n| File | Change |\n|---|---|\n| greet.txt | new |' })) { await say('The plan is settled.'); await seen(21800); await end(); } return; }
+  if (/in the browser/.test(c.content)) {
+    const B = 'mcp__browser__browser_', url = 'http://127.0.0.1:5173/', requestId = 'b' + Date.now();
+    await tool('d1', 'mcp__files__read_document', { file_path: 'uploads/brief.docx' }, 'The page is for a tiny shop.');
+    await send(id, { type: 'tool_use', toolId: requestId, name: B + 'navigate', input: JSON.stringify({ url }) }, { type: 'permission_request', requestId, toolName: B + 'navigate', input: JSON.stringify({ url }) });
+    const a = await new Promise((r) => waiting.set(id, { requestId, r }));
+    waiting.delete(id);
+    if (!a) return;
+    await send(id, { type: 'permission_resolved', requestId, allow: a.allow, always: a.always }, { type: 'tool_result', toolId: requestId, ok: a.allow, result: '### Page' });
+    await tool('b2', B + 'type', { element: 'Name box', target: 'e4', text: 'Ada' }, 'ok');
+    await send(id, { type: 'tool_use', toolId: 'b3', name: B + 'take_screenshot', input: '{"scale":"css"}' });
+    await send(id, { type: 'tool_result', toolId: 'b3', ok: true, result: '[Screenshot](page.png)', image: 'data:image/png;base64,' + picture().toString('base64') });
+    await say('The page works.');
+    await seen(22500);
+    return end();
+  }
   if (/checklist/.test(c.content)) {
     const names = ['Read the code', 'Write the fix', 'Run the tests'], step = (n, status) => tool(`u${n}${status}`, 'TaskUpdate', { taskId: String(n), status }, `Updated task #${n} status`);
     for (const [i, subject] of names.entries()) await tool('c' + i, 'TaskCreate', { subject, description: subject, activeForm: ['Reading the code', 'Writing the fix', 'Running the tests'][i] }, `Task #${i + 1} created successfully: ${subject}`);
@@ -174,6 +190,20 @@ async function job(c) {
   await seen(27300);
   await end();
 }
+// A picture as a page would look: a header, and two boxes under it.
+function picture(w = 1280, h = 800) {
+  const rows = Buffer.alloc((w * 3 + 1) * h, 255);
+  for (let y = 0; y < h; y++) {
+    rows[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      const c = y < 90 ? [76, 60, 200] : y > 180 && y < 520 && (x % 640) > 60 && (x % 640) < 580 ? [225, 228, 245] : [250, 250, 253];
+      rows.set(c, y * (w * 3 + 1) + 1 + x * 3);
+    }
+  }
+  const part = (type, data) => { const b = Buffer.concat([Buffer.from(type), data]), n = Buffer.alloc(4), s = Buffer.alloc(4); n.writeUInt32BE(data.length); s.writeUInt32BE(zlib.crc32(b)); return Buffer.concat([n, b, s]); };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', zlib.deflateSync(rows)), part('IEND', Buffer.alloc(0))]);
+}
 async function listen() {
   const r = await fetch(BASE + '/api/hosts/testpc/commands', { headers: H });
   let buf = '';
@@ -205,6 +235,8 @@ async function chat(title, body, headers, ...texts) {
 await chat('Rate limiter', {}, H, 'Write a rate limiter for the bridge, fast please');
 await chat('Forecast page', { project: 'Weather App' }, H, 'Explain the forecast page');
 await chat("Alex's trip", {}, { ...H, Authorization: 'Bearer test-login-for-alex' }, 'Plan a weekend trip');
+await chat('With a file', {}, H, 'short');
+await api(`/api/chats/${(await api('/api/chats')).chats.find((x) => x.title === 'With a file').id}/messages`, { content: 'What is in this?', attachments: [{ kind: 'file', name: 'notes.txt', data: Buffer.from('The code word is marigold.').toString('base64') }] });
 await chat('Cards', { kind: 'code', host: 'testpc', cwd: path.join(root, 'demo'), permissionMode: 'default' }, H, 'A short one');
 await chat('Many steps', { kind: 'code', host: 'testpc', cwd: path.join(root, 'demo'), permissionMode: 'allowAll' }, H, 'Take many steps');
 const long = await chat('Long chat', {}, H, ...Array.from({ length: 12 }, (_, i) => `Fast showcase number ${i + 1}: write the limiter again`));

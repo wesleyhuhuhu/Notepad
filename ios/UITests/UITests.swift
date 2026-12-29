@@ -245,6 +245,18 @@ final class PhoneTests: Base {
         idle(60); see(words("3 of 3 done"), "all done"); pause(1); XCTAssertFalse(el("todo").exists, "it folds when everything is done"); snap("101 all done")
         tap(el("checklist"), "the folded checklist"); see(el("todo"), "its steps"); pause(); snap("102 open again")
     }
+    // Trying a page in the browser: asked once, steps in plain words, and the screenshot; and a file in a chat.
+    func testKBrowser() {
+        start()
+        open("With a file"); see(label("notes.txt"), "the file"); snap("103 file in a chat")
+        open("Cards")
+        say("Try it in the browser"); see(words("Use the browser for this?"), "the approval", 60); see(label("Read uploads/brief.docx"), "a document it read"); snap("104 browser")
+        see(label("Allow the browser this session"), "for all of it"); tap(el("always"), "Allow the browser"); idle(60)
+        see(label("Browser: type \"Ada\" in Name box"), "a step in plain words"); tap(label("Browser: take a screenshot"), "the screenshot step")
+        if see(el("shot"), "the picture") { let f = el("shot").frame; XCTAssertGreaterThan(f.width, 200); XCTAssertEqual(f.width / f.height, 1.6, accuracy: 0.05, "its own shape") }
+        snap("105 screenshot")
+        app.terminate(); start(); open("Cards"); tap(label("Browser: take a screenshot"), "the step, opened again"); see(el("shot"), "the picture again", 30)
+    }
     func test4Sheets() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")

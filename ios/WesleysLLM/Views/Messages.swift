@@ -93,7 +93,7 @@ struct UserRow: View {
         VStack(alignment: .trailing, spacing: 3) {
             VStack(alignment: .trailing, spacing: 8) {
                 if !m.attachments.isEmpty {
-                    Flow(spacing: 8, trailing: true) { ForEach(m.attachments) { a in Thumb(image: a.thumb, name: a.name, file: a.kind == "file", badge: a.kind == "video" ? "▶ \(a.frames) frames" : "") } }
+                    Flow(spacing: 8, trailing: true) { ForEach(m.attachments) { a in Thumb(image: a.thumb, name: a.name, file: a.kind == "file", badge: a.kind == "video" ? "▶ \(a.frames) frames" : a.badge) } }
                 }
                 if !m.content.isEmpty { Text(verbatim: m.content).font(.g(15.5)).foregroundStyle(C.text).lineSpacing(5) }
             }

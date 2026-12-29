@@ -71,7 +71,7 @@ struct Composer: View {
         .animation(Move.soft, value: live.isEmpty).animation(Move.snap, value: store.commandHits).animation(Move.snap, value: store.pending.count)
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: Media.maxImages, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, items in guard !items.isEmpty else { return }; photos = []; Task { await take(items) } }
-        .fileImporter(isPresented: $pickFiles, allowedContentTypes: store.isCode ? [.item] : [.image, .movie], allowsMultipleSelection: true) { r in if case .success(let urls) = r { urls.forEach(store.add(file:)) } }
+        .fileImporter(isPresented: $pickFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in if case .success(let urls) = r { urls.forEach(store.add(file:)) } }
         .fullScreenCover(isPresented: $camera) { Camera { d in if let d { store.add(image: d, name: "photo.jpg") } }.ignoresSafeArea() }
         .onChange(of: store.focusInput) { focused = true }
         .onChange(of: focused) { _, f in if !f { withAnimation(Move.fade) { store.showAllCommands = false } } }
@@ -108,12 +108,11 @@ struct Composer: View {
     }
     private var attach: some View {
             SwiftUI.Menu {
-                Button("Photo library", systemImage: "photo.on.rectangle") { pickPhotos = true }
-                if UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take a photo", systemImage: "camera") { camera = true } }
+                Button("Photo library", systemImage: "photo.on.rectangle") { pickPhotos = true }.disabled(!store.canAttach)
+                if store.canAttach, UIImagePickerController.isSourceTypeAvailable(.camera) { Button("Take a photo", systemImage: "camera") { camera = true } }
                 Button("Choose files", systemImage: "folder") { pickFiles = true }
             } label: { Image(systemName: "paperclip").font(.system(size: 18, weight: .medium)).foregroundStyle(C.muted).frame(width: 40, height: 40).contentShape(Rectangle()) }
-                .disabled(!store.canAttach).opacity(store.canAttach ? 1 : 0.4)
-                .accessibilityLabel(store.canAttach ? (store.isCode ? "Attach files or images" : "Attach images or a video") : "The selected model can't see images").accessibilityIdentifier("attach")
+                .accessibilityLabel("Attach files or images").accessibilityIdentifier("attach")
                 .matchedGeometryEffect(id: "attach", in: spot)
     }
     // Ask aside, and Send while a reply runs (it waits its turn then); the last one is Send, or Stop.

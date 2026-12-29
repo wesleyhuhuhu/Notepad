@@ -73,7 +73,13 @@ struct StepRow: View {
                     .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 35).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityIdentifier("step")
-                if b.open {
+                if b.open, let shot = b.shot {
+                    // Shows the picture; what the step says is only where that is.
+                    Image(uiImage: shot).resizable().scaledToFit().frame(maxHeight: 420).clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(C.border)).padding(.leading, 8).padding(.bottom, 9)
+                        .contextMenu { ShareLink(item: Image(uiImage: shot), preview: SharePreview(b.line)) }
+                        .transition(.opacity).accessibilityLabel(b.line).accessibilityIdentifier("shot")
+                } else if b.open {
                     Output(text: b.result.map { $0.isEmpty ? "(no output)" : $0 } ?? (b.later ? "Loading…" : "(running…)")).padding(.leading, 8).padding(.bottom, 9).transition(.opacity)
                 }
             }

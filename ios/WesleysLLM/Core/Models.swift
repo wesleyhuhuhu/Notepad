@@ -133,7 +133,10 @@ struct Gen: Equatable {
 struct Attached: Identifiable, Equatable {
     let id = UUID()
     let kind: String, name: String, thumb: UIImage?, frames: Int
+    let chars: Int, badge: String // of a file: how much of it the model gets, and which part of it that is
     init(_ j: J) {
+        let all = j.int("chars") ?? 0, kept = j.int("kept")
+        chars = kept ?? all; badge = kept.map { "first \(max(1, $0 * 100 / max(1, all)))%" } ?? ""
         kind = j.str("kind") ?? "image"; name = j.str("name") ?? ""; frames = j.int("frames") ?? 0
         thumb = j.str("thumb").flatMap { UIImage.fromDataURL($0) }
     }
@@ -208,6 +211,7 @@ struct Question: Identifiable {
     var rawInput = ""
     var ok: Bool?
     var result: String?
+    var shot: UIImage? // the picture it gave back, such as a screenshot
     var open = false
     var later = false // left out when the chat was opened (Store.fill)
     // approvals
@@ -241,10 +245,11 @@ struct Question: Identifiable {
         b.later = j.flag("later") ?? false
         b.asked = j.flag("asked") ?? false
         b.take(answer: j)
+        b.shot = j.str("image").flatMap { UIImage.fromDataURL($0) }
         return b
     }
     func fill(_ j: J) {
-        text = j.str("text") ?? ""; take(input: j["input"]); result = j.has("result") ? Block.words(j["result"]) : nil
+        text = j.str("text") ?? ""; take(input: j["input"]); result = j.has("result") ? Block.words(j["result"]) : nil; shot = j.str("image").flatMap { UIImage.fromDataURL($0) }
         later = false
     }
     func take(answer j: J) {
@@ -275,9 +280,37 @@ struct Question: Identifiable {
         }
     }
 
+    // The browser's tools, as what they do.
+    static let browser = "mcp__browser__browser_"
+    var inBrowser: Bool { name.hasPrefix(Block.browser) }
+    private var browserLine: String {
+        let a = input ?? [:], what = String(name.dropFirst(Block.browser.count)), on = a.str("element") ?? a.str("target") ?? "the page"
+        switch what {
+        case "navigate": return "open " + (a.str("url") ?? "a page")
+        case "navigate_back": return "go back"
+        case "snapshot": return "read the page"
+        case "take_screenshot": return "take a screenshot"
+        case "click": return "click " + on
+        case "hover": return "point at " + on
+        case "type": return "type \"" + (a.str("text") ?? "") + "\" in " + on
+        case "press_key": return "press " + (a.str("key") ?? "a key")
+        case "fill_form": return "fill in a form"
+        case "select_option": return "choose an option in " + on
+        case "drag": return "drag something"
+        case "console_messages": return "read the page's errors and messages"
+        case "network_requests": return "look at the page's requests"
+        case "evaluate": return "run a script in the page"
+        case "resize": return "change the window size"
+        case "handle_dialog": return "answer a dialog"
+        case "wait_for": return "wait"
+        default: return what.replacingOccurrences(of: "_", with: " ")
+        }
+    }
     var line: String {
         let a = input ?? [:]
+        if inBrowser { return "Browser: " + browserLine }
         switch name {
+        case "mcp__files__read_document": return "Read " + (a.str("file_path") ?? "a document")
         case "Bash": return "$ " + (a.str("command") ?? "")
         case "Read", "Write", "Edit": return name + " " + (a.str("file_path") ?? "")
         case "Glob", "Grep": return name + " " + (a.str("pattern") ?? "") + (a.str("path").map { " in " + $0 } ?? "")
@@ -294,9 +327,10 @@ struct Question: Identifiable {
     }
     var whole: String { line + (result.map { "\n\n" + $0 } ?? "") }
     var icon: String {
+        if inBrowser { return "globe" }
         switch name {
         case "Bash", "TaskStop": return "terminal"
-        case "Read": return "doc.text"
+        case "Read", "mcp__files__read_document": return "doc.text"
         case "Write", "Edit", "NotebookEdit": return "pencil"
         case "Glob", "Grep": return "magnifyingglass"
         case "WebFetch", "WebSearch": return "globe"
@@ -311,13 +345,18 @@ struct Question: Identifiable {
         case "Bash": s = (a.str("command") ?? "") + (a.str("description").map { "\n\n# " + $0 } ?? "")
         case "Write": s = (a.str("file_path") ?? "") + "\n\n" + String((a.str("content") ?? "").prefix(3000))
         case "Edit": s = (a.str("file_path") ?? "") + "\n\n- " + String((a.str("old_string") ?? "").prefix(1500)) + "\n+ " + String((a.str("new_string") ?? "").prefix(1500))
-        default: s = Block.words(a)
+        default:
+            guard inBrowser else { s = Block.words(a); break }
+            s = browserLine.prefix(1).uppercased() + browserLine.dropFirst()
+            if name.hasSuffix("_evaluate"), let f = a.str("function") { s += "\n\n" + f }
+            if name.hasSuffix("_fill_form") { s += "\n\n" + Block.words(a["fields"]) }
         }
         if let blockedPath { s += "\n\n(outside the session folder: \(blockedPath))" }
         return s
     }
     var question: String {
-        ["Bash": "Run this command?", "Write": "Create or overwrite this file?", "Edit": "Make this change?", "WebFetch": "Open this web page?", "WebSearch": "Search the web?"][name] ?? "Use \(name)?"
+        if inBrowser { return "Use the browser for this?" }
+        return ["mcp__files__read_document": "Read this document?", "Bash": "Run this command?", "Write": "Create or overwrite this file?", "Edit": "Make this change?", "WebFetch": "Open this web page?", "WebSearch": "Search the web?"][name] ?? "Use \(name)?"
     }
 }
 

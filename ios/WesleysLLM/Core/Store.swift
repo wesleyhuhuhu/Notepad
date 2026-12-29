@@ -791,7 +791,7 @@ enum Phase: String { case idle, read, think, write, wait }
             add(b)
         case "tool_result":
             guard let b = m.blocks?.last(where: { $0.kind == .tool && $0.toolId == ev.str("toolId") }) else { return }
-            withAnimation(Move.pop) { b.ok = ev.flag("ok") ?? false; b.result = Block.words(ev["result"]) }
+            withAnimation(Move.pop) { b.ok = ev.flag("ok") ?? false; b.result = Block.words(ev["result"]); if let i = ev.str("image").flatMap({ UIImage.fromDataURL($0) }) { b.shot = i } }
         case "permission_request":
             let b = Block(.permission)
             b.requestId = ev.str("requestId") ?? ""; b.name = ev.str("toolName") ?? ""; b.take(input: ev["input"]); b.blockedPath = ev.str("blockedPath"); b.state = "pending"
@@ -860,7 +860,7 @@ enum Phase: String { case idle, read, think, write, wait }
         }
         let (s, live) = sendable
         var chars = s?.content.count ?? 0, images = 0
-        for m in live { chars += m.content.count; images += m.attachments.reduce(0) { $0 + max(1, $1.frames) } }
+        for m in live { chars += m.content.count; for a in m.attachments { if a.kind == "file" { chars += a.chars } else { images += max(1, a.frames) } } }
         return Meter(used: live.isEmpty && s == nil ? 0 : (Double(chars) / 4 + Double(images) * 1000 + 1500).rounded(), approx: true)
     }
     private var loadedContext: Double? {
@@ -1259,7 +1259,7 @@ enum Phase: String { case idle, read, think, write, wait }
         if sending { return }
         let text = (override ?? input).trimmed
         if typed, pending.contains(where: \.loading) { return flash("Still reading attachments…") }
-        let atts = typed ? pending.filter { $0.error == nil && (!$0.images.isEmpty || (isCode && $0.kind == "file" && $0.data != nil)) } : []
+        let atts = typed ? pending.filter { $0.error == nil && (!$0.images.isEmpty || ($0.kind == "file" && $0.data != nil)) } : []
         if text.isEmpty, atts.isEmpty { return }
         if typed, atts.isEmpty, text.hasPrefix("/") {
             switch await command(text) { case .yes: input = ""; return; case .keep: return; case .no: break }
@@ -1328,6 +1328,7 @@ enum Phase: String { case idle, read, think, write, wait }
     // What "for this session" covers, said on the button (alwaysAllow in bridge/hosts.js).
     func alwaysWhat(_ b: Block) -> String? {
         guard !inTerminal, b.blockedPath == nil else { return nil }
+        if b.inBrowser { return "the browser" }
         return ["Bash": "all commands", "Write": "all file changes", "Edit": "all file changes"][b.name]
     }
     func newSession() {

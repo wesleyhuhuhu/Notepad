@@ -87,6 +87,7 @@ extension Store {
     var canAttach: Bool { isCode || visionAvailable }
 
     private func room() -> Bool {
+        if !canAttach { flash("The selected model can't see images or videos."); return false }
         if imageCount < Media.maxImages { return true }
         flash("Up to \(Media.maxImages) images per message (a video counts as up to \(Media.maxFrames)).")
         return false
@@ -130,7 +131,6 @@ extension Store {
             if (try? FileManager.default.copyItem(at: url, to: copy)) != nil { add(video: copy, name: name) }
             return
         }
-        guard isCode else { return flash("Chats take images and videos. Codepad sessions take any file.") }
         if let n = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, n > Media.maxFile { return flash("\"\(name)\" is too big (up to 10 MB per file).") }
         let p = Pending(kind: "file", name: name)
         p.data = try? Data(contentsOf: url)
