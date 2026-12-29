@@ -16,7 +16,7 @@ enum Piece: Equatable {
 indirect enum MdBlock: Equatable {
     case para([Piece])
     case heading(Int, [Piece])
-    case code(String, lang: String)
+    case code(String, lang: String, file: String)
     case math(String, raw: String)
     case rule
     case quote([MdBlock])
@@ -28,7 +28,7 @@ indirect enum MdBlock: Equatable {
         switch j.str("t") {
         case "p": return .para(pieces(j["i"]))
         case "h": return .heading(j.int("d") ?? 1, pieces(j["i"]))
-        case "code": return .code(j.str("s") ?? "", lang: j.str("lang") ?? "")
+        case "code": return .code(j.str("s") ?? "", lang: j.str("lang") ?? "", file: j.str("file") ?? "")
         case "math": return .math(j.str("m") ?? "", raw: j.str("raw") ?? "")
         case "hr": return .rule
         case "quote": return .quote(j.list("b").compactMap(parse))

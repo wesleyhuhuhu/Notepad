@@ -40,6 +40,139 @@
     },
   ] });
 
+  // ---- which file a code block is, for its header (the same in docs/index.html and the app's render.js)
+  // From the line that opens it (```js src/app.js), the text or heading before it, or a comment in its
+  // first line. The name has to fit the block's language, and if it isn't clear which of several is
+  // meant there is none: a wrong name is worse than no name.
+  const nameFiles = (() => {
+  const LANGS = `python py python3: py pyw pyi|javascript js jsx mjs node typescript ts tsx vue svelte: js mjs cjs jsx ts tsx mts cts vue svelte|html htm xhtml jinja: html htm xhtml vue svelte ejs hbs jinja j2 njk php|css scss sass less: css scss sass less|json jsonc json5: json jsonc json5 webmanifest geojson ipynb|yaml yml: yml yaml|toml: toml|ini cfg conf properties editorconfig: ini cfg conf properties cnf|xml svg xaml plist: xml svg xaml plist csproj vcxproj props targets config html storyboard|markdown md mdx: md mdx markdown|bash sh shell zsh fish: sh bash zsh fish|bat batch cmd dos: bat cmd|powershell ps1 pwsh ps: ps1 psm1 psd1|c h: c h|cpp c++ cc cxx hpp arduino: cpp cc cxx c h hpp hh ino|csharp cs c#: cs csx|java: java|kotlin kt kts: kt kts|groovy gradle: groovy gradle|swift: swift|objectivec objc objective-c: m mm h|go golang: go|rust rs: rs|ruby rb: rb rake|php: php|sql sqlite postgres postgresql mysql: sql|lua luau: lua luau|r: r|dart: dart|scala: scala|perl pl: pl pm|proto protobuf: proto|graphql gql: graphql gql|terraform hcl tf: tf tfvars hcl|asm nasm x86asm armasm assembly: asm s|glsl hlsl shader wgsl: glsl vert frag hlsl shader wgsl|vb vbnet vbscript vbs: vb vbs|registry reg: reg|autohotkey ahk: ahk|gdscript gd: gd|julia jl: jl|zig: zig|elixir ex exs: ex exs|haskell hs: hs|matlab: m|cmake: cmake|makefile make mk: mk|csv tsv: csv tsv|latex tex: tex bib|java-properties: properties|log: log`;
+  const EXTS = {}; // language -> its extensions
+  const LANG_OF = {}; // extension -> its language
+  for (const l of LANGS.split('|')) {
+    const [names, exts] = l.split(': ').map((x) => x.split(' '));
+    for (const n of names) EXTS[n] = exts;
+    for (const x of exts) LANG_OF[x] = LANG_OF[x] || names[0];
+  }
+  for (const x of ['txt', 'log', 'env', 'lock', 'sln', 'spec', 'service', 'desktop', 'map']) LANG_OF[x] = LANG_OF[x] || '';
+  const PLAIN = /^(|text|txt|plain|plaintext|none|console|output|terminal|code|file)$/;
+  const BARE = '(?:Dockerfile(?:\\.\\w+)?|Containerfile|Makefile|GNUmakefile|CMakeLists\\.txt|Jenkinsfile|Vagrantfile|Procfile|Gemfile|Rakefile|Caddyfile|\\.env(?:\\.\\w+)*|\\.(?:gitignore|gitattributes|dockerignore|npmrc|nvmrc|editorconfig|htaccess|bashrc|zshrc|profile|bash_profile|vimrc|babelrc|eslintrc|prettierrc))';
+  const FOLDERS = '(?:[A-Za-z]:[\\\\/]|[~.]{0,2}[\\\\/])?(?:[\\w@.+-]+[\\\\/])*';
+  const FILE = FOLDERS + '(?:' + BARE + '|[\\w@+][\\w@.+-]*\\.[A-Za-z]\\w{0,11})(?![\\w\\\\/])';
+  const WHOLE = new RegExp('^' + FILE + '$');
+  // Names of things that end like a file: Node.js, Next.js, Socket.io …
+  const NOT_FILES = /^(?:[A-Z]\w*|p5|d3)\.js$/;
+  const baseOf = (f) => f.replace(/^.*[\\/]/, '');
+  const extOf = (f) => (/\.(\w+)$/.exec(baseOf(f)) || [])[1]?.toLowerCase();
+  const isFile = (f) => new RegExp('^' + BARE + '$').test(baseOf(f)) || (extOf(f) in LANG_OF && /[^.]/.test(baseOf(f).replace(/\.\w+$/, '')));
+  // 2: this language's kind of file. 1: the language doesn't say. 0: another language's.
+  function fits(f, lang) {
+    const base = baseOf(f);
+    if (/^(diff|patch)$/.test(lang)) return 2;
+    if (PLAIN.test(lang)) return 1;
+    if (/^(Docker|Container)file/.test(base)) return /^docker/.test(lang) ? 2 : 0;
+    if (/makefile$/i.test(base)) return /^(make|makefile|mk)$/.test(lang) ? 2 : 0;
+    if (base === 'CMakeLists.txt') return lang === 'cmake' ? 2 : 0;
+    if (/^\./.test(base)) return /^(bash|sh|shell|env|dotenv|ini|conf|properties|gitignore|git|json|yaml|yml|toml|apache|apacheconf|nginx)$/.test(lang) ? 2 : 0;
+    const x = extOf(f);
+    if (EXTS[lang]) return EXTS[lang].includes(x) ? 2 : 0;
+    return x === lang ? 2 : 1;
+  }
+
+  // A block's words, with the start and end of `inline code` marked.
+  function wordsOf(t) {
+    if (t.type === 'codespan') return '\u0002' + t.text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&') + '\u0003';
+    if (t.type === 'br') return '\n';
+    if (t.type === 'list') return t.items.length ? wordsOf(t.items[t.items.length - 1]) : '';
+    if (t.type === 'code' || t.type === 'html') return '';
+    if (t.tokens) return t.tokens.map(wordsOf).join(t.type === 'list_item' || t.type === 'blockquote' ? '\n' : '');
+    return t.text || t.raw || '';
+  }
+  // The files a line of text names: { name, before, after }, with what stands around each.
+  function filesIn(line, lang) {
+    const out = [];
+    const clean = (s) => s.replace(/[\u0002\u0003*_]/g, '');
+    const add = (name, at, end) => {
+      if (!isFile(name)) return;
+      const before = clean(line.slice(0, at));
+      // "run app.py", "imported by app.py": the block is something else.
+      if (/\b(?:run|running|runs|start|execute|used by|called by|calls?|imports?|imported (?:by|in|from)|not in|isn't in|unlike|same as|next to|output of|see|import|include|put)\s+(?:your |the )?$/i.test(before)) return;
+      out.push({ name, before, after: clean(line.slice(end)), fit: fits(name, lang) });
+    };
+    const re = new RegExp('\\u0002([^\\u0003]*)\\u0003|https?:\\/\\/\\S+|(?<![\\w@.+\\\\/-])' + FILE, 'g');
+    for (let m; (m = re.exec(line)); ) {
+      if (m[1] !== undefined) {
+        const s = m[1].trim().replace(/:$/, '');
+        if (WHOLE.test(s) || /^(?:[A-Za-z]:|~|\.{0,2})[\\/][^<>:"|?*\n]+\.\w{1,12}$/.test(s) || (/^[\w@.+()[\]\\/-]+\.\w{1,12}$/.test(s) && /[()[\]]/.test(s))) add(s, m.index, re.lastIndex);
+      } else if (!/^https?:/.test(m[0]) && !NOT_FILES.test(m[0])) add(m[0], m.index, re.lastIndex);
+    }
+    return out;
+  }
+  // "app.py", "3. app.py: the core", "File: app.py (new)", "Here's the updated app.py:"
+  const LEAD = /^[^\p{L}]*(?:(?:here(?:'|’)?s|here is|this is|and|now|then|the|your|a|an|new|full|complete|updated|modified|corrected|fixed|final|whole|entire|main|file|filename|file name|path|save(?: this| it)? as|create|step \d+)[\s:.,–—-]*)*$/iu;
+  const strong = (f) => LEAD.test(f.before) && /^\s*(?:$|[:：—–(,]|-\s|\.$|\.\s)/.test(f.after);
+  const AND_MORE = new RegExp('^\\s*(?:and|or|&|,|\\/|\\+)\\s+(?:and\\s+)?' + FILE, 'i'); // "a.js and b.js"
+  const STOP = /(?<!\b(?:e\.g|i\.e|etc|vs|approx))[.!?]\s+(?=\S)/;
+  const one = (list) => (list.length && list.every((f) => f.name === list[0].name) ? list[0].name : '');
+  function pick(text, lang, heading) {
+    const lines = text.split('\n').filter((l) => l.trim()).slice(heading ? 0 : -2).reverse();
+    for (const l of lines) {
+      const all = filesIn(l, lang).filter((f) => f.fit);
+      const s = all.find(strong);
+      if (s) return s.name;
+      const sure = all.filter((f) => f.fit === 2);
+      if (!sure.length) continue;
+      if (one(sure)) return sure[0].name;
+      // Several: the one its last sentence is about ("In server.js, replace the import of config.js:").
+      const end = sure.filter((f) => !STOP.test(f.after));
+      if (one(end)) return end[0].name;
+      return end.length && end[0].before.split(STOP).pop().length < 40 && !AND_MORE.test(end[0].after) ? end[0].name : '';
+    }
+    return '';
+  }
+
+  // The language and file of one block; `seen` are the blocks before it.
+  function fileOf(token, seen) {
+    const info = (token.lang || '').trim();
+    let lang = (/^\{?\.?([^\s:{}=]*)/.exec(info) || [])[1].toLowerCase();
+    let file = '';
+    const named = /(?:title|file|filename|file_name|path|name)\s*[=:]\s*(?:"([^"]+)"|'([^']+)'|([^\s}]+))/i.exec(info);
+    if (named) { file = named[1] || named[2] || named[3]; if (!named.index) lang = ''; }
+    else file = info.split(/\s+|:(?![\\/])/).find((x) => WHOLE.test(x) && isFile(x)) || '';
+    if (file && (lang === file.toLowerCase() || /^\d*$/.test(lang) || !/^[\w+#.-]+$/.test(lang) || /[\\/]/.test(lang) || (lang in EXTS === false && lang === baseOf(file).toLowerCase()))) lang = '';
+    if (!file && /^(diff|patch)$/.test(lang)) file = (/^\+\+\+ (?:b\/)?([^\s]+)/m.exec(token.text.slice(0, 1000)) || [])[1] || '';
+    if (file === '/dev/null') file = '';
+    const before = seen[seen.length - 1];
+    if (!file && before) file = pick(before.text, lang, before.heading);
+    if (!file) {
+      const line = token.text.split('\n', 3).filter((l) => l.trim() && !/^#!|^\s*(?:@echo off|<\?php|<!doctype[^>]*>)\s*$/i.test(l))[0] || '';
+      const m = new RegExp('^\\s*(?:#+|\\/\\/+|\\/\\*+|\\{\\/\\*|<!--|--|;+|%+|::|(?:@?rem)\\b|"""|\'\'\'|\')\\s*(?:(?:file|filename|path)\\s*[:=]\\s*)?(' + FILE + ')\\s*(?:$|\\*\\/|-->|"""|\'\'\'|[—–:(,|]|-\\s)', 'i').exec(line);
+      if (m && isFile(m[1]) && !NOT_FILES.test(m[1]) && fits(m[1], lang)) file = m[1];
+    }
+    // Further up, as far as the heading: only one that is what the text or heading is about.
+    // Not for one without a language, which is as likely to be a command or its output.
+    for (let i = seen.length - 2; !file && !PLAIN.test(lang) && i >= 0 && i >= seen.length - 5 && !(before && before.heading); i--) {
+      if (seen[i].stop) break;
+      file = seen[i].heading ? pick(seen[i].text, lang, true) : (filesIn(seen[i].text.split('\n')[0], lang).find((f) => f.fit === 2 && strong(f)) || {}).name || '';
+      if (seen[i].heading) break;
+    }
+    if (file && PLAIN.test(lang)) lang = LANG_OF[extOf(file)] || lang;
+    return { lang, file: file.replace(/^\.[\\/]/, '') };
+  }
+  // Goes through a reply's blocks and gives each code block `file` and its language as `kind`.
+  return function name(tokens, seen = []) {
+    for (const t of tokens || []) {
+      if (t.type === 'space') continue;
+      if (t.type === 'code') { const f = fileOf(t, seen); t.kind = f.lang; t.file = f.file; seen.push({ stop: true, text: '' }); continue; }
+      if (t.type === 'hr') { seen.push({ stop: true, text: '' }); continue; }
+      if (t.type === 'list') for (const x of t.items) name(x.tokens, seen.slice());
+      if (t.type === 'blockquote') name(t.tokens, seen.slice());
+      const hasCode = (x) => x.type === 'code' || (x.items || x.tokens || []).some(hasCode);
+      seen.push({ text: wordsOf(t), heading: t.type === 'heading', stop: (t.type === 'list' || t.type === 'blockquote') && hasCode(t) });
+    }
+    return tokens;
+  };
+  })();
+
   // ---- text
   const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', copy: '©', reg: '®', trade: '™', hellip: '…', mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', middot: '·', times: '×', divide: '÷', deg: '°', plusmn: '±', larr: '←', rarr: '→', uarr: '↑', darr: '↓', harr: '↔', rArr: '⇒', lArr: '⇐', le: '≤', ge: '≥', ne: '≠', infin: '∞', euro: '€', pound: '£', yen: '¥', cent: '¢', sect: '§', para: '¶', laquo: '«', raquo: '»', check: '✓', ensp: '\u2002', emsp: '\u2003', thinsp: '\u2009', zwnj: '\u200c', shy: '\u00ad', frac12: '½', frac14: '¼', frac34: '¾', sup2: '²', sup3: '³', micro: 'µ', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', pi: 'π', sigma: 'σ', omega: 'ω', lambda: 'λ', mu: 'μ', Delta: 'Δ', Omega: 'Ω', Sigma: 'Σ' };
   const decode = (s) => String(s || '').replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z][a-z0-9]*));/gi, (all, hex, dec, name) => {
@@ -110,7 +243,7 @@
         case 'space': case 'def': break;
         case 'heading': out.push({ t: 'h', d: t.depth, i: inline(t.tokens) }); break;
         case 'paragraph': case 'text': { const i = inline(t.tokens || [t]); if (i.length) out.push({ t: 'p', i }); break; }
-        case 'code': out.push({ t: 'code', lang: ((t.lang || '').match(/^\S*/) || [''])[0], s: t.text }); break;
+        case 'code': out.push({ t: 'code', lang: t.kind, file: t.file || undefined, s: t.text }); break;
         case 'mathBlock': out.push({ t: 'math', m: t.text.trim(), raw: t.raw.trim() }); break;
         case 'hr': out.push({ t: 'hr' }); break;
         case 'blockquote': out.push({ t: 'quote', b: blocks(t.tokens) }); break;
@@ -122,7 +255,7 @@
     }
     return out;
   }
-  root.llmMarkdown = (text) => JSON.stringify(blocks(marked.lexer(text || '', { ...marked.defaults, gfm: true, breaks: true })));
+  root.llmMarkdown = (text) => JSON.stringify(blocks(nameFiles(marked.lexer(text || '', { ...marked.defaults, gfm: true, breaks: true }))));
 
   // ---- code colours (the .hljs-* rules in docs/index.html), as [text, colour, style] runs
   const PAINT = [

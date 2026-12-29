@@ -8,6 +8,33 @@ if (process.argv.includes('--list-devices')) { console.log('Vulkan0: AMD Radeon 
 const second = process.argv.includes('--alias');
 const sizes = JSON.parse(fs.readFileSync(path.join(__dirname, 'c.json'), 'utf8')).sizes;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Three long files, each named in its own way, for the header that stays while you scroll.
+const lines = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('\n');
+const files = `Here are the three files.
+
+## 1. \`pipeline.py\` — the engine
+
+It runs every step in order.
+
+\`\`\`python
+${lines(45, (i) => `def step_${i}(value):\n    total = value * ${i}  # keep going\n    return {"step": ${i}, "total": total}\n`)}
+\`\`\`
+
+Then the styles.
+
+**\`src/components/settings/panels/SettingsPanelContainer.css\`**
+
+\`\`\`css
+${lines(45, (i) => `.card-${i} {\n  padding: ${i}px;\n}`)}
+\`\`\`
+
+Save this as \`src/state.js\`:
+
+\`\`\`js
+${lines(60, (i) => `export const field${i} = (state) => ({ ...state, name${i}: 'a line of code that has to scroll sideways on a phone' });`)}
+\`\`\`
+
+Those are the three files.`;
 const showcase = fs.readFileSync(path.join(__dirname, 'showcase.md'), 'utf8');
 // Made-up words that never repeat in a pattern: the bridge stops replies that go round in circles.
 const SOUND = 'ka lo mi ren tu sa vel do pi nor es ta bri un al fe go lin'.split(' '), pick = () => SOUND[Math.floor(Math.random() * SOUND.length)];
@@ -33,7 +60,7 @@ require('http').createServer((q, r) => {
     if (/boom/.test(last) && !side) return J({ error: { message: 'stand-in failure' } }, 400);
     const compact = /compact long conversations/i.test(JSON.stringify(ms));
     const usage = (n) => ({ prompt_tokens: 5000 + ms.length * 700 + Math.round(d.length / 4), completion_tokens: n });
-    const text = compact ? '## Goal\nA rate limiter for the bridge.\n\n## Progress\n- Explained the idea\n- Wrote the class' : side ? 'It refills at `perSecond` tokens, so 5 a second here.' : /showcase|limiter/i.test(last) ? showcase : 'Sure. Here is a short answer with **bold**, *italics* and `code` in it.';
+    const text = compact ? '## Goal\nA rate limiter for the bridge.\n\n## Progress\n- Explained the idea\n- Wrote the class' : side ? 'It refills at `perSecond` tokens, so 5 a second here.' : /three files/i.test(last) ? files : /showcase|limiter/i.test(last) ? showcase : 'Sure. Here is a short answer with **bold**, *italics* and `code` in it.';
     if (!j.stream) return J({ choices: [{ message: { content: text }, finish_reason: 'stop' }], usage: usage(90) });
     r.writeHead(200, { 'content-type': 'text/event-stream' });
     const s = (delta, more) => r.write(`data: ${JSON.stringify({ choices: [{ delta, ...(more ? { finish_reason: 'stop' } : {}) }], ...more })}\n\n`);

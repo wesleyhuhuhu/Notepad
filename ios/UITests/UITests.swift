@@ -257,6 +257,36 @@ final class PhoneTests: Base {
         snap("105 screenshot")
         app.terminate(); start(); open("Cards"); tap(label("Browser: take a screenshot"), "the step, opened again"); see(el("shot"), "the picture again", 30)
     }
+    // The header of a long code block stays at the top while you scroll through it, with its file and Copy.
+    func testLCodeHeader() {
+        start()
+        open("Three files"); see(label("Those are the three files."), "the end of the reply"); pause(1); snap("110 the last file")
+        let heads = app.descendants(matching: .any).matching(identifier: "codeFile"), bar = el("chats").frame.maxY
+        // The header that's at the top of the conversation, if one is.
+        func pinned() -> XCUIElement? { heads.allElementsBoundByIndex.first { $0.exists && $0.frame.minY > bar - 6 && $0.frame.minY < bar + 34 } }
+        func drag(_ from: Double, _ to: Double) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)), withVelocity: .default, thenHoldForDuration: 0.1); pause(0.5)
+        }
+        tap(el("replyStart"), "Start of reply"); pause(2); atTop("Show me the three files, fast"); snap("111 top"); XCTAssertNil(pinned(), "nothing sticks above the first file")
+        var seen: [String] = [], ys: [CGFloat] = [], shots = 0
+        for _ in 0..<26 {
+            drag(0.72, 0.32)
+            if let h = pinned() {
+                if seen.last != h.label { seen.append(h.label); shots = 0 }
+                ys.append(h.frame.minY); shots += 1
+                if shots == 3 {
+                    film("header"); snap("112 \(seen.count) \(h.label.split(separator: "/").last ?? "")")
+                    if el("replyStart").exists { XCTAssertGreaterThan(el("replyStart").frame.minY, h.frame.maxY, "Start of reply is below the header") }
+                    // Copy, where it's drawn: at the right end of the header.
+                    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width - 50, dy: h.frame.midY)).tap()
+                    see(app.buttons["Copied"].firstMatch, "Copied", 10); snap("113 \(seen.count) copied")
+                }
+            }
+            if seen.count == 3, !el("latest").exists { break }
+        }
+        print("HEADERS \(seen) at \(Set(ys.map { $0.rounded() }).sorted()) below \(bar)")
+        XCTAssertEqual(seen, ["pipeline.py", "src/components/settings/panels/SettingsPanelContainer.css", "src/state.js"], "each file has its header at the top in turn")
+    }
     func test4Sheets() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")

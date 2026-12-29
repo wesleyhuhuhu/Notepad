@@ -16,6 +16,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.rmSync(D, { recursive: true, force: true });
 for (const d of ['bridge', 'm', 'projects/Weather App', 'projects/demo']) fs.mkdirSync(path.join(D, d), { recursive: true });
 for (const f of fs.readdirSync(path.join(REPO, 'bridge'))) if (/\.js$/.test(f)) fs.copyFileSync(path.join(REPO, 'bridge', f), path.join(D, 'bridge', f));
+// The website and the app find the names of the files in a reply with the same code.
+{
+  const [a, b] = ['docs/index.html', 'ios/WesleysLLM/Resources/web/render.js'].map((f) => {
+    const s = fs.readFileSync(path.join(f.startsWith('docs') ? REPO : path.join(HERE, '../..'), f), 'utf8').replace(/\r/g, ''), i = s.indexOf('const nameFiles = '), end = '\n  })();\n';
+    return i < 0 ? f : s.slice(i, s.indexOf(end, i) + end.length);
+  });
+  if (a !== b) throw new Error('nameFiles differs between docs/index.html and render.js');
+}
 // Every page and app gets a name in a stand-in for the mailbox, where a note wakes the PC (below, on 8892).
 {
   const f = path.join(D, 'bridge/server.js'), s = fs.readFileSync(f, 'utf8'), at = 'invite: user && user.admin ? people.invite() : undefined,';
@@ -239,6 +247,7 @@ await chat('With a file', {}, H, 'short');
 await api(`/api/chats/${(await api('/api/chats')).chats.find((x) => x.title === 'With a file').id}/messages`, { content: 'What is in this?', attachments: [{ kind: 'file', name: 'notes.txt', data: Buffer.from('The code word is marigold.').toString('base64') }] });
 await chat('Cards', { kind: 'code', host: 'testpc', cwd: path.join(root, 'demo'), permissionMode: 'default' }, H, 'A short one');
 await chat('Many steps', { kind: 'code', host: 'testpc', cwd: path.join(root, 'demo'), permissionMode: 'allowAll' }, H, 'Take many steps');
+await chat('Three files', {}, H, 'Show me the three files, fast');
 const long = await chat('Long chat', {}, H, ...Array.from({ length: 12 }, (_, i) => `Fast showcase number ${i + 1}: write the limiter again`));
 await idle(long);
 fs.writeFileSync(path.join(D, 'ready'), 'yes');

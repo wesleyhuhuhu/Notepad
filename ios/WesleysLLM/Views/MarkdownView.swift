@@ -90,7 +90,7 @@ struct BlockView: View, Equatable {
         case .heading(let d, let p):
             RichText(pieces: p, size: size * (d == 1 ? 1.45 : d == 2 ? 1.25 : d == 3 ? 1.08 : 1), weight: 650, color: color, spacing: 2, live: live, caret: last, tick: tick)
                 .accessibilityAddTraits(.isHeader)
-        case .code(let s, let lang): CodeBlock(code: s, lang: lang, live: last)
+        case .code(let s, let lang, let file): CodeBlock(code: s, lang: lang, file: file, live: last)
         case .math(let m, let raw): MathBlock(tex: m, raw: raw, size: size, color: color, tick: tick)
         case .rule: Rectangle().fill(C.border).frame(height: 1)
         case .quote(let b):
@@ -221,10 +221,26 @@ struct TableView: View {
     }
 }
 
+// Which code blocks have their header at the top of the conversation right now, because you're in the
+// middle of them: nothing fades out up there then, and "Start of reply" makes room.
+@MainActor @Observable final class Pins {
+    private(set) var any = false
+    @ObservationIgnored private var ids: Set<UUID> = []
+    func set(_ id: UUID, _ on: Bool) {
+        if on { ids.insert(id) } else { ids.remove(id) }
+        if any == ids.isEmpty { any = !ids.isEmpty }
+    }
+}
+
 struct CodeBlock: View {
     let code: String
     let lang: String
+    let file: String
     let live: Bool
+    nonisolated static let head: CGFloat = 33 // the header's height, with the line under it
+    @Environment(Pins.self) private var pins: Pins?
+    @State private var id = UUID()
+    @State private var pinned = false // the header is at the top of the screen, not of the block
     @State private var paint: [Paint]?
     @State private var painted = "" // the code `paint` is for
     @State private var next = ContinuousClock.now
@@ -237,9 +253,50 @@ struct CodeBlock: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(verbatim: lang).font(.m(12)).foregroundStyle(C.preText.opacity(0.6))
-                Spacer()
+            Color.clear.frame(height: Self.head) // the header is over it
+            ScrollView(.horizontal) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(chunks.enumerated()), id: \.offset) { _, c in c.text.textRenderer(InkRenderer()).lineSpacing(4).fixedSize() }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 13)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        }
+        .background(C.preBg)
+        .overlay {
+            // As tall as the block, so the header can move down in it: it stays at the top of the screen while
+            // the block goes past, and leaves with its end. Only what's drawn moves; nothing is laid out again.
+            VStack(spacing: 0) { header; Spacer(minLength: 0) }
+                .visualEffect { v, g in
+                    v.offset(y: min(max(0, -g.frame(in: .scrollView(axis: .vertical)).minY), max(0, g.size.height - Self.head)))
+                }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(C.border))
+        .onGeometryChange(for: Bool.self) { g in
+            let f = g.frame(in: .scrollView(axis: .vertical))
+            return f.minY < -0.5 && f.maxY > 8
+        } action: { on in pinned = on; pins?.set(id, on) }
+        .onDisappear { pins?.set(id, false) }
+        .task(id: Key(code: code, live: live)) { await color() }
+    }
+
+    // The language, the file if the reply names one, and Copy.
+    private var header: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                if !lang.isEmpty { Text(verbatim: lang).font(.m(12)).foregroundStyle(C.preText.opacity(0.6)).lineLimit(1).fixedSize() }
+                if !file.isEmpty {
+                    if !lang.isEmpty { Rectangle().fill(C.preText.opacity(0.18)).frame(width: 1, height: 15) }
+                    let cut = file.lastIndex { $0 == "/" || $0 == "\\" }.map { file.index(after: $0) } ?? file.startIndex
+                    HStack(spacing: 0) { // when there's little room the folders give way first
+                        if cut > file.startIndex { Text(verbatim: String(file[..<cut])).foregroundStyle(C.preText.opacity(0.6)).truncationMode(.tail) }
+                        Text(verbatim: String(file[cut...])).foregroundStyle(C.preText).truncationMode(.middle).layoutPriority(1)
+                    }
+                    .font(.m(12.5, 500)).lineLimit(1)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(file).accessibilityIdentifier("codeFile")
+                }
+                Spacer(minLength: 0)
                 Button {
                     UIPasteboard.general.string = code
                     Haptic.good()
@@ -253,23 +310,17 @@ struct CodeBlock: View {
                     .font(.g(12, 500)).foregroundStyle(copied ? C.accent2 : C.preText.opacity(0.65))
                     .padding(.horizontal, 10).frame(minHeight: 32).contentShape(Rectangle())
                 }
-                .buttonStyle(Press())
-                .accessibilityLabel(copied ? "Copied" : "Copy code")
+                .buttonStyle(Press()).fixedSize()
+                .accessibilityLabel(copied ? "Copied" : "Copy code").accessibilityIdentifier("copyCode")
             }
-            .padding(.leading, 14).padding(.trailing, 4)
+            .padding(.leading, 14).padding(.trailing, 4).frame(height: Self.head - 1)
             Rectangle().fill(C.preText.opacity(0.12)).frame(height: 1)
-            ScrollView(.horizontal) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(chunks.enumerated()), id: \.offset) { _, c in c.text.textRenderer(InkRenderer()).lineSpacing(4).fixedSize() }
-                }
-                .padding(.horizontal, 16).padding(.vertical, 13)
-            }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
         .background(C.preBg)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(C.border))
-        .task(id: Key(code: code, live: live)) { await color() }
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [.black.opacity(0.4), .clear], startPoint: .top, endPoint: .bottom).frame(height: 9).offset(y: 9)
+                .opacity(pinned ? 1 : 0).animation(Move.fade, value: pinned).allowsHitTesting(false)
+        }
     }
     private struct Key: Equatable { let code: String, live: Bool }
 

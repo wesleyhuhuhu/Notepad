@@ -156,6 +156,23 @@ enum Row: Identifiable {
     }
 }
 
+// The conversation fades out at the top and bottom, but not the header of a code block that's up there.
+private struct Fade: View {
+    let pins: Pins
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 16).overlay { Color.black.opacity(pins.any ? 1 : 0) }
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22)
+        }
+        .animation(Move.fade, value: pins.any)
+    }
+}
+private struct UnderPin: ViewModifier {
+    let pins: Pins
+    func body(content: Content) -> some View { content.padding(.top, pins.any ? CodeBlock.head + 9 : 12).animation(Move.snap, value: pins.any) }
+}
+
 struct Conversation: View {
     @Environment(Store.self) private var store
     @Binding var frames: [Menu: CGRect]
@@ -164,6 +181,7 @@ struct Conversation: View {
     @State private var away = false // far from the end
     @State private var long = false // the reply on screen started above it
     @State private var short = false // little room, with the keyboard open
+    @State private var pins = Pins()
 
     private var rows: [Row] {
         var out: [Row] = []
@@ -211,13 +229,8 @@ struct Conversation: View {
         }
         .onChange(of: store.scrollTick) { follower.toEnd() }
         .onChange(of: store.chat?.id) { follower.open() }
-        .mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 16)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22)
-            }
-        }
+        .environment(pins)
+        .mask { Fade(pins: pins) }
         .opacity(store.opening.isEmpty ? 1 : 0.5)
         .overlay(alignment: .bottom) {
             if away, !store.messages.isEmpty {
@@ -229,7 +242,7 @@ struct Conversation: View {
         .overlay(alignment: .top) {
             if long, !store.messages.isEmpty {
                 jump("Start of reply", "arrow.up") { if let place = around.startOfReply() { follower.go(to: place) } }
-                    .padding(.top, 12).accessibilityIdentifier("replyStart")
+                    .modifier(UnderPin(pins: pins)).accessibilityIdentifier("replyStart")
                     .transition(.scale(scale: 0.7, anchor: .top).combined(with: .opacity))
             }
         }
