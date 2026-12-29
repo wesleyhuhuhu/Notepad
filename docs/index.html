@@ -1536,9 +1536,10 @@ void main(){
   const DEFAULT_BRIDGE = 'https://wesley.cloudforest-mackarel.ts.net';
   // Addresses that no longer work (the tailnet was renamed) are replaced with the default.
   const OLD_BRIDGES = ['https://wesley.tail67fd7a.ts.net'];
-  // Where a page that never signed in leaves a note to wake that PC: { url, key, name }, with a name that
-  // wake/mailbox.sql allows only a few times an hour. The others got theirs from the bridge.
-  const DEFAULT_WAKER = null;
+  // Where a page that never signed in leaves a note to wake that PC, so new guests can sign in while it
+  // sleeps. Everyone can read this: the name can only wake it, and only 4 times an hour (wake/mailbox.sql).
+  // The others got a name of the PC's own from the bridge.
+  const DEFAULT_WAKER = { url: 'https://nfnhifvcvwvpfhstrsto.supabase.co', key: 'sb_publishable_dHzJe5eXF8lZLj3cDUKdrg_2Upy1wGu', name: 'guest-34vVMS_RLKpzKvLo' };
 
   // One-click setup: index.html#bridge=<url>&token=<token>. The invite link: index.html#invite=<code>
   function consumeHash() {
@@ -2803,6 +2804,7 @@ void main(){
     $('siError').textContent = '';
     $('siGo').disabled = true;
     try {
+      if (waker()) $('siGo').textContent = 'One moment…';
       if (waker() && (await checkAsleep())) {
         $('siGo').textContent = 'Waking up the PC…';
         if (!(await wakeUp())) throw new Error(unsent ? UNSENT : STILL_ASLEEP);
