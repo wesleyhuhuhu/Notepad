@@ -543,8 +543,8 @@ module.exports = function createChats(d) {
         } catch (e) {
           throw httpError(400, e.message);
         }
-        const kept = text.slice(0, room);
-        room -= kept.length;
+        const kept = documents.fit(text, room);
+        room -= documents.weigh(kept);
         const file = `${msgId}-${n++}.txt`;
         await fsp.mkdir(path.join(dirOf(chat.id), 'files'), { recursive: true });
         await fsp.writeFile(path.join(dirOf(chat.id), 'files', file), kept);
@@ -696,6 +696,8 @@ module.exports = function createChats(d) {
         const attachments = q.attachments ? await kept(chat, 'queued-' + q.id).catch(() => []) : [];
         if (!unqueue(chat, q)) throw httpError(409, 'That message has already been sent.');
         if (q.attachments) drop(chat, 'queued-' + q.id);
+        // It may have been the one that couldn't be sent and held up the rest.
+        if (q.error && !chat.run && chat.queued && !chat.queued[0].error) setImmediate(() => sendNext(chat));
         await saveNow(chat);
         return { ok: true, content: q.content, attachments };
       }

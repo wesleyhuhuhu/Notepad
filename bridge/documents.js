@@ -12,7 +12,24 @@ try {
 } catch {}
 
 const DOCUMENT = /\.(pdf|docx|pptx|xlsx|xls|epub)$/i;
-const MAX_CHARS = 600000; // of all files in one message, roughly 150k to 250k tokens
+const MAX_CHARS = 600000; // of all files in one message, in weigh()'s characters: roughly 150k to 200k tokens
+
+// The length of a text the way the model sees it: a digit is often a token of its own, and so is a
+// Chinese or Japanese character, while a token of ordinary text or code is 3 to 4 characters. Without
+// this, a table of numbers takes up to three times the room it seems to.
+const weightOf = (c) => ((c >= 48 && c <= 57) || c >= 0x2e80 ? 3.5 : 1);
+function weigh(text) {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) n += weightOf(text.charCodeAt(i));
+  return Math.round(n);
+}
+// The beginning of a text that weighs no more than `room`.
+function fit(text, room) {
+  let i = 0;
+  for (let n = 0; i < text.length; i++) if ((n += weightOf(text.charCodeAt(i))) > room) break;
+  if (i > 0 && i < text.length && (text.charCodeAt(i - 1) & 0xfc00) === 0xd800) i--; // not half an emoji
+  return text.slice(0, i);
+}
 
 // The text in a file, or null if it isn't text.
 function plain(buf) {
@@ -46,4 +63,4 @@ async function textOf(name, buf) {
   }
 }
 
-module.exports = { textOf, MAX_CHARS };
+module.exports = { textOf, weigh, fit, MAX_CHARS };
