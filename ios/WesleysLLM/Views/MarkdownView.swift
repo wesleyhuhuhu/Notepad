@@ -316,7 +316,7 @@ struct CodeBlock: View {
             .padding(.leading, 14).padding(.trailing, 4).frame(height: Self.head - 1)
             Rectangle().fill(C.preText.opacity(0.12)).frame(height: 1)
         }
-        .background(C.preBg)
+        .background { C.preBg.padding(.top, -20) } // also above it: the last bit of a scroll can leave a gap there, and the code would show
         .overlay(alignment: .bottom) {
             LinearGradient(colors: [.black.opacity(0.4), .clear], startPoint: .top, endPoint: .bottom).frame(height: 9).offset(y: 9)
                 .opacity(pinned ? 1 : 0).animation(Move.fade, value: pinned).allowsHitTesting(false)
