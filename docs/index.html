@@ -832,7 +832,7 @@ body.out > header, body.out > .layout { visibility: hidden; }
 }
 .blk-tool.ok::before { border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
 .blk-tool.bad::before { border-color: color-mix(in srgb, var(--bad) 60%, var(--border)); }
-.blk-tool:has(+ .blk-tool)::after { content: ""; position: absolute; left: 11.5px; top: 28px; bottom: -4px; width: 1px; background: var(--border-strong); }
+.blk-tool:has(+ .blk-tool:not([hidden]))::after { content: ""; position: absolute; left: 11.5px; top: 28px; bottom: -4px; width: 1px; background: var(--border-strong); }
 .blk-tool summary {
   display: block; padding: 6px 34px 6px 8px; min-height: 32px; cursor: pointer; font-size: 12.5px; line-height: 20px; font-family: var(--mono); white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; color: var(--muted); list-style: none; border-radius: 9px; transition: background-color .15s, color .15s;
@@ -874,9 +874,64 @@ body.out > header, body.out > .layout { visibility: hidden; }
 /* An answered request is one line, like a tool row: a long command without spaces used to make the
    whole chat wider than the window (a sideways scrollbar). The full text is in its tooltip. */
 .perm.done { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A question from Codepad, or its finished plan. */
+.perm.ask .q { align-items: baseline; line-height: 1.45; }
+.perm.ask .q::before { align-self: center; }
+.perm.ask .asked + .asked { margin-top: 18px; }
+.perm.ask .asked + .asked .q::before { display: none; }
+.opts { display: grid; gap: 7px; margin-bottom: 8px; }
+.opt {
+  display: grid; grid-template-columns: 18px 1fr; gap: 1px 10px; align-items: center; text-align: left; justify-content: start; width: 100%; height: auto; min-height: 44px;
+  padding: 9px 13px; border-radius: 12px; font-size: 14px; font-weight: 500; white-space: normal; line-height: 1.4;
+}
+.opt::before {
+  content: ""; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--border-strong); background: var(--panel);
+  transition: border-width .16s var(--ease), border-color .16s;
+}
+.opt.many::before { border-radius: 5px; }
+.opt small { grid-column: 2; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.opt em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 1px 6px; margin-left: 7px; white-space: nowrap; }
+.opt[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 60%, var(--panel)); }
+.opt[aria-checked="true"]::before { border-width: 5px; border-color: var(--accent); }
+.perm.ask input[type="text"], .perm.ask textarea {
+  width: 100%; font-size: 14px; border-radius: 12px; padding: 9px 13px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.perm.ask input[type="text"]:focus, .perm.ask textarea:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: var(--ring); }
+.perm.ask input::placeholder, .perm.ask textarea::placeholder { color: var(--faint); }
+@media (pointer: coarse) { .perm.ask input[type="text"], .perm.ask textarea { font-size: 16px; } } /* or iOS zooms in */
+.perm.ask textarea { resize: vertical; margin-bottom: 8px; }
+.perm.ask .row { margin-top: 14px; flex-wrap: wrap; }
+.perm.ask .plan { max-height: min(56vh, 560px); overflow: auto; margin: 0; padding: 2px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overscroll-behavior: contain; }
+.said { margin: 10px 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); font-size: 14px; }
+.said div + div { margin-top: 8px; }
+.said span { display: block; font-size: 12.5px; color: var(--muted); }
+.said b { font-weight: 600; white-space: pre-wrap; }
+.said summary { cursor: pointer; font-weight: 600; }
+.said summary::marker { color: var(--faint); }
+.said .body { border-top: 1px solid var(--border); margin: 10px 0 0; padding-top: 4px; }
+/* The checklist Codepad keeps while it works. */
+.todo { margin: 10px 0; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+.todo summary { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; list-style: none; font-size: 13.5px; font-weight: 600; }
+.todo summary::-webkit-details-marker { display: none; }
+.todo summary small { font-weight: 500; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.todo summary i { flex: 1; min-width: 30px; max-width: 160px; margin-left: auto; height: 5px; border-radius: 9px; background: var(--chip); overflow: hidden; }
+.todo summary i::before { content: ""; display: block; height: 100%; width: var(--done, 0%); border-radius: 9px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .5s var(--ease); }
+.todo.all summary i::before { background: var(--ok); }
+.todo summary::after { content: ""; width: 14px; height: 14px; flex: none; background: var(--chev) center / contain no-repeat; opacity: .6; transition: transform .2s var(--ease); }
+.todo[open] summary::after { transform: rotate(180deg); }
+.todo ol { list-style: none; margin: 0; padding: 2px 14px 11px; display: grid; gap: 1px; font-size: 13.5px; }
+.todo li { position: relative; padding: 4px 0 4px 28px; line-height: 1.45; color: var(--muted); transition: color .25s; overflow-wrap: anywhere; }
+.todo li::before { content: ""; position: absolute; left: 1px; top: 6px; width: 15px; height: 15px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--border-strong); }
+.todo li.now { color: var(--text); font-weight: 600; }
+.todo li.now::before { border: 2px solid var(--accent); }
+.todo.live li.now::before { border-color: var(--border-strong); border-top-color: var(--accent); border-right-color: var(--accent-2); animation: spin .8s linear infinite; }
+.todo li.done { color: var(--faint); }
+.todo li.done::before { border: 0; background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.todo li.done::after { content: ""; position: absolute; left: 6px; top: 8.5px; width: 3.5px; height: 7px; border: solid var(--ok); border-width: 0 2px 2px 0; transform: rotate(42deg); }
 /* Nothing in a reply should ever be wider than the column. */
 .msg { min-width: 0; }
-.perm, .cblocks .body { overflow-wrap: anywhere; }
+.perm, .said, .cblocks .body { overflow-wrap: anywhere; }
 .perm.done .q::before { display: none; }
 /* Codepad sessions: only the context meter stays in the row under the message box. */
 body.code-mode #btnCompact, body.code-mode #editsLabel { display: none; }
@@ -2677,7 +2732,7 @@ void main(){
     }
     if (s.waiting > ((before && before.waiting) || 0) && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
       const agent = s.origin === 'terminal' ? 'Note' : 'Codepad';
-      try { new Notification(s.title || agent, { body: agent + ' is waiting for your approval', tag: s.id + ':approve' }); } catch {}
+      try { new Notification(s.title || agent, { body: agent + ' is waiting for you', tag: s.id + ':approve' }); } catch {}
     }
     if (chat && chat.id === s.id && s.lastRun) markSeen(s);
     renderChatList();
@@ -4261,7 +4316,10 @@ void main(){
   }
 
   // What the open chat's reply is doing right now, above the message box, so it's always in view.
+  let hintFor = null;
   function updateLiveBar() {
+    // While a question is open, the message box says it can be answered there.
+    if (hintFor !== openAsk()) { hintFor = openAsk(); $('input').placeholder = boxHint(); }
     const bar = $('liveBar');
     let text = '';
     if (chat && chat.run) {
@@ -4269,14 +4327,15 @@ void main(){
       if (chat.run.kind === 'compact') text = 'Compacting the conversation…';
       else if (m && m.blocks) {
         const tool = [...m.blocks].reverse().find((b) => b.type === 'tool' && b.ok === undefined);
-        text = m.notice || (m.blocks.some((b) => b.type === 'permission' && b.state === 'pending') ? 'Waiting for your approval…' : genText(m.gen) || (tool ? `Running ${tool.name}…` : 'Working…'));
+        const card = m.blocks.find((b) => b.type === 'permission' && b.state === 'pending');
+        text = m.notice || (card ? `Waiting for your ${card.toolName === 'AskUserQuestion' ? 'answer' : 'approval'}…` : genText(m.gen) || (tool ? `Running ${tool.name}…` : 'Working…'));
       } else if (m) {
         const tool = [...(m.tools || [])].reverse().find((t) => t.ok === undefined);
         text = m.notice || genText(m.gen) || (tool ? `Running ${tool.name}…` : chat.run.state === 'queued' ? 'Waiting for the model…' : m.gen ? 'Working…' : 'Starting…');
       }
     }
     bar.hidden = !text;
-    const waiting = /your approval/.test(text);
+    const waiting = /^Waiting for your/.test(text);
     document.body.classList.toggle('working', !!text);
     document.body.dataset.phase = !text ? '' : waiting ? 'wait' : /^Reading|^Starting|^Waiting/.test(text) ? 'read' : /^Writing/.test(text) ? 'write' : 'think';
     if (!text || bar.textContent === text) return; // while it closes it keeps its last words
@@ -4621,7 +4680,7 @@ void main(){
   }
 
   let flashTimer = 0;
-  const boxHint = () => (isCode() ? `Tell ${chat.origin === 'terminal' ? 'Note' : 'Codepad'} what to do…` : 'Message your local model…');
+  const boxHint = () => (openAsk() ? (openAsk().toolName === 'ExitPlanMode' ? 'Or say what to change in the plan…' : 'Or type your answer…') : isCode() ? `Tell ${chat.origin === 'terminal' ? 'Note' : 'Codepad'} what to do…` : 'Message your local model…');
   // A short remark: in the empty message box, or above it when there's text in it.
   function flashTray(msg) {
     if ($('input').value) return tell(msg, 6000);
@@ -4830,6 +4889,19 @@ void main(){
     }
     if (!settings.bridgeUrl || !settings.token) { showSignIn(); return; }
     if (waking && wanted && !chat) return tell('Waking up the PC. Your conversation opens in a moment.', 6000, true); // not into a new one
+
+    // Typed while Codepad waits for an answer: this is it.
+    const asked = fromInput && !atts.length && openAsk();
+    if (asked) {
+      $('input').value = '';
+      autosize();
+      updateBtw();
+      const only = asked.toolName === 'AskUserQuestion' ? questionsOf(asked) : [];
+      if (await answerCard(asked, only.length === 1 ? { allow: true, answers: { [only[0].question]: text } } : { allow: false, message: text })) return;
+      $('input').value = [text, $('input').value].filter(Boolean).join('\n\n');
+      autosize();
+      return updateBtw();
+    }
 
     const keepText = $('input').value;
     const keepPending = pending;
@@ -5124,6 +5196,18 @@ void main(){
     if ($('codeDlg').open) fillHosts();
   }
 
+  // A question from Codepad and its finished plan are approvals with a card of their own; the step they
+  // came with isn't shown (the bridge marks it the same way, markAsked in bridge/hosts.js).
+  const isAsk = (b) => b.type === 'permission' && (b.toolName === 'AskUserQuestion' || b.toolName === 'ExitPlanMode');
+  function markAsked(B, id) {
+    const step = B.some((b) => isAsk(b) && b.requestId === id) && B.find((b) => b.type === 'tool' && b.id === id);
+    if (step) step.asked = true;
+  }
+  const openAsk = () => {
+    const m = isCode() && chat.run && byId(chat.run.messageId);
+    return (m && m.blocks && m.blocks.find((b) => isAsk(b) && b.state === 'pending')) || null;
+  };
+
   function handleCodeEvent(m, ev) {
     const B = m.blocks;
     switch (ev.type) {
@@ -5134,7 +5218,7 @@ void main(){
         b.text += ev.text;
         break;
       }
-      case 'tool_use': B.push({ type: 'tool', id: ev.toolId, name: ev.name, input: ev.input }); break;
+      case 'tool_use': B.push({ type: 'tool', id: ev.toolId, name: ev.name, input: ev.input }); markAsked(B, ev.toolId); break;
       case 'tool_result': {
         const b = B.find((x) => x.type === 'tool' && x.id === ev.toolId);
         if (b) { b.ok = ev.ok; b.result = ev.result; }
@@ -5142,10 +5226,12 @@ void main(){
       }
       case 'permission_request':
         B.push({ type: 'permission', requestId: ev.requestId, toolName: ev.toolName, input: ev.input, blockedPath: ev.blockedPath, state: 'pending' });
+        markAsked(B, ev.requestId);
         break;
+      case 'checklist': m.checklist = ev.items; break;
       case 'permission_resolved': {
         const b = B.find((x) => x.type === 'permission' && x.requestId === ev.requestId);
-        if (b && b.state === 'pending') { b.state = ev.allow ? 'allowed' : 'denied'; if (ev.always) b.always = true; }
+        if (b && b.state === 'pending') { b.state = ev.allow ? 'allowed' : 'denied'; if (ev.always) b.always = true; for (const k of ['answers', 'message', 'mode']) if (ev[k]) b[k] = ev[k]; }
         break;
       }
       case 'result': m.result = ev.result; m.notice = ''; m.gen = null; break;
@@ -5158,7 +5244,7 @@ void main(){
 
   const parseInput = (v) => { if (v && typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
   // Which icon a step gets.
-  const stepKind = (name) => ({ Bash: 'k-run ', Read: 'k-read ', Write: 'k-edit ', Edit: 'k-edit ', NotebookEdit: 'k-edit ', Glob: 'k-find ', Grep: 'k-find ', WebFetch: 'k-web ', WebSearch: 'k-web ' }[name] || '');
+  const stepKind = (name) => ({ Bash: 'k-run ', TaskStop: 'k-run ', Read: 'k-read ', Write: 'k-edit ', Edit: 'k-edit ', NotebookEdit: 'k-edit ', Glob: 'k-find ', Grep: 'k-find ', WebFetch: 'k-web ', WebSearch: 'k-web ' }[name] || '');
   function toolLine(name, input) {
     const a = parseInput(input) || {};
     switch (name) {
@@ -5167,6 +5253,12 @@ void main(){
       case 'Glob': case 'Grep': return name + ' ' + (a.pattern || '') + (a.path ? ' in ' + a.path : '');
       case 'WebFetch': return 'WebFetch ' + (a.url || '');
       case 'WebSearch': return 'WebSearch "' + (a.query || '') + '"';
+      case 'TaskStop': return 'Stop a command running in the background';
+      case 'TaskCreate': return 'Checklist: add ' + (a.subject || 'a step');
+      case 'TaskUpdate': return 'Checklist: update a step';
+      case 'TaskList': case 'TaskGet': return 'Checklist: look at it';
+      case 'AskUserQuestion': return 'Ask you a question';
+      case 'ExitPlanMode': return 'Show you the plan';
       default: return name;
     }
   }
@@ -5184,16 +5276,156 @@ void main(){
   // What "for this session" covers, said on the button (see alwaysAllow in bridge/hosts.js).
   const alwaysWhat = (b) => chat && chat.origin !== 'terminal' && !b.blockedPath && { Bash: 'all commands', Write: 'all file changes', Edit: 'all file changes' }[b.toolName];
 
-  async function answerPermission(b, allow, always, card) {
-    for (const btn of card.querySelectorAll('button')) btn.disabled = true;
-    card.classList.add('answering');
+  const answerPermission = (b, allow, always, card) => answerCard(b, { allow, always }, card);
+  async function answerCard(b, answer, card = cardOf.get(b)) {
+    const parts = card ? card.querySelectorAll('button, input, textarea') : [];
+    const off = [...parts].filter((x) => x.disabled);
+    for (const x of parts) x.disabled = true;
+    if (card) card.classList.add('answering');
     try {
-      await apiJson(`/api/chats/${chat.id}/permission`, { method: 'POST', body: JSON.stringify({ requestId: b.requestId, allow, always }) });
+      await apiJson(`/api/chats/${chat.id}/permission`, { method: 'POST', body: JSON.stringify({ requestId: b.requestId, ...answer }) });
+      return true;
     } catch (e) {
-      for (const btn of card.querySelectorAll('button')) btn.disabled = false;
-      card.classList.remove('answering');
+      for (const x of parts) x.disabled = off.includes(x);
+      if (card) card.classList.remove('answering');
       flashTray(e.message);
+      return false;
     }
+  }
+  const cardOf = new WeakMap(); // a question or a plan -> its card
+
+  const cardButton = (label, cls, fn) => Object.assign(document.createElement('button'), { type: 'button', textContent: label, className: cls, onclick: fn });
+  const questionsOf = (b) => { const a = parseInput(b.input); return a && Array.isArray(a.questions) ? a.questions.filter((q) => q && q.question) : []; };
+
+  // The card for a question: what to pick from, and room for your own words. Up to four at a time.
+  function questionCard(el, b) {
+    el.className = 'perm ask';
+    const all = questionsOf(b).map((q) => ({ q, picked: new Set(), own: null }));
+    const valueOf = (x) => [...x.picked, x.own.value.trim()].filter(Boolean).join(', ');
+    const go = cardButton('Send answer', 'primary', () => answerCard(b, { allow: true, answers: Object.fromEntries(all.map((x) => [x.q.question, valueOf(x)])) }, el));
+    const check = () => { go.disabled = !all.every(valueOf); };
+    for (const x of all) {
+      const box = div('asked'), title = div('q'), opts = div('opts'), many = !!x.q.multiSelect;
+      title.textContent = x.q.question;
+      title.id = `ask-${b.requestId}-${all.indexOf(x)}`;
+      opts.setAttribute('role', many ? 'group' : 'radiogroup');
+      opts.setAttribute('aria-labelledby', title.id);
+      const draw = () => { for (const o of opts.children) o.setAttribute('aria-checked', String(x.picked.has(o.value))); check(); };
+      for (const o of Array.isArray(x.q.options) ? x.q.options : []) {
+        const label = String((o && o.label) || ''), tip = / *\(recommended\)$/i;
+        const btn = cardButton('', 'opt' + (many ? ' many' : ''), () => {
+          if (many && x.picked.has(label)) x.picked.delete(label);
+          else {
+            if (!many) { x.picked.clear(); x.own.value = ''; }
+            x.picked.add(label);
+          }
+          draw();
+        });
+        btn.value = label;
+        btn.setAttribute('role', many ? 'checkbox' : 'radio');
+        const name = document.createElement('span');
+        name.textContent = label.replace(tip, '');
+        if (tip.test(label)) name.append(Object.assign(document.createElement('em'), { textContent: 'Recommended' }));
+        btn.append(name);
+        if (o && o.description) btn.append(Object.assign(document.createElement('small'), { textContent: o.description }));
+        opts.append(btn);
+      }
+      x.own = Object.assign(document.createElement('input'), { type: 'text', placeholder: many ? 'Anything else' : 'Or type your own answer', maxLength: 2000 });
+      x.own.setAttribute('aria-labelledby', title.id);
+      x.own.addEventListener('input', () => { if (!many && x.own.value.trim()) x.picked.clear(); draw(); });
+      x.own.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && !go.disabled) { e.preventDefault(); go.click(); } });
+      box.append(title, opts, x.own);
+      el.append(box);
+      draw();
+    }
+    const row = div('row');
+    row.append(go, cardButton('Skip', '', () => answerCard(b, { allow: false }, el)));
+    el.append(row);
+  }
+
+  // The card for a finished plan.
+  function planCard(el, b) {
+    el.className = 'perm ask';
+    const title = div('q'), plan = div('plan body'), row = div('row'), more = div(''), words = document.createElement('textarea');
+    title.textContent = 'The plan is ready. Go ahead with it?';
+    setBody(plan, planText(b), false);
+    words.rows = 3;
+    words.placeholder = 'What should be different?';
+    const send = cardButton('Send', 'primary', () => answerCard(b, { allow: false, message: words.value.trim() }, el));
+    send.disabled = true;
+    words.addEventListener('input', () => { send.disabled = !words.value.trim(); });
+    const go = cardButton('Approve', 'primary', () => answerCard(b, { allow: true, mode: 'default' }, el));
+    go.title = 'It asks before each file change and command';
+    const change = cardButton('Ask for changes', '', () => {
+      more.hidden = !more.hidden;
+      row.hidden = !more.hidden;
+      if (!more.hidden) { anim(more, RISE); words.focus({ preventScroll: true }); row2.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }); }
+    });
+    row.append(go, cardButton('Approve and allow file changes', '', () => answerCard(b, { allow: true, mode: 'acceptEdits' }, el)), change);
+    const row2 = div('row');
+    row2.append(send, cardButton('Back', '', () => { more.hidden = true; row.hidden = false; }));
+    more.hidden = true;
+    more.style.marginTop = '12px';
+    more.append(words, row2);
+    el.append(title, plan, row, more);
+  }
+  const planText = (b) => String((parseInput(b.input) || {}).plan || '').trim() || '*The plan is in the reply above.*';
+
+  // What's left of either once it's answered.
+  function askedDone(el, b, m) {
+    if (b.toolName === 'ExitPlanMode') {
+      const box = document.createElement('details'), line = document.createElement('summary'), plan = div('body');
+      box.className = 'said';
+      line.textContent = b.state === 'allowed' ? `Plan approved${b.mode === 'acceptEdits' ? ', file changes allowed' : ''}` : b.message ? `Changes to the plan: ${b.message}` : b.state === 'denied' ? 'Plan not approved' : 'Plan, not answered';
+      box.append(line, plan);
+      const show = () => { if (!box.open) return; if (b.later) { plan.textContent = 'Loading…'; fill(m); } else setBody(plan, planText(b), false); };
+      box.addEventListener('toggle', show);
+      el.className = '';
+      el.append(box);
+      return show;
+    }
+    el.className = 'said';
+    const qs = questionsOf(b);
+    for (const q of qs) {
+      const one = div(''), a = document.createElement('b'), t = document.createElement('span');
+      t.textContent = q.question;
+      a.textContent = (b.answers && b.answers[q.question]) || (b.message ? '' : b.state === 'denied' ? 'Skipped' : b.state === 'allowed' ? '' : 'Not answered');
+      one.append(t, a);
+      el.append(one);
+    }
+    if (b.message) el.append(Object.assign(document.createElement('b'), { textContent: b.message }));
+    if (!el.childNodes.length) el.textContent = 'A question';
+  }
+
+  // The checklist, as a card where it last changed: it moves along with the work.
+  const LIST_STEPS = new Set(['TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']);
+  function drawChecklist(v, m, streaming) {
+    const items = m.checklist || [];
+    if (!v.list) {
+      v.list = Object.assign(document.createElement('details'), { className: 'todo', open: true });
+      const line = document.createElement('summary');
+      line.append('Checklist', document.createElement('small'), document.createElement('i'));
+      v.list.append(line, document.createElement('ol'));
+      line.addEventListener('click', () => { v.listMine = true; }); // folded or opened by hand: leave it
+    }
+    const el = v.list, done = items.filter((t) => t.state === 'completed').length, all = done === items.length;
+    el.hidden = !items.length;
+    el.classList.toggle('all', all);
+    el.classList.toggle('live', streaming);
+    el.querySelector('small').textContent = `${done} of ${items.length} done`;
+    el.style.setProperty('--done', items.length ? `${(100 * done) / items.length}%` : '0%');
+    if (!v.listMine) el.open = streaming || !all;
+    const ol = el.lastElementChild;
+    items.forEach((t, i) => {
+      const li = ol.children[i] || ol.appendChild(document.createElement('li'));
+      const cls = { completed: 'done', in_progress: 'now' }[t.state] || '';
+      if (li.className !== cls && li.textContent && streaming) anim(li, [{ transform: 'translateX(3px)', opacity: 0.5 }, { transform: 'none', opacity: 1 }]);
+      li.className = cls;
+      const says = (cls === 'now' && t.doing) || t.text;
+      if (li.textContent !== says) li.textContent = says;
+    });
+    while (ol.children.length > items.length) ol.lastElementChild.remove();
+    return el;
   }
 
   // Builds each block once and then only updates it, so open tool details stay open while it works.
@@ -5207,6 +5439,8 @@ void main(){
     const blocks = m.blocks || [];
     const asking = blocks.some((b) => b.type === 'permission' && b.state === 'pending'); // waiting for you, not running
     v.notice.hidden = true; // the status while it works is shown above the message box (updateLiveBar)
+    const inList = (b) => b.type === 'tool' && LIST_STEPS.has(b.name);
+    const listAt = m.checklist ? blocks.findLastIndex(inList) : -1;
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
       if (b.type === 'thinking') continue; // behind the link under the reply (drawFoot)
@@ -5232,10 +5466,29 @@ void main(){
         it.el.className = 'blk-tool ' + stepKind(b.name) + (b.ok === undefined ? 'pending' + (streaming && !asking ? ' live' : '') : b.ok ? 'ok' : 'bad');
         if (it.waiting && b.ok !== undefined) anim(it.sum, [{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { pseudoElement: '::before', duration: 280 });
         it.waiting = b.ok === undefined;
+        it.el.hidden = !!b.asked || (listAt >= 0 && inList(b));
+        if (i === listAt) {
+          const card = drawChecklist(v, m, streaming);
+          if (it.el.nextSibling !== card) it.el.after(card);
+        }
         it.sum.textContent = toolLine(b.name, b.input);
         it.sum.title = it.sum.textContent;
         const res = b.result === undefined ? (b.later ? 'Loading…' : '(running…)') : b.result || '(no output)';
         if (it.pre.textContent !== res) it.pre.textContent = res;
+      } else if (isAsk(b)) {
+        if (it.key !== b.state) {
+          const was = it.key === 'pending' ? it.el.offsetHeight : 0;
+          it.key = b.state;
+          it.el.textContent = '';
+          it.again = null;
+          if (b.state !== 'pending') it.again = askedDone(it.el, b, m);
+          else {
+            cardOf.set(b, it.el);
+            if (b.toolName === 'ExitPlanMode') planCard(it.el, b);
+            else questionCard(it.el, b);
+          }
+          if (was) anim(it.el, [{ height: was + 'px', overflow: 'hidden' }, { height: it.el.offsetHeight + 'px', overflow: 'hidden' }], { duration: 260 });
+        } else if (it.again) it.again(); // the plan arrived after it was opened
       } else if (b.type === 'permission' && it.key !== b.state) {
         const was = it.key === 'pending' ? it.el.offsetHeight : 0;
         it.key = b.state;

@@ -170,7 +170,7 @@ Both are saved (Windows: `%APPDATA%\claude-local\config.json`, macOS/Linux: `~/.
 
 | Option | What it does |
 |---|---|
-| `--all-tools` | Every Claude Code tool. By default only Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch are sent, which keeps the setup at ~5.3k tokens instead of ~16.5k. |
+| `--all-tools` | Every Claude Code tool. By default only Read, Edit, Write, Bash, Grep, Glob, WebFetch, WebSearch, and the ones for questions, plans, the checklist and stopping background commands are sent: ~6.5k tokens of tool descriptions instead of ~14.2k (measured 2026-12-29 with 2.1.291). |
 | `--max-output N` | Longest reply, thinking included (default 32768 with a 192k+ context, as with Qwen4 in Basalt; else 16384). Lower leaves more room before compaction; higher allows longer thinking. |
 | `--context N` | Tell Claude Code a smaller context than the loaded model's. |
 | `--reserve N` | Tokens kept free before Claude Code auto-compacts, beyond room for one full reply (default 8000 with a 192k+ context, else 3000). Lower compacts later. But if a turn overflows the real context, Basalt refuses the request, so don't go much lower. |
@@ -261,7 +261,11 @@ The website calls these sessions **Codepad**; underneath, they are Claude Code. 
 - **Context meter:** shows how much of the context the session's last model call used. Right after a compaction it shows an estimate (`~`): Claude Code's count of what's left plus the system prompt and tools, which that count leaves out. The next call replaces it with the exact size. Claude Code compacts the session by itself one reply cap plus a reserve before the end: ~41k at 524k with the 32,768 cap (~483.5k). `CLAUDE_REMOTE_RESERVE_TOKENS` sets the reserve (default 8000 with a 192k+ context, else 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which Basalt refuses.
 - **Keeps working:** the session continues while the page is closed. The chat list shows an orange dot while it waits for you.
 - **Stop and resume:** **Stop** interrupts it. If that computer or the bridge restarts, the next message resumes the same session with its memory.
-- **Tools:** sessions get Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch, with the same model settings as `claude-local`.
+- **Tools:** sessions get Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch, and the ones below, with the same model settings as `claude-local`. The list is `TOOLS` in `host/claude-remote.mjs`. Left out: subagents, schedules, worktrees, skills, workflows, notebooks and the PowerShell tool (2.4k tokens by itself, and Bash runs PowerShell too).
+- **Questions** (`AskUserQuestion`): a card with choices to pick, up to four questions at a time. What you type in the message box while one is open answers it too, and **Skip** tells the model to decide itself. It asks in every approval mode.
+- **Plans** (`ExitPlanMode`): in Plan mode the finished plan comes as a card: **Approve** (it then asks before each change and command), **Approve and allow file changes**, or **Ask for changes**, which keeps it in Plan mode. For guests the plan file is in the project, under `.claude/plans/`.
+- **Checklist** (`TaskCreate`, `TaskUpdate`, `TaskList`, `TaskGet`): what it set itself to do, as one card in the reply that follows the work and folds when it's done (`bridge/checklist.js`). The list is kept outside the conversation, so it survives compacting; what's still open comes back in a later reply.
+- **Background commands** can be stopped by the model itself (`TaskStop`), instead of ending every program with that name.
 
 **Set up the PC** (once): `npm install --omit=optional` in the `host` folder, then restart the bridge. New project folders show up in the Codepad dialog within a few seconds. The bridge window shows `Claude Code host "<name>" connected`. To turn it off, set `"codeHost": false` in `bridge/config.json`; `"codeHostName"` changes the name shown.
 

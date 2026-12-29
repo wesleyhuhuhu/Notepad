@@ -193,6 +193,12 @@ const declaredContext = (ctx) => compactPoint(ctx) + Math.min(replyCap(ctx), 200
 const allowKind = (tool) => (tool === 'Write' ? 'Edit' : tool);
 const allowSet = (list) => new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string').map(allowKind));
 
+// What the model can use, out of Claude Code's own tools: the rest would take room in the context and
+// give a local model more to get wrong. The same list as CORE_TOOLS in cli/claude-local.
+const TOOLS = ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Write', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'ExitPlanMode', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TaskStop'];
+// A question, and a finished plan: those are for the user to answer, whatever the approval mode.
+const ASKS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+
 // Claude Code names the path when a command reaches outside the folder (blockedPath), but not when a
 // file change does, so that is checked here. Returns the outside path, or null.
 function outsidePath(cwd, input) {
@@ -213,11 +219,35 @@ function outsidePath(cwd, input) {
 // Answers the requests already waiting that `ok` covers.
 function allowWaiting(s, ok) {
   for (const [rid, p] of s.perms) {
-    if (p.blockedPath || !ok(p)) continue;
+    if (p.blockedPath || ASKS.has(p.toolName) || !ok(p)) continue;
     s.perms.delete(rid);
     p.resolve({ behavior: 'allow', updatedInput: p.input });
     send(s.chatId, { type: 'permission_resolved', requestId: rid, allow: true });
   }
+}
+
+// The user's answer to a question or a plan. In their own words (`message`), it's also the answer to a
+// question that got no pick, and what to change in a plan.
+function answerAsk(s, p, cmd) {
+  const done = { type: 'permission_resolved', requestId: cmd.requestId, allow: false };
+  const words = typeof cmd.message === 'string' ? cmd.message.trim() : '';
+  if (p.toolName === 'AskUserQuestion') {
+    const answers = cmd.allow && cmd.answers && Object.keys(cmd.answers).length ? cmd.answers : null;
+    if (answers) p.resolve({ behavior: 'allow', updatedInput: { ...p.input, answers } });
+    else p.resolve({ behavior: 'deny', message: words ? `The user answered in their own words: ${words}` : 'The user skipped this. Don\'t ask it again: decide yourself, say what you chose, and go on.' });
+    return send(s.chatId, { ...done, allow: !!answers, answers: answers || undefined, message: words || undefined });
+  }
+  if (!cmd.allow) {
+    p.resolve({ behavior: 'deny', message: words ? `The user read the plan and wants this changed first: ${words}` : 'The user doesn\'t want to start yet. Ask what they\'d like changed, then wait for their answer.' });
+    return send(s.chatId, { ...done, message: words || undefined });
+  }
+  // Going ahead leaves plan mode, for the approval mode they picked.
+  const mode = cmd.mode && siteMode(cmd.mode) !== 'plan' ? siteMode(cmd.mode) : 'default';
+  s.mode = mode;
+  s.allow.clear();
+  p.resolve({ behavior: 'allow', updatedInput: p.input, updatedPermissions: [{ type: 'setMode', mode: sdkMode(mode), destination: 'session' }] });
+  send(s.chatId, { ...done, allow: true, mode });
+  send(s.chatId, { type: 'mode', mode });
 }
 
 // A side question can also open a session, so one that is still opening is waited for.
@@ -299,7 +329,8 @@ async function limitedTo(limit, cwd, env) {
       settingSources: [], // no hooks or permissions from settings files, not from this folder either
       systemPrompt: [...(limit.notes || []), `Only files in ${cwd} can be used here. ~ (${home}) and $TEMP (${temp}) belong to this session too; /tmp doesn't, so use $TEMP. Python packages go into a virtual environment in the folder. Anything else on this computer is refused; don't try to get around that, say what you'd need instead.`].join('\n\n'),
       additionalDirectories: [home],
-      settings: { permissions: { blockReadsOutsideWorkingDirectories: true, disableBypassPermissionsMode: 'disable' } },
+      // Plans are files too, normally in this PC user's own folder.
+      settings: { plansDirectory: './.claude/plans', permissions: { blockReadsOutsideWorkingDirectories: true, disableBypassPermissionsMode: 'disable' } },
       hooks: {
         PreToolUse: [{ hooks: [async (h) => {
           let why;
@@ -369,7 +400,7 @@ async function startSession(chatId, cmd) {
       env,
       model,
       pathToClaudeCodeExecutable: CLAUDE,
-      tools: ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Write', 'WebFetch', 'WebSearch'],
+      tools: TOOLS,
       // default: ask before file changes and commands. acceptEdits: file changes in the folder are
       // automatic. allowAll: commands too (allowed in canUseTool, so the mode can change mid-session).
       // plan: plan only. Web searches and page reads never ask. Anything outside the session's
@@ -389,10 +420,11 @@ async function startSession(chatId, cmd) {
             if (why) return resolve({ behavior: 'deny', message: why });
             blockedPath = null;
           }
-          if ((s.mode === 'allowAll' || s.allow.has(allowKind(toolName))) && !blockedPath) return resolve({ behavior: 'allow', updatedInput: toolInput });
+          const asks = ASKS.has(toolName);
+          if (!asks && (s.mode === 'allowAll' || s.allow.has(allowKind(toolName))) && !blockedPath) return resolve({ behavior: 'allow', updatedInput: toolInput });
           const requestId = o.toolUseID || Math.random().toString(36).slice(2);
           s.perms.set(requestId, { resolve, toolName, input: toolInput, suggestions: o.suggestions || [], blockedPath });
-          send(chatId, { type: 'permission_request', requestId, toolName, input: short(toolInput, 4000), blockedPath: blockedPath || undefined });
+          send(chatId, { type: 'permission_request', requestId, toolName, input: short(toolInput, asks ? 60000 : 4000), blockedPath: blockedPath || undefined });
           o.signal.addEventListener('abort', () => {
             if (s.perms.delete(requestId)) resolve({ behavior: 'deny', message: 'Cancelled.' });
           });
@@ -538,7 +570,7 @@ async function pump(s) {
         if (m.local_command_outcome && m.local_command_outcome.kind === 'failed') s.commandFailed = true;
         const streamed = s.deltas.has(m.message.id);
         for (const b of m.message.content || []) {
-          if (b.type === 'tool_use') send(id, { type: 'tool_use', toolId: b.id, name: b.name, input: short(b.input, 4000) });
+          if (b.type === 'tool_use') send(id, { type: 'tool_use', toolId: b.id, name: b.name, input: short(b.input, /^Task/.test(b.name) ? 60000 : 4000) });
           else if (!streamed && b.type === 'text' && b.text) {
             send(id, { type: 'block_start', kind: 'text' });
             send(id, { type: 'delta', text: b.text });
@@ -720,6 +752,7 @@ async function handleCommand(cmd) {
         const p = s && s.perms.get(cmd.requestId);
         if (!p) return send(id, { type: 'permission_resolved', requestId: cmd.requestId, allow: false, stale: true });
         s.perms.delete(cmd.requestId);
+        if (ASKS.has(p.toolName)) return answerAsk(s, p, cmd);
         if (cmd.allow) {
           // Outside the folder, only what Claude Code suggests for that path is allowed, for this session.
           const rules = cmd.always && p.blockedPath ? p.suggestions.map((r) => ({ ...r, destination: 'session' })) : [];

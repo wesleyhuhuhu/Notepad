@@ -160,7 +160,7 @@ module.exports = function createChats(d) {
   const size = (v) => (v === undefined ? 0 : typeof v === 'string' ? v.length : JSON.stringify(v).length);
   function briefBlock(b) {
     if (b.type === 'thinking') return /\S/.test(b.text) ? { type: b.type, text: '', later: true } : b;
-    if ((b.type !== 'tool' && b.type !== 'permission') || b.state === 'pending' || size(b.input) + size(b.result) <= SHORT) return b;
+    if ((b.type !== 'tool' && b.type !== 'permission') || b.state === 'pending' || b.toolName === 'AskUserQuestion' || size(b.input) + size(b.result) <= SHORT) return b;
     const out = { ...b, input: briefInput(b.input), later: true };
     if (size(b.result) > SHORT) delete out.result;
     return out;
