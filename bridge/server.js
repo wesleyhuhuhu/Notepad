@@ -37,7 +37,7 @@ const DEFAULTS = {
   allowedOrigins: ['*'],
   allowModelEdits: true,
   allowCodeReading: true,
-  maxToolRounds: 12,
+  maxToolRounds: 300, // a reply may look things up this often; it ends sooner when it goes in circles
   maxBackups: 50,
   // Compaction: when a chat passes this share of the model's context, the older part is
   // summarized (like Claude Code's auto-compact) so the chat can keep going.
@@ -1113,6 +1113,43 @@ async function chatSetup(body) {
   return { allowEdits, project, projectDir, projectTarget, globalTarget, tools, systemFor };
 }
 
+// Told to the model when a reply can look nothing more up: it goes in circles, it reached maxToolRounds,
+// or the context is full and notes (notesSoFar) didn't help.
+const LAST_ROUND = '<system-reminder>That was the last tool call this reply can make. Write your complete answer now with what you have, and say what you could not find out.</system-reminder>';
+const SAME_AGAIN = '<system-reminder>You already made this exact call, and the result is the same as before. Try something different, or write your answer with what you have.</system-reminder>';
+const NOT_RUN = 'Error: not run, because this reply can make no more tool calls. Write your complete answer now with what you have, and say what you could not find out.';
+
+// A reply that looks up more than fits in the context: the model writes down what it found so far, and
+// those notes take the place of the lookups. Returns null if that didn't work out.
+async function notesSoFar({ messages, tools, model, ctxLen, signal }) {
+  const max = Math.min(12000, Math.floor(ctxLen * 0.1), ctxLen - estimate(messages, tools).tokens - 1500);
+  if (max < 1000) return null;
+  // "Write notes" made Qwen4 call append_to_claude_md, hence the wording and tool_choice.
+  const request = [
+    '<system-reminder>[This message is from the chat app, not the user.] Your context is nearly full, so everything you looked up for the user\'s last message is about to be removed. Before that happens, reply with a handover: plain text in this chat, which will be given back to you so you can go on. It is not something to save, so call no tools (not the CLAUDE.md ones either), and don\'t write the answer yet. Put in:',
+    '- every fact, number, name and quote you found that the answer needs, each with its source (URL or file path)',
+    '- anything you already worked out, such as calculations, and code word for word',
+    '- what you tried that led nowhere, so you don\'t try it again',
+    '- what is still missing, and what to do next',
+    `Reply with the handover only, at most about ${Math.round((max * 0.6) / 100) * 100} words, starting with "## Found so far".</system-reminder>`,
+  ].join('\n');
+  try {
+    const r = await modelFetch('/v1/chat/completions', {
+        model, stream: false, reasoning_effort: 'none', temperature: 0.3, max_tokens: max, tools, tool_choice: 'none',
+        messages: [...messages, { role: 'user', content: request }],
+      }, { signal });
+    if (!r.ok) throw new Error(`The model server returned ${r.status}: ${(await r.text().catch(() => '')).slice(0, 300)}`);
+    const msg = ((await r.json()).choices || [{}])[0].message || {};
+    const text = stripThink(msg.content || '').trim();
+    if ((msg.tool_calls && msg.tool_calls.length) || text.length < 200) throw new Error('no notes came back');
+    return text;
+  } catch (e) {
+    if (signal && signal.aborted) throw e;
+    log('Chat: could not write notes during a reply: ' + e.message);
+    return null;
+  }
+}
+
 async function chatCore(body, send, signal) {
   // Validates the project before anything else happens.
   const { project, projectDir, projectTarget, globalTarget, allowEdits, tools, systemFor } = await chatSetup(body);
@@ -1165,21 +1202,23 @@ async function chatCore(body, send, signal) {
     const extra = {};
     if (typeof body.temperature === 'number') extra.temperature = body.temperature;
 
-    for (let round = 0; round <= cfg.maxToolRounds; round++) {
-      const useTools = round < cfg.maxToolRounds;
-      const roundEst = round === 0 ? estimate(messages, useTools ? tools : null) : null;
-      const { content, toolCalls, usage, timing } = await streamCompletion(
-        { model, messages, ...(useTools ? { tools } : {}), ...extra },
-        send,
-        ac.signal,
-        estimate(messages, useTools ? tools : null).tokens
-      );
+    // Every request offers the tools, also when no more calls are allowed: without them the model writes
+    // its next call as text, which would end the reply halfway.
+    let over = cfg.maxToolRounds < 1;
+    let refused = 0;
+    const asked = messages.length; // what comes after these is this reply's own work
+    const seen = new Set(); // every call with its result
+    let stale = 0; // rounds in a row that brought nothing new
+    for (let round = 0; ; round++) {
+      const roundEst = estimate(messages, tools);
+      const { content, toolCalls, usage, timing } = await streamCompletion({ model, messages, tools, ...extra }, send, ac.signal, roundEst.tokens);
       if (usage) {
-        if (roundEst) calibrate(roundEst, usage.prompt_tokens);
+        if (round === 0) calibrate(roundEst, usage.prompt_tokens);
         const reasoning = (usage.completion_tokens_details && usage.completion_tokens_details.reasoning_tokens) || 0;
         send({ type: 'usage', prompt: usage.prompt_tokens, completion: usage.completion_tokens, reasoning, context: ctxLen, ttft: timing.ttft, genSeconds: timing.genSeconds });
       }
       if (!toolCalls.length) break;
+      if (over && ++refused > 2) throw new Error('The model kept looking things up and never wrote its answer. Send "Go on" to let it continue.');
 
       messages.push({
         role: 'assistant',
@@ -1191,7 +1230,12 @@ async function chatCore(body, send, signal) {
         })),
       });
 
+      let fresh = false;
       for (const c of toolCalls) {
+        if (over) {
+          messages.push({ role: 'tool', tool_call_id: c.id, content: NOT_RUN });
+          continue;
+        }
         let args = {};
         let parsed = true;
         try {
@@ -1221,7 +1265,38 @@ async function chatCore(body, send, signal) {
         });
         if (out.changed)
           send({ type: 'claude_md_updated', scope: out.changed === projectTarget ? 'project' : 'global', project });
-        messages.push({ role: 'tool', tool_call_id: c.id, content: out.result });
+        const same = `${c.name}\n${c.args}\n${out.result}`;
+        const again = seen.has(same);
+        seen.add(same);
+        if (!again) fresh = true;
+        messages.push({ role: 'tool', tool_call_id: c.id, content: again ? `${out.result}\n\n${SAME_AGAIN}` : out.result });
+      }
+      stale = fresh ? 0 : stale + 1;
+      let why = over ? '' : stale >= 4 ? 'it goes in circles' : round + 1 >= cfg.maxToolRounds ? 'maxToolRounds' : '';
+      const used = !over && !why && ctxLen ? estimate(messages, tools).tokens : 0;
+      if (used > ctxLen * (ctxLen < 65536 ? 0.65 : 0.8)) { // earlier in a small one: the next page and the notes must still fit
+        why = 'the context is nearly full';
+        // Only worth it if this reply's own lookups take up a good part.
+        if (used - estimate(messages.slice(0, asked), tools).tokens > ctxLen * 0.25) {
+          send({ type: 'status', text: 'Writing notes to free up memory…' });
+          const notes = await notesSoFar({ messages, tools, model, ctxLen, signal: ac.signal });
+          send({ type: 'status', text: '' });
+          if (notes) {
+            messages.length = asked;
+            messages.push(
+              { role: 'assistant', content: '(Looking things up.)' },
+              { role: 'user', content: `<system-reminder>[This message is from the chat app, not the user.] To free up memory, your tool calls and results so far were replaced with your own notes:\n\n${notes}\n\nCarry on from here as if you remembered it all: look up what is still missing, then write your complete answer to the user's last message. Don't mention the notes.</system-reminder>` }
+            );
+            seen.clear();
+            why = '';
+            log(`Chat: wrote notes during a reply after ${round + 1} rounds: ~${used} -> ~${estimate(messages, tools).tokens} tokens`);
+          }
+        }
+      }
+      if (why) {
+        over = true;
+        messages[messages.length - 1].content += `\n\n${LAST_ROUND}`;
+        log(`Chat: no more tool calls for this reply after ${round + 1} rounds (${why})`);
       }
       send({ type: 'round_end' });
     }
@@ -1943,6 +2018,8 @@ async function handleStatus(res, user) {
     loading: loadingModel || undefined,
     // Who is signed in; an admin also gets everyone, to look at their chats.
     user: user ? publicUser(user) : null,
+    wake: sleep.wake(), // how to wake this PC when it doesn't answer
+    sleep: user && user.admin ? sleep.status() : undefined,
     users: user && user.admin ? USERS.map(publicUser) : undefined,
     newNames: user && user.admin ? people.newNames() : undefined,
     newCodepad: user && user.admin ? people.newCodepad() : undefined,
@@ -2173,6 +2250,7 @@ const chats = require('./chats')({
   },
   laneOf: (model) => (second.has(model) ? 'second' : 'main'),
   modelFor,
+  contextOf: knownContext,
   people,
 });
 // Computers that run Claude Code sessions for the website (bridge/hosts.js, host/claude-remote.mjs).
@@ -2196,6 +2274,22 @@ const hosts = require('./hosts')({
   listModels, modelFor, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), useModel, ownGpu: (model) => second.has(model),
 });
 
+// Puts the PC to sleep when nobody needs it (bridge/sleep.js).
+const sleep = require('./sleep')(cfg, log, {
+  busy() {
+    // A session that waits for someone's answer can do that asleep.
+    for (const chat of chats.chats.values()) if (chat.run && !chat.waiting) return 'a reply or task is running';
+    return basalt.busy() ? 'a model is working' : '';
+  },
+  gaming: () => gaming.active(),
+  rest: async () => (await second.rest()) && (await basalt.rest()),
+  wake: () => { if (basalt.enabled) basalt.ensureReady(basalt.current()).catch((e) => log(e.message)); },
+  announce: (ev) => chats.broadcastList(ev),
+});
+// What counts as someone using it: anything they do, and opening the page ("here") or a chat. Not
+// what an open page or a Codepad host asks by itself.
+const isUse = (req, url) => (req.method !== 'GET' ? !url.pathname.startsWith('/api/hosts/') : url.searchParams.has('here') || /^\/api\/chats\/[a-z0-9]+$/.test(url.pathname));
+
 const server = http.createServer(async (req, res) => {
   applyCors(req, res);
   if (req.method === 'OPTIONS') {
@@ -2215,7 +2309,9 @@ const server = http.createServer(async (req, res) => {
     // With just a name (people.js). Gives this browser a token of its own to go on with.
     try {
       const body = await readJson(req, 4096);
-      return json(res, 200, people.signIn(body.name, body.invite || '', addr, body.keys));
+      const signed = people.signIn(body.name, body.invite || '', addr, body.keys);
+      sleep.touch();
+      return json(res, 200, signed);
     } catch (e) {
       return json(res, e.status || 500, { error: e.message });
     }
@@ -2231,6 +2327,7 @@ const server = http.createServer(async (req, res) => {
     if (!/^\/v1\//.test(url.pathname)) return json(res, 403, { error: 'A session\'s own token only reaches the model.' });
     req.headers['x-local-llm-chat'] = req.user.session;
   }
+  if (isUse(req, url) && url.pathname !== '/api/sleep') sleep.touch(req.method === 'GET');
 
   try {
     // Chats stored on this PC and their background runs (bridge/chats.js).
@@ -2263,6 +2360,16 @@ const server = http.createServer(async (req, res) => {
         if (body.action === 'load') return json(res, 200, await second.load());
         if (body.action === 'unload') return json(res, 200, await second.unload());
         return json(res, 200, await second.status());
+      }
+      // When the PC sleeps ({ minutes }), or that it should now ({ now: true }). For the owner.
+      case 'POST /api/sleep': {
+        if (!req.user.admin) return json(res, 403, { error: 'Only the owner can change this.' });
+        if (!sleep.enabled) return json(res, 404, { error: 'Sleep is not set up in bridge/config.json.' });
+        const body = await readJson(req, 4096);
+        if (body.minutes !== undefined) sleep.setMinutes(body.minutes);
+        const why = body.now === true ? await sleep.now() : '';
+        if (why) return json(res, 409, { error: `It can't sleep now: ${why}.` });
+        return json(res, 200, sleep.status());
       }
       // Claude-format API, so Claude Code can use the local model (see cli/claude-local.*).
       case 'POST /v1/messages':
@@ -2378,4 +2485,5 @@ if (require.main === module) chats.init().then(forgetRemovedModels).then(() => h
   if (basalt.enabled) log(`Basalt:           ${basalt.ids.join(', ')} at ${basalt.url}`);
   if (gaming.enabled) log(`Low memory:       while ${cfg.gaming.processes.join(', ')} runs, and ${cfg.gaming.backAfterMinutes ?? 10} minutes after`);
   basalt.start(!!inUse || basalt.has(cfg.model), inUse || cfg.model);
+  sleep.start();
 }));

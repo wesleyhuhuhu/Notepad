@@ -9,6 +9,9 @@
 // A code session's messages: the user's messages, and one assistant "turn" per message with
 // blocks: { type: 'text' | 'thinking', text }, { type: 'tool', id, name, input, ok, result },
 // and { type: 'permission', requestId, toolName, input, state: pending | allowed | denied | expired }.
+// A question (AskUserQuestion) and a finished plan (ExitPlanMode) come as permissions too, with what the
+// user made of them: `answers` (question -> answer), `message` (their own words) and `mode` (the approval
+// mode a plan was approved with). A turn's `checklist` is what Codepad set itself to do (checklist.js).
 // Lines about the session itself (a model switch) are messages with role 'info'.
 //
 // Note (the terminal agent, its own repo) also connects as a host, one per terminal ("terminal"
@@ -19,6 +22,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const checklist = require('./checklist');
 
 module.exports = function createHosts(d) {
   const { log, httpError, readJson, json, openEventStream, chats } = d;
@@ -301,11 +305,37 @@ module.exports = function createHosts(d) {
     return true;
   }
 
+  // Only the user can answer these, one at a time: there is no "for this session".
+  const ASKS = ['AskUserQuestion', 'ExitPlanMode'];
+  const isAsk = (b) => ASKS.includes(b.toolName);
+
+  // The answers to the questions that were asked, and nothing else.
+  function answersTo(b, given) {
+    let asked;
+    try {
+      asked = JSON.parse(b.input).questions.map((q) => q.question);
+    } catch {
+      return undefined;
+    }
+    const out = {};
+    for (const q of asked) if (given && Object.hasOwn(given, q) && typeof given[q] === 'string' && given[q].trim()) out[q] = given[q].trim().slice(0, 5000);
+    return Object.keys(out).length ? out : undefined;
+  }
+
   function permission(chat, body) {
     const requestId = String(body.requestId || '');
     const turn = chat.run && chat.messages.find((m) => m.id === chat.run.messageId);
     const b = turn && turn.blocks.find((x) => x.type === 'permission' && x.requestId === requestId);
     if (!b || b.state !== 'pending') throw httpError(409, 'That request was already answered or has expired.');
+    if (isAsk(b)) {
+      const message = typeof body.message === 'string' ? body.message.trim().slice(0, 20000) : '';
+      const mode = MODES.includes(body.mode) && body.mode !== 'plan' ? body.mode : 'default';
+      command(chat.host, {
+        type: 'permission', chatId: chat.id, requestId, allow: !!body.allow, message: message || undefined,
+        ...(b.toolName === 'ExitPlanMode' ? { mode } : { answers: answersTo(b, body.answers) }),
+      });
+      return { ok: true };
+    }
     command(chat.host, { type: 'permission', chatId: chat.id, requestId, allow: !!body.allow, always: !!body.always });
     // "Allow for this session" lasts as long as the chat, or until its permission mode is changed.
     // Not for a path outside the folder (each still asks), nor for Note, which keeps its own list.
@@ -474,6 +504,14 @@ module.exports = function createHosts(d) {
     chats.saveSoon(chat);
   }
 
+  // A question or a plan is shown by its card, so the step it came with isn't.
+  function markAsked(turn, id) {
+    if (!turn.blocks.some((x) => x.type === 'permission' && x.requestId === id && isAsk(x))) return;
+    const step = turn.blocks.find((x) => x.type === 'tool' && x.id === id);
+    if (step) step.asked = true;
+  }
+  const said = (ev) => Object.fromEntries(['answers', 'message', 'mode'].filter((k) => ev[k]).map((k) => [k, ev[k]]));
+
   async function apply(hostId, ev) {
     if (ev.type === 'session_open') return openTerminalSession(hostId, ev);
     const chat = ev.chatId ? chats.chats.get(ev.chatId) : sessionChat(hostId, String(ev.session || ''));
@@ -486,6 +524,7 @@ module.exports = function createHosts(d) {
       (chat.run && chat.messages.find((m) => m.id === chat.run.messageId)) ||
       [...chat.messages].reverse().find((m) => m.role === 'assistant');
     if (ev.type === 'session') {
+      if (chat.sdkSessionId !== ev.sessionId) chat.tasks = undefined; // each has its own
       chat.sdkSessionId = ev.sessionId;
       chats.saveSoon(chat);
       return;
@@ -534,6 +573,7 @@ module.exports = function createHosts(d) {
       }
       case 'tool_use':
         turn.blocks.push({ type: 'tool', id: ev.toolId, name: ev.name, input: ev.input });
+        markAsked(turn, ev.toolId);
         Object.assign(out, { toolId: ev.toolId, name: ev.name, input: ev.input });
         break;
       case 'tool_result': {
@@ -541,12 +581,15 @@ module.exports = function createHosts(d) {
         if (b) {
           b.ok = !!ev.ok;
           b.result = ev.result;
+          if (typeof ev.image === 'string' && chats.keepShot(chat, b, ev.image)) out.image = ev.image;
+          if (checklist.follow(chat, turn, b)) chats.emit(chat, { type: 'checklist', id: turn.id, items: turn.checklist });
         }
         Object.assign(out, { toolId: ev.toolId, ok: !!ev.ok, result: ev.result });
         break;
       }
       case 'permission_request':
         turn.blocks.push({ type: 'permission', requestId: ev.requestId, toolName: ev.toolName, input: ev.input, blockedPath: ev.blockedPath, state: 'pending' });
+        markAsked(turn, ev.requestId);
         chat.waiting = (chat.waiting || 0) + 1;
         Object.assign(out, { requestId: ev.requestId, toolName: ev.toolName, input: ev.input, blockedPath: ev.blockedPath });
         chats.emit(chat, out);
@@ -557,9 +600,10 @@ module.exports = function createHosts(d) {
         if (b && b.state === 'pending') {
           b.state = ev.allow ? 'allowed' : 'denied';
           if (ev.always) b.always = true;
+          Object.assign(b, said(ev));
           chat.waiting = Math.max(0, (chat.waiting || 0) - 1);
         }
-        Object.assign(out, { requestId: ev.requestId, allow: !!ev.allow, always: !!ev.always });
+        Object.assign(out, { requestId: ev.requestId, allow: !!ev.allow, always: !!ev.always, ...said(ev) });
         chats.emit(chat, out);
         chats.listChanged(chat);
         return;

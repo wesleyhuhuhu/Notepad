@@ -12,11 +12,14 @@
 //
 // The launchers cli/claude-remote.ps1 / .sh install the dependency and start this.
 
-import { query, getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
+import { query, getSessionMessages, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
+import { z } from 'zod';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 // ------------------------------------------------------------- options --
 const args = process.argv.slice(2);
@@ -150,6 +153,11 @@ const short = (v, n = 2000) => {
   return s && s.length > n ? s.slice(0, n) + '…' : s || '';
 };
 
+// The picture in a step's result (a screenshot, an image file), for the website to show.
+function toolResultImage(content) {
+  const im = Array.isArray(content) ? content.find((c) => c.type === 'image' && c.source && c.source.type === 'base64') : null;
+  return im && im.source.data.length < 1500000 ? `data:${im.source.media_type};base64,${im.source.data}` : undefined;
+}
 function toolResultText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) return content.map((c) => (c.type === 'text' ? c.text : c.type === 'image' ? '[image]' : '')).join('\n');
@@ -190,8 +198,81 @@ const declaredContext = (ctx) => compactPoint(ctx) + Math.min(replyCap(ctx), 200
 // for a command matches only that text, and the model words the next one differently. Anything
 // outside the session's folder still asks. The bridge keeps the list with the chat, so it lasts when
 // Claude Code restarts (a model switch, a bridge restart); changing the permission mode clears it.
-const allowKind = (tool) => (tool === 'Write' ? 'Edit' : tool);
+const allowKind = (tool) => (tool === 'Write' ? 'Edit' : tool.startsWith('mcp__browser__') ? 'browser' : tool);
 const allowSet = (list) => new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string').map(allowKind));
+
+// What the model can use, out of Claude Code's own tools: the rest would take room in the context and
+// give a local model more to get wrong. The same list as CORE_TOOLS in cli/claude-local.
+const TOOLS = ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Write', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'ExitPlanMode', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TaskStop'];
+// A question, and a finished plan: those are for the user to answer, whatever the approval mode.
+const ASKS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+
+// ---- two tools that don't come with Claude Code, for a computer that has what they need
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+// Reading PDF and Office files as text (../reader, set up on the PC with its setup.ps1).
+let reader = null;
+try {
+  reader = createRequire(import.meta.url)(path.join(HERE, '..', 'reader', 'reader.js'));
+  if (!reader.ready()) reader = null;
+} catch {}
+const READ_DOCUMENT = 'mcp__files__read_document';
+const PART = 40000; // characters per call; Claude Code puts a result of 50,000 in a file instead
+function documentTools(s, refuse) {
+  let last = { key: '', text: '' }; // the parts of one file come one after the other
+  const say = (text, isError) => ({ content: [{ type: 'text', text }], isError });
+  return createSdkMcpServer({
+    name: 'files',
+    tools: [
+      tool('read_document', 'Reads a PDF, Word (.docx), Excel, PowerPoint (.pptx) or EPUB file as text. A long one comes in parts.', {
+        file_path: z.string().describe('Path of the file'),
+        offset: z.number().int().min(0).optional().describe('Character to start from, for the next part'),
+      }, async (a) => {
+        try {
+          const why = refuse(a);
+          if (why) return say(why, true);
+          const file = fs.realpathSync.native(path.resolve(s.cwd, a.file_path));
+          if (!reader.isDocument(file)) return say('This tool is for PDF, .docx, .xlsx, .xls, .pptx and .epub files. Use Read for other files.', true);
+          const st = fs.statSync(file);
+          if (st.size > 100 * 1024 * 1024) return say('The file is over 100 MB.', true);
+          const key = `${file} ${st.size} ${st.mtimeMs}`;
+          if (last.key !== key) last = { key, text: await reader.readDocument(file) };
+          const from = a.offset || 0;
+          const part = last.text.slice(from, from + PART);
+          const end = from + part.length;
+          return say(from === 0 && end === last.text.length ? part || '(empty)' : `[Characters ${from} to ${end} of ${last.text.length}.${end < last.text.length ? ` The next part: offset ${end}.` : ' This is the end.'}]\n\n${part}`);
+        } catch (e) {
+          return say(e.code === 'ENOENT' ? `There is no file ${a.file_path}.` : `Couldn't read ${a.file_path}: ${e.message}.`, true);
+        }
+      }, { annotations: { readOnlyHint: true } }),
+    ],
+  });
+}
+
+// A browser, to open and try the pages it makes (Microsoft's Playwright MCP server): the Chrome or
+// Edge installed here, without a window, and with an empty profile of its own, so none of the user's
+// logins. Not for people with limited access: a page can reach whatever this computer can.
+const BROWSER_CLI = path.join(HERE, 'node_modules', '@playwright', 'mcp', 'cli.js');
+const BROWSER = fs.existsSync(BROWSER_CLI) && [
+  ['chrome', process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe')],
+  ['chrome', process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe')],
+  ['msedge', process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'Microsoft/Edge/Application/msedge.exe')],
+  ['chrome', '/Applications/Google Chrome.app'],
+  ['chrome', '/opt/google/chrome/chrome'],
+].find(([, p]) => p && fs.existsSync(p))?.[0];
+// Left out: running code in the server itself (outside the page), and what a local model hardly needs.
+const BROWSER_OFF = ['run_code_unsafe', 'file_upload', 'drop', 'find', 'network_request', 'emulate_media'].map((n) => 'mcp__browser__browser_' + n);
+// Folders of sessions that ended with the computer or this program.
+const SHOTS = path.join(os.tmpdir(), 'codepad-browser-');
+try {
+  for (const f of fs.readdirSync(os.tmpdir())) if (f.startsWith('codepad-browser-') && Date.now() - fs.statSync(path.join(os.tmpdir(), f)).mtimeMs > 86400000) fs.rmSync(path.join(os.tmpdir(), f), { recursive: true, force: true });
+} catch {}
+const browserServer = (out) => ({
+  type: 'stdio',
+  command: process.execPath,
+  // It closes the browser after 5 minutes without use, and opens it again when needed.
+  args: [BROWSER_CLI, '--headless', '--isolated', '--browser', BROWSER, '--viewport-size', '1280x800', '--codegen', 'none', '--console-level', 'warning', '--idle-timeout', '300000', '--file-paths', 'absolute', '--output-dir', out],
+});
 
 // Claude Code names the path when a command reaches outside the folder (blockedPath), but not when a
 // file change does, so that is checked here. Returns the outside path, or null.
@@ -213,11 +294,35 @@ function outsidePath(cwd, input) {
 // Answers the requests already waiting that `ok` covers.
 function allowWaiting(s, ok) {
   for (const [rid, p] of s.perms) {
-    if (p.blockedPath || !ok(p)) continue;
+    if (p.blockedPath || ASKS.has(p.toolName) || !ok(p)) continue;
     s.perms.delete(rid);
     p.resolve({ behavior: 'allow', updatedInput: p.input });
     send(s.chatId, { type: 'permission_resolved', requestId: rid, allow: true });
   }
+}
+
+// The user's answer to a question or a plan. In their own words (`message`), it's also the answer to a
+// question that got no pick, and what to change in a plan.
+function answerAsk(s, p, cmd) {
+  const done = { type: 'permission_resolved', requestId: cmd.requestId, allow: false };
+  const words = typeof cmd.message === 'string' ? cmd.message.trim() : '';
+  if (p.toolName === 'AskUserQuestion') {
+    const answers = cmd.allow && cmd.answers && Object.keys(cmd.answers).length ? cmd.answers : null;
+    if (answers) p.resolve({ behavior: 'allow', updatedInput: { ...p.input, answers } });
+    else p.resolve({ behavior: 'deny', message: words ? `The user answered in their own words: ${words}` : 'The user skipped this. Don\'t ask it again: decide yourself, say what you chose, and go on.' });
+    return send(s.chatId, { ...done, allow: !!answers, answers: answers || undefined, message: words || undefined });
+  }
+  if (!cmd.allow) {
+    p.resolve({ behavior: 'deny', message: words ? `The user read the plan and wants this changed first: ${words}` : 'The user doesn\'t want to start yet. Ask what they\'d like changed, then wait for their answer.' });
+    return send(s.chatId, { ...done, message: words || undefined });
+  }
+  // Going ahead leaves plan mode, for the approval mode they picked.
+  const mode = cmd.mode && siteMode(cmd.mode) !== 'plan' ? siteMode(cmd.mode) : 'default';
+  s.mode = mode;
+  s.allow.clear();
+  p.resolve({ behavior: 'allow', updatedInput: p.input, updatedPermissions: [{ type: 'setMode', mode: sdkMode(mode), destination: 'session' }] });
+  send(s.chatId, { ...done, allow: true, mode });
+  send(s.chatId, { type: 'mode', mode });
 }
 
 // A side question can also open a session, so one that is still opening is waited for.
@@ -299,7 +404,8 @@ async function limitedTo(limit, cwd, env) {
       settingSources: [], // no hooks or permissions from settings files, not from this folder either
       systemPrompt: [...(limit.notes || []), `Only files in ${cwd} can be used here. ~ (${home}) and $TEMP (${temp}) belong to this session too; /tmp doesn't, so use $TEMP. Python packages go into a virtual environment in the folder. Anything else on this computer is refused; don't try to get around that, say what you'd need instead.`].join('\n\n'),
       additionalDirectories: [home],
-      settings: { permissions: { blockReadsOutsideWorkingDirectories: true, disableBypassPermissionsMode: 'disable' } },
+      // Plans are files too, normally in this PC user's own folder.
+      settings: { plansDirectory: './.claude/plans', permissions: { blockReadsOutsideWorkingDirectories: true, disableBypassPermissionsMode: 'disable' } },
       hooks: {
         PreToolUse: [{ hooks: [async (h) => {
           let why;
@@ -362,6 +468,22 @@ async function startSession(chatId, cmd) {
     if (s.wake) s.wake();
   };
 
+  const mcpServers = {};
+  if (reader) {
+    mcpServers.files = documentTools(s, (a) => (limited ? limited.refuse(READ_DOCUMENT, a) : null));
+    env.MAX_MCP_OUTPUT_TOKENS = '50000'; // a part that is all numbers has many
+  }
+  let shots = null; // the folder for what the browser saves by itself
+  if (BROWSER && !limited) {
+    shots = fs.mkdtempSync(SHOTS);
+    mcpServers.browser = browserServer(shots);
+  }
+  const { hooks = {}, settings = {}, ...limits } = limited ? limited.options : {};
+  if (reader) {
+    // Claude Code's own Read can't open these, or sends them in a form the model doesn't take.
+    hooks.PreToolUse = [...(hooks.PreToolUse || []), { matcher: 'Read', hooks: [async (h) => (reader.isDocument(h.tool_input?.file_path) ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `Use the ${READ_DOCUMENT} tool for this kind of file.` } } : {})] }];
+  }
+
   s.q = query({
     prompt: input(),
     options: {
@@ -369,7 +491,12 @@ async function startSession(chatId, cmd) {
       env,
       model,
       pathToClaudeCodeExecutable: CLAUDE,
-      tools: ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Write', 'WebFetch', 'WebSearch'],
+      tools: TOOLS,
+      mcpServers,
+      ...(shots ? { additionalDirectories: [shots], disallowedTools: BROWSER_OFF } : {}),
+      hooks,
+      // Plan mode would otherwise ask the model whether what it wants to do is safe, not the user.
+      settings: { ...settings, useAutoModeDuringPlan: false },
       // default: ask before file changes and commands. acceptEdits: file changes in the folder are
       // automatic. allowAll: commands too (allowed in canUseTool, so the mode can change mid-session).
       // plan: plan only. Web searches and page reads never ask. Anything outside the session's
@@ -380,7 +507,7 @@ async function startSession(chatId, cmd) {
       ...(cmd.resume ? { resume: cmd.resume } : {}),
       // After a rewind: only the conversation up to this entry (findRewindPoint).
       ...(cmd.resume && cmd.resumeAt ? { resumeSessionAt: cmd.resumeAt } : {}),
-      ...(limited ? limited.options : {}),
+      ...limits,
       canUseTool: (toolName, toolInput, o) =>
         new Promise((resolve) => {
           let blockedPath = o.blockedPath || outsidePath(cwd, toolInput);
@@ -389,10 +516,12 @@ async function startSession(chatId, cmd) {
             if (why) return resolve({ behavior: 'deny', message: why });
             blockedPath = null;
           }
-          if ((s.mode === 'allowAll' || s.allow.has(allowKind(toolName))) && !blockedPath) return resolve({ behavior: 'allow', updatedInput: toolInput });
+          if (toolName === READ_DOCUMENT && !blockedPath) return resolve({ behavior: 'allow', updatedInput: toolInput }); // like Read
+          const asks = ASKS.has(toolName);
+          if (!asks && (s.mode === 'allowAll' || s.allow.has(allowKind(toolName))) && !blockedPath) return resolve({ behavior: 'allow', updatedInput: toolInput });
           const requestId = o.toolUseID || Math.random().toString(36).slice(2);
           s.perms.set(requestId, { resolve, toolName, input: toolInput, suggestions: o.suggestions || [], blockedPath });
-          send(chatId, { type: 'permission_request', requestId, toolName, input: short(toolInput, 4000), blockedPath: blockedPath || undefined });
+          send(chatId, { type: 'permission_request', requestId, toolName, input: short(toolInput, asks ? 60000 : 4000), blockedPath: blockedPath || undefined });
           o.signal.addEventListener('abort', () => {
             if (s.perms.delete(requestId)) resolve({ behavior: 'deny', message: 'Cancelled.' });
           });
@@ -407,6 +536,7 @@ async function startSession(chatId, cmd) {
   }).finally(() => {
     s.closed = true;
     if (sessions.get(chatId) === s) sessions.delete(chatId);
+    if (shots) setTimeout(() => fs.rm(shots, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 }, () => {}), 3000); // its browser closes first
     // A session closed to switch models carries on in its replacement: nothing ended.
     if (!s.retired) send(chatId, { type: 'ended' });
   });
@@ -538,7 +668,7 @@ async function pump(s) {
         if (m.local_command_outcome && m.local_command_outcome.kind === 'failed') s.commandFailed = true;
         const streamed = s.deltas.has(m.message.id);
         for (const b of m.message.content || []) {
-          if (b.type === 'tool_use') send(id, { type: 'tool_use', toolId: b.id, name: b.name, input: short(b.input, 4000) });
+          if (b.type === 'tool_use') send(id, { type: 'tool_use', toolId: b.id, name: b.name, input: short(b.input, /^Task/.test(b.name) ? 60000 : 4000) });
           else if (!streamed && b.type === 'text' && b.text) {
             send(id, { type: 'block_start', kind: 'text' });
             send(id, { type: 'delta', text: b.text });
@@ -551,7 +681,7 @@ async function pump(s) {
         if (Array.isArray(content))
           for (const b of content)
             if (b.type === 'tool_result')
-              send(id, { type: 'tool_result', toolId: b.tool_use_id, ok: !b.is_error, result: short(toolResultText(b.content).replace(/^PreToolUse:\w+ hook error: /, ''), 3000) });
+              send(id, { type: 'tool_result', toolId: b.tool_use_id, ok: !b.is_error, result: short(toolResultText(b.content).replace(/^PreToolUse:\w+ hook error: /, ''), 3000), image: toolResultImage(b.content) });
         break;
       }
       case 'result': {
@@ -610,7 +740,7 @@ function messageContent(s, cmd) {
   const saved = (cmd.files || []).map((f) => saveUpload(s.cwd, f));
   const notes = (cmd.notes || []).filter(Boolean);
   if (notes.length) text = [text, ...notes].filter(Boolean).join('\n\n');
-  if (saved.length) text = [text, saved.map((p) => `[Attached file, saved in this folder as ${p}]`).join('\n')].filter(Boolean).join('\n\n');
+  if (saved.length) text = [text, saved.map((p) => `[Attached file, saved in this folder as ${p}${reader && reader.isDocument(p) ? `; ${READ_DOCUMENT} reads it` : ''}]`).join('\n')].filter(Boolean).join('\n\n');
   const images = (cmd.images || [])
     .map((url) => /^data:(image\/[a-z+]+);base64,(.+)$/.exec(String(url)))
     .filter(Boolean)
@@ -720,6 +850,7 @@ async function handleCommand(cmd) {
         const p = s && s.perms.get(cmd.requestId);
         if (!p) return send(id, { type: 'permission_resolved', requestId: cmd.requestId, allow: false, stale: true });
         s.perms.delete(cmd.requestId);
+        if (ASKS.has(p.toolName)) return answerAsk(s, p, cmd);
         if (cmd.allow) {
           // Outside the folder, only what Claude Code suggests for that path is allowed, for this session.
           const rules = cmd.always && p.blockedPath ? p.suggestions.map((r) => ({ ...r, destination: 'session' })) : [];

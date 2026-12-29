@@ -48,7 +48,7 @@ const { hasImages } = require('./images');
 
 const OFF = {
   enabled: false, id: '', ids: [], url: '', current: () => '', use() {}, ready: async () => false, has: () => false, parallel: () => false, models: async () => [], context: async () => null,
-  status: async () => null, ensureReady: async () => { throw new Error('No model is set up: see "basalt" in bridge/config.example.json.'); },
+  busy: () => false, rest: async () => true, status: async () => null, ensureReady: async () => { throw new Error('No model is set up: see "basalt" in bridge/config.example.json.'); },
   send: async () => { throw new Error('No model is set up: see "basalt" in bridge/config.example.json.'); }, start() {},
 };
 
@@ -694,6 +694,22 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
           return new Response(text.replaceAll(`"${pass.alias}"`, `"${id}"`), { status: r.status, headers: { 'content-type': r.headers.get('content-type') || 'application/json' } });
         }
         return new Response(watched(r.body, id, pass, signal), { status: r.status, headers: r.headers });
+      }
+    },
+    busy: () => running > 0 || !!swap || moving,
+    // Before the PC sleeps (sleep.js): stops the server, because what's on the graphics card may not
+    // outlast it. The next request, or ensureReady, starts it again. False if it's working.
+    async rest() {
+      if (api.busy()) return false;
+      wanted = false;
+      swapId = ''; // requests wait for this, then load the model
+      swap = stopServer().finally(() => (swap = null));
+      try {
+        await swap;
+        return true;
+      } catch (e) {
+        log(e.message);
+        return false;
       }
     },
     // The model in use. use() makes it another one; the next request, or ensureReady, loads it.

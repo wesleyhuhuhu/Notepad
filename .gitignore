@@ -6,6 +6,7 @@ CLAUDE.md
 node_modules/
 bridge/chats/
 host/node_modules/
+reader/.venv/
 bridge/logs/
 amd/
 bridge/second-model-state.json
@@ -16,3 +17,5 @@ bridge/gaming-state.json
 bridge/model-in-use.json
 bridge/people.json
 bridge/signing-key
+bridge/sleep-state.json
+__pycache__/

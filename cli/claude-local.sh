@@ -10,7 +10,7 @@
 #   claude-local                         interactive Claude Code, core coding tools + web tools
 #   claude-local -p "fix the failing test"
 #   claude-local --continue
-#   claude-local --all-tools             every Claude Code tool (~16.5k tokens of setup instead of ~5.3k)
+#   claude-local --all-tools             every Claude Code tool (~14.2k tokens of tool descriptions instead of ~6.5k)
 #   claude-local --context 32768         tell Claude Code a smaller context than the loaded model's
 #   claude-local --max-output 12000      longest reply, thinking included (default: 32768 with a 192k+ context, else 16384)
 #   claude-local --reserve 3000          tokens kept free before auto-compaction (default 8000 with a 192k+ context, else 3000; lower compacts later)
@@ -21,7 +21,7 @@ set -euo pipefail
 
 CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/claude-local"
 CFG_FILE="$CFG_DIR/config"
-CORE_TOOLS="Bash,Edit,Glob,Grep,Read,Write,WebFetch,WebSearch"
+CORE_TOOLS="Bash,Edit,Glob,Grep,Read,Write,WebFetch,WebSearch,AskUserQuestion,ExitPlanMode,TaskCreate,TaskUpdate,TaskList,TaskGet,TaskStop"
 
 setup=0; all_tools=0; context=0; max_output=0; reserve=0; pass=()
 while [ $# -gt 0 ]; do

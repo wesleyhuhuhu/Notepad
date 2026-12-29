@@ -9,7 +9,7 @@
   ],
   "allowModelEdits": true,
   "allowCodeReading": true,
-  "maxToolRounds": 12,
+  "maxToolRounds": 300,
   "maxBackups": 50,
   "autoCompact": true,
   "compactAt": 0.8,
@@ -72,6 +72,7 @@
     "port": 8090
   },
   "gaming": { "processes": ["cs2.exe"], "backAfterMinutes": 10 },
+  "sleep": { "url": "", "key": "" },
   "ownerName": "",
   "users": [
     { "name": "Partner", "token": "", "admin": false }

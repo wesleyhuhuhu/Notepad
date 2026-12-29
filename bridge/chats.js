@@ -11,6 +11,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const documents = require('./documents');
 
 module.exports = function createChats(d) {
   const { cfg, log, friendlyError, httpError, readJson, json, openEventStream } = d;
@@ -149,7 +150,7 @@ module.exports = function createChats(d) {
   // opens them (9 of 10 MB in one of them). GET /api/chats/<id>?brief=1 leaves them out and marks where
   // (`later`); GET /api/chats/<id>/messages/<message id> sends one message whole, for when they're opened.
   const SHORT = 200;
-  const LINE = ['command', 'file_path', 'pattern', 'path', 'url', 'query']; // what the line of a step is made of
+  const LINE = ['command', 'file_path', 'pattern', 'path', 'url', 'query', 'element', 'target', 'text', 'key']; // what the line of a step is made of
   const cut = (s, max) => (typeof s === 'string' && s.length > max ? s.slice(0, max) + '…' : s);
   function briefInput(input) {
     let a = input;
@@ -160,7 +161,7 @@ module.exports = function createChats(d) {
   const size = (v) => (v === undefined ? 0 : typeof v === 'string' ? v.length : JSON.stringify(v).length);
   function briefBlock(b) {
     if (b.type === 'thinking') return /\S/.test(b.text) ? { type: b.type, text: '', later: true } : b;
-    if ((b.type !== 'tool' && b.type !== 'permission') || b.state === 'pending' || size(b.input) + size(b.result) <= SHORT) return b;
+    if ((b.type !== 'tool' && b.type !== 'permission') || b.state === 'pending' || b.toolName === 'AskUserQuestion' || (!b.shot && size(b.input) + size(b.result) <= SHORT)) return b;
     const out = { ...b, input: briefInput(b.input), later: true };
     if (size(b.result) > SHORT) delete out.result;
     return out;
@@ -247,7 +248,15 @@ module.exports = function createChats(d) {
   async function apiMessage(chat, m) {
     if (m.role === 'user' && m.attachments && m.attachments.length) {
       const urls = [];
+      const texts = [];
       for (const a of m.attachments) {
+        if (a.kind === 'file') {
+          const text = await fsp.readFile(path.join(dirOf(chat.id), 'files', a.files[0]), 'utf8').catch(() => null);
+          const name = a.name.replace(/["<>]/g, '');
+          texts.push(text === null ? `[The file "${name}" was attached here earlier but is no longer available.]`
+            : `<file name="${name}">\n${text}\n</file>${a.kept ? `\n[Only the first ${a.kept} of the file's ${a.chars} characters are above; the rest was left out because of its length.]` : ''}`);
+          continue;
+        }
         for (const f of a.files || []) {
           try {
             const buf = await fsp.readFile(path.join(dirOf(chat.id), 'files', f));
@@ -257,9 +266,10 @@ module.exports = function createChats(d) {
       }
       const notes = m.attachments.map((a) => a.note).filter(Boolean);
       if (urls.length) {
-        const intro = [m.content || (urls.length > 1 ? 'Here are some images.' : 'Here is an image.'), ...notes].join('\n\n');
+        const intro = [...texts, m.content || (urls.length > 1 ? 'Here are some images.' : 'Here is an image.'), ...notes].join('\n\n');
         return { role: 'user', content: [{ type: 'text', text: intro }, ...urls.map((url) => ({ type: 'image_url', image_url: { url } }))] };
       }
+      if (texts.length) return { role: 'user', content: [...texts, m.content || (texts.length > 1 ? 'Here are some files.' : 'Here is a file.')].join('\n\n') };
       const gone = m.attachments
         .map((a) => `[${a.kind === 'video' ? 'A video' : 'An image'} ("${a.name}") was attached here earlier but is no longer available.]`)
         .join('\n');
@@ -509,12 +519,38 @@ module.exports = function createChats(d) {
   const IMAGE_RE = /^data:image\/(png|jpe?g|webp|gif);base64,([A-Za-z0-9+/]+=*)$/;
   const MAX_IMAGES = 24;
 
-  async function saveAttachments(chat, msgId, list) {
+  const MAX_FILE_BYTES = 25 * 1024 * 1024;
+  async function saveAttachments(chat, msgId, list, model) {
     const out = [];
     let n = 0;
+    let bytes = 0;
+    let room = -1; // characters left for the text of files, less when the model holds less
     for (const a of Array.isArray(list) ? list : []) {
       if (!a || typeof a !== 'object') continue;
       const files = [];
+      if (a.kind === 'file') {
+        const name = String(a.name || 'file').slice(0, 200);
+        const buf = Buffer.from(typeof a.data === 'string' ? a.data : '', 'base64');
+        bytes += buf.length;
+        if (bytes > MAX_FILE_BYTES) throw httpError(413, 'Attached files can be up to 25 MB in total.');
+        if (room < 0) {
+          const ctx = d.contextOf ? await d.contextOf((await d.modelState(model)).id).catch(() => 0) : 0;
+          room = Math.min(documents.MAX_CHARS, ctx ? Math.floor(ctx * 1.2) : Infinity);
+        }
+        let text;
+        try {
+          text = await documents.textOf(name, buf);
+        } catch (e) {
+          throw httpError(400, e.message);
+        }
+        const kept = text.slice(0, room);
+        room -= kept.length;
+        const file = `${msgId}-${n++}.txt`;
+        await fsp.mkdir(path.join(dirOf(chat.id), 'files'), { recursive: true });
+        await fsp.writeFile(path.join(dirOf(chat.id), 'files', file), kept);
+        out.push({ kind: 'file', name, size: buf.length, chars: text.length, kept: kept.length < text.length ? kept.length : undefined, files: [file] });
+        continue;
+      }
       for (const url of Array.isArray(a.images) ? a.images : []) {
         const m = typeof url === 'string' && IMAGE_RE.exec(url);
         if (!m || n >= MAX_IMAGES) continue;
@@ -581,7 +617,7 @@ module.exports = function createChats(d) {
     busy();
     const text = typeof body.content === 'string' ? body.content.slice(0, 500000) : '';
     const userId = newId();
-    const attachments = await saveAttachments(chat, userId, body.attachments);
+    const attachments = await saveAttachments(chat, userId, body.attachments, asked(chat, body));
     if (!text.trim() && !attachments.length) throw httpError(400, 'The message is empty.');
     const user = { id: userId, role: 'user', content: text, at: Date.now() };
     if (attachments.length) user.attachments = attachments;
@@ -994,7 +1030,8 @@ module.exports = function createChats(d) {
     if (one && req.method === 'GET') {
       const msg = getChat(one[1], req.user).messages.find((x) => x.id === one[2]);
       if (!msg) throw httpError(404, 'That message is no longer in the conversation.');
-      json(res, 200, msg);
+      const pic = async (b) => (b.shot ? { ...b, image: await fsp.readFile(path.join(dirOf(one[1]), 'files', b.shot)).then((x) => `data:${MIME[path.extname(b.shot).slice(1)]};base64,${x.toString('base64')}`, () => undefined) } : b);
+      json(res, 200, msg.blocks ? { ...msg, blocks: await Promise.all(msg.blocks.map(pic)) } : msg);
       return true;
     }
     const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|queue|retry|stop|compact|stream|permission|mode|model|rewind|aside))?$/.exec(p);
@@ -1077,6 +1114,16 @@ module.exports = function createChats(d) {
       const dir = path.join(dirOf(chat.id), 'files');
       for (const f of await fsp.readdir(dir).catch(() => [])) if (f.startsWith('sent-')) await fsp.unlink(path.join(dir, f)).catch(() => {});
       if (list && list.length) await keep(chat, 'sent-' + id, list);
+    },
+    // A picture a step gave back (a screenshot, or an image file it read), as a data URL. It's kept as a
+    // file, so the chat stays small, and goes out with the message when the step is opened.
+    keepShot(chat, block, url) {
+      const m = IMAGE_RE.exec(url);
+      if (!m) return false;
+      const dir = path.join(dirOf(chat.id), 'files');
+      block.shot = `shot-${newId()}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
+      fsp.mkdir(dir, { recursive: true }).then(() => fsp.writeFile(path.join(dir, block.shot), Buffer.from(m[2], 'base64'))).catch((e) => log(`A picture in ${chat.id} wasn't kept: ${e.message}`));
+      return true;
     },
     // Sends an event to the devices watching a chat without storing it (live progress).
     live: (chat, ev) => { for (const send of watchers.get(chat.id) || []) send(ev); },

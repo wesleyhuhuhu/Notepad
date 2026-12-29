@@ -3,8 +3,12 @@
   "private": true,
   "description": "Runs Claude Code sessions on this computer for the Local LLM website, through the bridge.",
   "type": "module",
-  "engines": { "node": ">=18.14" },
+  "engines": {
+    "node": ">=18.14"
+  },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.329"
+    "@anthropic-ai/claude-agent-sdk": "0.3.329",
+    "@playwright/mcp": "0.0.88",
+    "zod": "4.6.7"
   }
 }

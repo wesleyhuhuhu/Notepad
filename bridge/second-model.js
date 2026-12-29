@@ -18,7 +18,7 @@ const { spawn, execFile } = require('child_process');
 
 const OFF = {
   enabled: false, id: '', url: '', has: () => false, ready: () => false, models: async () => [], context: async () => null,
-  status: async () => null, load: async () => { throw new Error('No second model is set up.'); }, unload: async () => null,
+  rest: async () => true, status: async () => null, load: async () => { throw new Error('No second model is set up.'); }, unload: async () => null,
   setIdle: () => null, ensureReady: async () => false, start() {},
 };
 
@@ -262,6 +262,12 @@ module.exports = function secondModel(cfg, log) {
     status,
     load,
     unload: () => unload('off'),
+    // Before the PC sleeps (sleep.js): unloaded until the next message to it. False if it's working.
+    async rest() {
+      if (launching || stopping || (await busy())) return false;
+      if (state.mode === 'on') await unload('idle');
+      return true;
+    },
     setIdle(minutes) {
       const n = Number(minutes);
       if (!Number.isFinite(n) || n < 0 || n > 24 * 60) throw new Error('The idle time must be 0 (never) to 1440 minutes.');

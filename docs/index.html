@@ -205,6 +205,9 @@ button.status:hover, button.status[aria-expanded="true"] { color: var(--text); b
 }
 .modelmenu[hidden] { opacity: 0; transform: translateY(-6px) scale(.97); pointer-events: none; }
 @starting-style { .modelmenu:not([hidden]) { opacity: 0; transform: translateY(-6px) scale(.97); } }
+.modelmenu.up { transform-origin: 40px 100%; } /* above its button */
+.modelmenu.up[hidden] { transform: translateY(6px) scale(.97); }
+@starting-style { .modelmenu.up:not([hidden]) { opacity: 0; transform: translateY(6px) scale(.97); } }
 .modelmenu button {
   display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 48px; padding: 8px 12px;
   border: 0; border-radius: 9px; background: transparent; box-shadow: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
@@ -226,7 +229,6 @@ button.status:hover, button.status[aria-expanded="true"] { color: var(--text); b
 .projmenu .head { position: sticky; top: 0; z-index: 2; padding: 11px 12px 5px; background: var(--panel); font-size: 11px; font-weight: 650; color: var(--faint); letter-spacing: .07em; text-transform: uppercase; }
 .projmenu .none { padding: 4px 12px 10px; font-size: 13px; color: var(--muted); }
 .pickmenu { width: auto; max-height: none; overscroll-behavior: contain; }
-.pickmenu.up { transform-origin: 40px 100%; }
 .pickmenu button { min-height: 40px; padding: 7px 12px; }
 .pickmenu .mm b { font-weight: 550; }
 .pickmenu button.act { color: var(--accent); }
@@ -637,6 +639,7 @@ body.working[data-phase="wait"] .composer .box::before { background: linear-grad
   .ctx .bar { width: 36px; }
 }
 @container (max-width: 330px) { .ctx .bar { display: none; } }
+#btnCompact svg { display: none; }
 #btnCompact { padding: 1px 10px; font-size: 12px; border-radius: 999px; border-color: var(--border); background: transparent; color: var(--muted); }
 #btnCompact:hover:not(:disabled) { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border-strong)); background: var(--accent-soft); }
 .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; justify-content: flex-end; }
@@ -661,7 +664,7 @@ body.working[data-phase="wait"] .composer .box::before { background: linear-grad
   font-size: 11px; color: var(--muted); padding: 6px; text-align: center; overflow: hidden; overflow-wrap: anywhere;
 }
 .thumb .file b { font-size: 22px; line-height: 1; }
-#tray { justify-content: flex-start; flex-wrap: wrap; margin-bottom: 10px; padding-top: 7px; }
+#tray { display: flex; gap: 8px; justify-content: flex-start; flex-wrap: wrap; margin-bottom: 10px; padding-top: 7px; }
 #tray:empty { display: none; }
 
 /* Commands typed with "/" in the message box. */
@@ -717,6 +720,8 @@ aside#mdpanel.open { display: flex; opacity: 1; transform: none; transition: opa
 }
 #mdtext:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: var(--ring); }
 .md-foot { display: flex; gap: 8px; align-items: center; padding: 0 16px 16px; flex-wrap: wrap; }
+#mdpanel #editsLabel { display: flex; align-items: center; gap: 10px; padding: 12px 16px 0; font-size: 13.5px; color: var(--muted); cursor: pointer; }
+#mdpanel #editsLabel .short { display: none; }
 .md-foot .note { flex: 1 1 160px; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 860px) {
   aside#mdpanel { position: fixed; inset: 0; width: auto; z-index: 20; border: none; }
@@ -827,7 +832,7 @@ body.out > header, body.out > .layout { visibility: hidden; }
 }
 .blk-tool.ok::before { border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
 .blk-tool.bad::before { border-color: color-mix(in srgb, var(--bad) 60%, var(--border)); }
-.blk-tool:has(+ .blk-tool)::after { content: ""; position: absolute; left: 11.5px; top: 28px; bottom: -4px; width: 1px; background: var(--border-strong); }
+.blk-tool:has(+ .blk-tool:not([hidden]))::after { content: ""; position: absolute; left: 11.5px; top: 28px; bottom: -4px; width: 1px; background: var(--border-strong); }
 .blk-tool summary {
   display: block; padding: 6px 34px 6px 8px; min-height: 32px; cursor: pointer; font-size: 12.5px; line-height: 20px; font-family: var(--mono); white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; color: var(--muted); list-style: none; border-radius: 9px; transition: background-color .15s, color .15s;
@@ -849,6 +854,9 @@ body.out > header, body.out > .layout { visibility: hidden; }
 .blk-tool.pending.live summary { color: var(--text); }
 .blk-tool.pending.live summary::before { background: var(--accent); }
 .blk-tool.k-run { --ic: var(--ic-run); } .blk-tool.k-read { --ic: var(--ic-read); } .blk-tool.k-edit { --ic: var(--ic-edit); } .blk-tool.k-find { --ic: var(--ic-find); } .blk-tool.k-web { --ic: var(--ic-web); }
+.blk-tool .shot { display: block; max-width: 100%; max-height: 340px; margin: 0 0 10px; border: 1px solid var(--border); border-radius: 10px; cursor: zoom-in; }
+.blk-tool .shot.full { max-height: none; cursor: zoom-out; }
+.blk-tool pre[hidden] { display: none; }
 .blk-tool pre, .perm pre {
   margin: 0; padding: 10px 12px; font-size: 12px; font-family: var(--mono); max-height: 260px; overflow: auto;
   white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55;
@@ -869,12 +877,67 @@ body.out > header, body.out > .layout { visibility: hidden; }
 /* An answered request is one line, like a tool row: a long command without spaces used to make the
    whole chat wider than the window (a sideways scrollbar). The full text is in its tooltip. */
 .perm.done { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A question from Codepad, or its finished plan. */
+.perm.ask .q { align-items: baseline; line-height: 1.45; }
+.perm.ask .q::before { align-self: center; }
+.perm.ask .asked + .asked { margin-top: 18px; }
+.perm.ask .asked + .asked .q::before { display: none; }
+.opts { display: grid; gap: 7px; margin-bottom: 8px; }
+.opt {
+  display: grid; grid-template-columns: 18px 1fr; gap: 1px 10px; align-items: center; text-align: left; justify-content: start; width: 100%; height: auto; min-height: 44px;
+  padding: 9px 13px; border-radius: 12px; font-size: 14px; font-weight: 500; white-space: normal; line-height: 1.4;
+}
+.opt::before {
+  content: ""; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--border-strong); background: var(--panel);
+  transition: border-width .16s var(--ease), border-color .16s;
+}
+.opt.many::before { border-radius: 5px; }
+.opt small { grid-column: 2; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.opt em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 1px 6px; margin-left: 7px; white-space: nowrap; }
+.opt[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 60%, var(--panel)); }
+.opt[aria-checked="true"]::before { border-width: 5px; border-color: var(--accent); }
+.perm.ask input[type="text"], .perm.ask textarea {
+  width: 100%; font-size: 14px; border-radius: 12px; padding: 9px 13px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.perm.ask input[type="text"]:focus, .perm.ask textarea:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: var(--ring); }
+.perm.ask input::placeholder, .perm.ask textarea::placeholder { color: var(--faint); }
+@media (pointer: coarse) { .perm.ask input[type="text"], .perm.ask textarea { font-size: 16px; } } /* or iOS zooms in */
+.perm.ask textarea { resize: vertical; margin-bottom: 8px; }
+.perm.ask .row { margin-top: 14px; flex-wrap: wrap; }
+.perm.ask .plan { max-height: min(56vh, 560px); overflow: auto; margin: 0; padding: 2px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); overscroll-behavior: contain; }
+.said { margin: 10px 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); font-size: 14px; }
+.said div + div { margin-top: 8px; }
+.said span { display: block; font-size: 12.5px; color: var(--muted); }
+.said b { font-weight: 600; white-space: pre-wrap; }
+.said summary { cursor: pointer; font-weight: 600; }
+.said summary::marker { color: var(--faint); }
+.said .body { border-top: 1px solid var(--border); margin: 10px 0 0; padding-top: 4px; }
+/* The checklist Codepad keeps while it works. */
+.todo { margin: 10px 0; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+.todo summary { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; list-style: none; font-size: 13.5px; font-weight: 600; }
+.todo summary::-webkit-details-marker { display: none; }
+.todo summary small { font-weight: 500; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.todo summary i { flex: 1; min-width: 30px; max-width: 160px; margin-left: auto; height: 5px; border-radius: 9px; background: var(--chip); overflow: hidden; }
+.todo summary i::before { content: ""; display: block; height: 100%; width: var(--done, 0%); border-radius: 9px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .5s var(--ease); }
+.todo.all summary i::before { background: var(--ok); }
+.todo summary::after { content: ""; width: 14px; height: 14px; flex: none; background: var(--chev) center / contain no-repeat; opacity: .6; transition: transform .2s var(--ease); }
+.todo[open] summary::after { transform: rotate(180deg); }
+.todo ol { list-style: none; margin: 0; padding: 2px 14px 11px; display: grid; gap: 1px; font-size: 13.5px; }
+.todo li { position: relative; padding: 4px 0 4px 28px; line-height: 1.45; color: var(--muted); transition: color .25s; overflow-wrap: anywhere; }
+.todo li::before { content: ""; position: absolute; left: 1px; top: 6px; width: 15px; height: 15px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--border-strong); }
+.todo li.now { color: var(--text); font-weight: 600; }
+.todo li.now::before { border: 2px solid var(--accent); }
+.todo.live li.now::before { border-color: var(--border-strong); border-top-color: var(--accent); border-right-color: var(--accent-2); animation: spin .8s linear infinite; }
+.todo li.done { color: var(--faint); }
+.todo li.done::before { border: 0; background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.todo li.done::after { content: ""; position: absolute; left: 6px; top: 8.5px; width: 3.5px; height: 7px; border: solid var(--ok); border-width: 0 2px 2px 0; transform: rotate(42deg); }
 /* Nothing in a reply should ever be wider than the column. */
 .msg { min-width: 0; }
-.perm, .cblocks .body { overflow-wrap: anywhere; }
+.perm, .said, .cblocks .body { overflow-wrap: anywhere; }
 .perm.done .q::before { display: none; }
 /* Codepad sessions: only the context meter stays in the row under the message box. */
-body.code-mode .composer .meta > :not(#ctxMeter) { display: none; }
+body.code-mode #btnCompact, body.code-mode #editsLabel { display: none; }
 
 #btnSide { display: none; padding: 0; width: 40px; height: 38px; }
 #btnSide svg { width: 20px; height: 20px; }
@@ -938,6 +1001,7 @@ dialog h2 { margin: 0 0 16px; font-size: 19px; font-weight: 650; letter-spacing:
 .invite { display: flex; gap: 8px; }
 .invite input { flex: 1; min-width: 0; text-overflow: ellipsis; }
 .invite button { flex: none; }
+.invite .pickbox, .invite .pickbox .pick { flex: 1; }
 #sPeople { display: grid; gap: 8px; }
 #sNamesBox { margin: 12px 0 0; }
 #sNamesBox label + label { margin-top: 8px; }
@@ -958,21 +1022,29 @@ dialog .row { margin-top: 22px; }
 
 /* --------------------------------------------------------------- phones -- */
 @media (max-width: 600px) {
-  /* Row 1: menu button + project/folder. Row 2: status + buttons. */
-  header { flex-wrap: wrap; row-gap: 8px; padding: 8px 12px; }
+  /* One row at the top; the model and the notes are under the message box (arrange). */
+  header { gap: 6px; min-height: 0; padding: 8px 12px; }
   .brand { display: none; }
   #btnSide { order: 0; }
   #project, .where { order: 1; flex: 1 1 0; max-width: none; min-height: 38px; }
   .projmenu { width: calc(100vw - 16px); }
   /* No room for both on a phone: the session's own bar shows its folder. */
   .where { display: none; }
-  header::after { content: ""; order: 2; flex-basis: 100%; height: 0; }
-  .status { order: 3; flex: 1 1 0; min-height: 36px; }
-  header .actions { order: 4; }
-  header .actions .lbl { display: none; }
-  header .actions button { padding: 0; width: 38px; height: 36px; }
+  header .actions { order: 2; }
+  header .actions .lbl, .meta .lbl { display: none; }
+  header .actions button { padding: 0; width: 38px; height: 38px; }
   #messages { padding: 22px 14px 8px; }
-  .composer { padding: 4px 10px calc(10px + env(safe-area-inset-bottom)); }
+  /* The row under the box reaches down to just above the bar for the swipe up. */
+  .composer { padding: 4px 10px max(10px, env(safe-area-inset-bottom) - 2px); }
+  .composer .meta { min-height: 40px; margin-top: 8px; gap: 4px; }
+  .meta .ctx { padding-left: 4px; flex: none; margin-right: 2px; }
+  .meta .ctx .bar { width: 28px; }
+  .md-foot { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .meta .status { flex: 0 1 auto; margin-left: auto; min-height: 36px; padding: 0 10px; gap: 7px; }
+  .meta #btnMd { flex: none; width: 38px; height: 38px; padding: 0; margin-right: -3px; }
+  #btnCompact { flex: none; width: 34px; height: 34px; padding: 0; border-color: transparent; }
+  #btnCompact svg { display: block; width: 17px; height: 17px; }
+  #btnCompact span { display: none; }
   .slashpop { left: 10px; right: 10px; }
   .msg.user .bubble { max-width: 90%; }
   #btwBtn { width: 40px; padding: 0; }
@@ -1091,10 +1163,10 @@ dialog .row { margin-top: 22px; }
       <div class="inner queue" id="queue" role="region" aria-label="Queued messages" hidden></div>
       <div class="inner" id="tray"></div>
       <div class="inner box">
-        <button id="attach" title="Attach images or a video" aria-label="Attach images or a video">
+        <button id="attach" title="Attach files or images" aria-label="Attach files or images">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
         </button>
-        <input type="file" id="fileInput" accept="image/*,video/*" multiple hidden>
+        <input type="file" id="fileInput" multiple hidden>
         <textarea id="input" rows="1" placeholder="Message your local model…"></textarea>
         <button type="button" id="btwBtn" title="Get a quick answer without interrupting (like /btw)" aria-label="Ask as a side question" hidden></button>
         <button type="button" id="queueBtn" class="primary" title="Send when this reply is done" aria-label="Send when this reply is done" hidden></button>
@@ -1102,8 +1174,8 @@ dialog .row { margin-top: 22px; }
       </div>
       <div class="inner meta">
         <span class="ctx" id="ctxMeter" hidden><span class="bar"><i id="ctxFill"></i></span><span id="ctxText"></span></span>
-        <button type="button" id="btnCompact" title="Summarize this chat so far to free up context">Compact</button>
-        <label title="Let the model change the project and global notes with tools"><input type="checkbox" id="allowEdits" aria-label="Model can edit project notes" checked><span class="long">Model can edit project notes</span><span class="short">Edit notes</span></label>
+        <button type="button" id="btnCompact" title="Summarize this chat so far to free up context" aria-label="Compact"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v6M9 6.500l3 3 3-3M12 21v-6M9 17.500l3-3 3 3M5 12h14"/></svg><span>Compact</span></button>
+        <label id="editsLabel" title="Let the model change the project and global notes with tools"><input type="checkbox" id="allowEdits" aria-label="Model can edit project notes" checked><span class="long">Model can edit project notes</span><span class="short">Edit notes</span></label>
       </div>
     </div>
   </div>
@@ -1241,6 +1313,11 @@ dialog .row { margin-top: 22px; }
         </select>
       </div>
       <div class="hint" id="sSecondHint"></div>
+    </div>
+    <div class="field" id="sSleepField" hidden>
+      <label for="sSleep">Let the PC sleep</label>
+      <div class="invite"><select id="sSleep"></select><button type="button" id="sSleepNow">Sleep now</button></div>
+      <div class="hint" id="sSleepHint" role="status"></div>
     </div>
     <div class="field" id="sInviteField" hidden>
       <label for="sInvite">Invite link</label>
@@ -1517,6 +1594,10 @@ void main(){
   const DEFAULT_BRIDGE = 'https://wesley.cloudforest-mackarel.ts.net';
   // Addresses that no longer work (the tailnet was renamed) are replaced with the default.
   const OLD_BRIDGES = ['https://wesley.tail67fd7a.ts.net'];
+  // Where a page that never signed in leaves a note to wake that PC, so new guests can sign in while it
+  // sleeps. Everyone can read this: the name can only wake it, and only 4 times an hour (wake/mailbox.sql).
+  // The others got a name of the PC's own from the bridge.
+  const DEFAULT_WAKER = { url: 'https://nfnhifvcvwvpfhstrsto.supabase.co', key: 'sb_publishable_dHzJe5eXF8lZLj3cDUKdrg_2Upy1wGu', name: 'guest-34vVMS_RLKpzKvLo' };
 
   // One-click setup: index.html#bridge=<url>&token=<token>. The invite link: index.html#invite=<code>
   function consumeHash() {
@@ -1610,9 +1691,11 @@ void main(){
     fetch(base() + path, {
       ...opts,
       headers: { Authorization: 'Bearer ' + settings.token, 'Content-Type': 'application/json', ...(opts.headers || {}) },
-    });
+    }).then((r) => { heard = Date.now(); return r; });
   const GONE = 'Could not reach your PC. Is it on, with the bridge running?';
-  async function apiJson(path, opts) {
+  // For what someone does here, which wakes a sleeping PC. What the page asks by itself is `quiet`.
+  async function apiJson(path, { quiet, ...opts } = {}) {
+    if (!quiet && !(await up())) throw new Error(unsent ? UNSENT : STILL_ASLEEP);
     const r = await api(path, opts).catch((e) => {
       if (e.name !== 'AbortError') lostPC();
       throw e.name === 'AbortError' ? e : new Error(GONE);
@@ -1635,20 +1718,89 @@ void main(){
   let tryTimer = 0;
   function lostPC(text = 'PC unreachable') {
     away = true;
-    setStatus('bad', text);
+    if (!waking) {
+      const show = () => { if (asleep) paintAsleep(); else setStatus('bad', text); };
+      if (!waker()) show();
+      else checkAsleep().then((is) => { if (away && !waking) { asleep = is; show(); } });
+    }
     if (!tryTimer) tryTimer = setTimeout(() => { tryTimer = 0; refreshStatus(); }, Math.min(3000 * 1.4 ** tries++, 15000));
     return null;
   }
   function backAgain() {
     clearTimeout(tryTimer);
     tryTimer = tries = 0;
+    asleep = false;
     if (!away) return;
     away = false;
-    if ($('saying').textContent === GONE) tell($('input').value.trim() || pending.length ? 'Your PC is back. Your message hasn\'t been sent yet.' : '', 0, true);
+    if ([GONE, STILL_ASLEEP, UNSENT].includes($('saying').textContent)) tell($('input').value.trim() || pending.length ? 'Your PC is back. Your message hasn\'t been sent yet.' : '', 0, true);
     if (!listAbort) { connect(); return; } // it was never reached since the page opened
     loadProjects();
     watchList();
     if (chat) follow(chat.id);
+  }
+
+  // The PC sleeps when nobody needs it (bridge/sleep.js). A Raspberry Pi Pico in its USB port wakes it when
+  // it finds a note in a mailbox on the internet (wake/mailbox.sql), under the name the bridge gave this
+  // page. Sending, opening a chat or the page, or starting to type leaves one.
+  const STILL_ASLEEP = 'The PC is asleep and didn\'t wake up. Try again in a minute.';
+  const UNSENT = 'The PC is asleep, and it couldn\'t be asked to wake up. Try again in a few minutes.';
+  let heard = 0; // when the PC last said something
+  let asleep = false;
+  let dozing = 0; // when it said it was about to sleep. For a moment it still answers.
+  let waking = null;
+  let unsent = false; // the note couldn't be left
+  function waker() {
+    const w = store.get('waker', null);
+    if (w && w.name && w.at === base()) return w;
+    return DEFAULT_WAKER && base() === DEFAULT_BRIDGE ? { ...DEFAULT_WAKER, stranger: true } : null;
+  }
+  const within = (ms) => (AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
+  const answers = (ms) => fetch(base() + '/health', within(ms)).then((r) => r.ok, () => false);
+  const mailbox = (w, what, ms) => fetch(`${w.url}/rest/v1/rpc/${what}`, { method: 'POST', headers: { apikey: w.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: w.name }), ...within(ms) })
+    .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+  // The Pico leaves word there whether the PC is asleep. If that can't be read, nobody knows: false.
+  async function checkAsleep() {
+    const w = waker();
+    if (!w) return false;
+    if (w.stranger) return !(await answers(6000)); // it may not ask, only try
+    return mailbox(w, 'pc_look', 6000).then((j) => j.asleep === true, () => false);
+  }
+  const paintAsleep = () => { problem = true; paintChip('', 'PC asleep', 'It wakes up when you send a message or open a conversation. Click to wake it now.'); };
+  // Before something is asked of the PC: true once it's awake, or if nothing says it isn't.
+  async function up() {
+    if (waking) { sayWaking(); return waking; }
+    if (!waker() || (!asleep && Date.now() - heard < 45000)) return true;
+    return !(await checkAsleep()) || wakeUp();
+  }
+  const sayWaking = () => { if (sending) tell('Waking up the PC. Your message goes out as soon as it\'s awake.', 0, true); };
+  function wakeUp() {
+    if (waking) return waking;
+    waking = (async () => {
+      const w = waker();
+      away = true;
+      setStatus('warn busy', 'Waking up the PC…');
+      sayWaking();
+      const end = Date.now() + 120000;
+      let told = 0;
+      let misses = 0;
+      unsent = false;
+      while (Date.now() < end) {
+        if (Date.now() - told > 40000) {
+          told = Date.now();
+          mailbox(w, 'pc_wake', 8000).then((ok) => { misses = ok ? 0 : 3; }, (e) => { misses += /^HTTP/.test(e.message) ? 2 : 1; told -= 39000; }); // refused, or no internet
+        }
+        if (misses > 2) { unsent = true; return false; } // no use waiting for a PC that doesn't know
+        if (await answers(5000)) { heard = Date.now(); return true; }
+        await sleep(1500);
+      }
+      return false;
+    })();
+    waking.then((ok) => {
+      waking = null;
+      asleep = !ok;
+      if (ok && settings.token) refreshStatus(true); else if (!ok) lostPC();
+    });
+    return waking;
   }
   function paintChip(kind, text, title) {
     $('dot').className = 'dot ' + (kind || '');
@@ -1685,7 +1837,7 @@ void main(){
       else if (!m || m.loaded === false) paintChip('', id, `${id} isn't loaded. It loads with your next message. Click to choose a model.`);
       else paintChip('ok', id, `${id} is loaded. Click to choose a model.`);
     }
-    if (!$('modelMenu').hidden) renderModelMenu();
+    if (!$('modelMenu').hidden) { renderModelMenu(); placeModelMenu(); }
   }
 
   // --------------------------------------------------------- dropdowns --
@@ -1891,10 +2043,12 @@ void main(){
   function openModelMenu() {
     if (problem || !status) {
       if (/signed in/.test($('statusText').textContent)) showSignIn();
+      else if (asleep) wakeUp();
       else refreshStatus();
       return;
     }
     const menu = $('modelMenu');
+    menu.classList.toggle('up', phone.matches); // before it's shown: it comes from the button's side
     menu.hidden = false;
     $('modelBtn').setAttribute('aria-expanded', 'true');
     renderModelMenu();
@@ -1904,10 +2058,30 @@ void main(){
     refreshStatus(); // what's loaded may have changed
   }
   function placeModelMenu() { placeMenu($('modelBtn'), $('modelMenu')); }
+  // Below its button, or above it if there's more room there.
   function placeMenu(button, menu) {
-    const r = button.getBoundingClientRect();
-    menu.style.top = r.bottom + 6 + 'px';
-    menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+    const r = button.getBoundingClientRect(), h = menu.offsetHeight;
+    const left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8));
+    const up = r.bottom + h + 14 > innerHeight && r.top > innerHeight - r.bottom;
+    menu.classList.toggle('up', up);
+    menu.style.top = (up ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
+    menu.style.left = left + 'px';
+    menu.style.transformOrigin = up ? `${Math.round(r.left + r.width / 2 - left)}px 100%` : '';
+  }
+  // On a phone the model and the notes button sit under the message box, beside the context use: near your
+  // thumb, with one row less at the top. There's no room for the notes checkbox then: it's in the notes panel.
+  const phone = matchMedia('(max-width: 600px)');
+  function arrange() {
+    const meta = document.querySelector('.composer .meta');
+    closeModelMenu();
+    if (phone.matches) {
+      meta.append($('modelBtn'), $('btnMd'));
+      $('mdPath').after($('editsLabel'));
+    } else {
+      $('where').after($('modelBtn'));
+      document.querySelector('header .actions').prepend($('btnMd'));
+      meta.append($('editsLabel'));
+    }
   }
   function closeModelMenu(focusChip) {
     if ($('modelMenu').hidden) return;
@@ -1972,13 +2146,19 @@ void main(){
   }
 
   let loadingTimer = 0;
-  async function refreshStatus() {
+  let sleepTimer = 0;
+  let statusTurn = 0;
+  // `here`: someone just opened this page or came back to it. That counts as using the PC.
+  async function refreshStatus(here) {
     if (!settings.bridgeUrl || !settings.token) { setStatus('warn', 'Not signed in'); showSignIn(); return null; }
+    const turn = ++statusTurn;
     try {
-      const r = await api('/api/status', AbortSignal.timeout ? { signal: AbortSignal.timeout(20000) } : {});
+      const r = await api('/api/status' + (here === true ? '?here=1' : ''), within(20000));
       if (r.status === 401) { setStatus('bad', 'Not signed in'); settings.token = ''; showSignIn('That sign-in doesn\'t work anymore. Please sign in again.'); return null; }
       if (!r.ok) return lostPC('Bridge error ' + r.status);
       status = await r.json();
+      if (Date.now() - dozing < 4000) return lostPC();
+      store.set('waker', status.wake ? { ...status.wake, at: base() } : null);
       leaveSignIn();
       backAgain();
       status.modelServer = status.modelServer || status.lmStudio || { reachable: false, models: [] }; // a bridge from before 2026-12-26
@@ -1993,14 +2173,43 @@ void main(){
       plainModel = plainSwitch ? plainSwitch.to : allModels().some((m) => m.id === saved && m.second) ? saved : '';
       renderUser();
       renderSecond();
+      renderSleep();
       updateAttach();
       updateMeter();
       $('allowEdits').disabled = !status.allowModelEdits;
       if (!status.allowModelEdits) $('allowEdits').checked = false;
       return status;
     } catch {
+      if (turn !== statusTurn) return null; // asked again meanwhile, and that one knows better
       return lostPC();
     }
+  }
+
+  // When the PC sleeps. Only the owner sees and changes it.
+  function renderSleep() {
+    const s = status && status.sleep;
+    $('sSleepField').hidden = !s;
+    if (!s) return;
+    const sel = $('sSleep');
+    if (sel.options.length !== s.times.length)
+      sel.replaceChildren(...s.times.map((n) => new Option(!n ? 'Never by itself' : `After ${n < 60 ? n + ' min' : n === 60 ? '1 hour' : n / 60 + ' hours'} unused`, String(n))));
+    sel.value = String(s.minutes);
+    sel.disabled = !s.proven;
+    $('sSleepNow').disabled = !s.ready;
+    clearTimeout(sleepTimer);
+    if (!s.ready && $('settings').open) sleepTimer = setTimeout(refreshStatus, 3000); // it may just be connecting
+    $('sSleepHint').textContent = !s.ready ? `The Pico that wakes the PC isn't ready${s.problem ? ` (${s.problem})` : ''}, so the PC stays awake.`
+      : !s.proven ? 'Try it once first, while you\'re at home: press Sleep now, then open this page on your phone. If that wakes the PC, you can choose a time here.'
+        : 'It wakes up when someone opens this page or sends a message. It stays awake during replies, games, videos and downloads, and while someone uses it.';
+  }
+  async function setSleep(body) {
+    try {
+      status.sleep = await apiJson('/api/sleep', { method: 'POST', body: JSON.stringify(body) });
+      $('sResult').textContent = body.now ? 'The PC goes to sleep now.' : status.sleep.minutes ? 'Saved. The PC now sleeps when it\'s unused.' : 'Saved. The PC now stays awake.';
+    } catch (e) {
+      $('sResult').textContent = e.message;
+    }
+    renderSleep();
   }
 
   // The secondary model (on the other GPU, bridge/second-model.js). In Settings, choosing it loads it
@@ -2180,7 +2389,7 @@ void main(){
   async function loadProjects() {
     if (!settings.bridgeUrl || !settings.token) return;
     try {
-      const j = await apiJson('/api/projects');
+      const j = await apiJson('/api/projects', { quiet: true });
       projects = j.projects;
       $('npWhere').textContent = `Creates a folder in ${j.root} with starter project notes.`;
     } catch {
@@ -2526,7 +2735,7 @@ void main(){
     }
     if (s.waiting > ((before && before.waiting) || 0) && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
       const agent = s.origin === 'terminal' ? 'Note' : 'Codepad';
-      try { new Notification(s.title || agent, { body: agent + ' is waiting for your approval', tag: s.id + ':approve' }); } catch {}
+      try { new Notification(s.title || agent, { body: agent + ' is waiting for you', tag: s.id + ':approve' }); } catch {}
     }
     if (chat && chat.id === s.id && s.lastRun) markSeen(s);
     renderChatList();
@@ -2653,6 +2862,11 @@ void main(){
     $('siError').textContent = '';
     $('siGo').disabled = true;
     try {
+      if (waker()) $('siGo').textContent = 'One moment…';
+      if (waker() && (await checkAsleep())) {
+        $('siGo').textContent = 'Waking up the PC…';
+        if (!(await wakeUp())) throw new Error(unsent ? UNSENT : STILL_ASLEEP);
+      }
       const go = (path, opts) => fetch(base() + path, opts).catch(() => { $('siSettings').hidden = false; throw new Error('Can\'t connect right now. Try again in a moment.'); });
       let isNew = false;
       if (!$('siTokenField').hidden) {
@@ -2683,13 +2897,14 @@ void main(){
       $('siError').textContent = e.message;
     } finally {
       $('siGo').disabled = false;
+      $('siGo').textContent = 'Continue';
     }
   }
   // Starts the page from scratch. Their chats are on the PC; only what lets this browser sign in with
   // the same name again is kept.
   function signOut() {
     if (/^name-/.test(settings.token)) store.set('keys', [...store.get('keys', []).filter((k) => k.key !== settings.token), { key: settings.token, at: base() }].slice(-10));
-    for (const k of Object.keys(localStorage)) if (k.startsWith('llm.') && !['llm.bridgeUrl', 'llm.theme', 'llm.invite', 'llm.keys'].includes(k)) localStorage.removeItem(k);
+    for (const k of Object.keys(localStorage)) if (k.startsWith('llm.') && !['llm.bridgeUrl', 'llm.theme', 'llm.invite', 'llm.keys', 'llm.waker'].includes(k)) localStorage.removeItem(k);
     history.replaceState(null, '', location.pathname + location.search);
     location.reload();
   }
@@ -2712,7 +2927,7 @@ void main(){
   }
 
   async function loadChatList() {
-    const j = await apiJson('/api/chats' + listQuery());
+    const j = await apiJson('/api/chats' + listQuery(), { quiet: true });
     chatList = j.chats;
     renderChatList();
   }
@@ -2731,6 +2946,7 @@ void main(){
         await readEvents(r, (ev) => {
           if (ev.type === 'hello' || ev.type === 'hosts') { if (ev.hosts) { hostList = ev.hosts; hostsChanged(); } }
           else if (ev.type === 'model_loading') refreshStatus().then(() => { if (!ev.model) refreshCodeBar(); });
+          else if (ev.type === 'sleep') { asleep = true; dozing = Date.now(); lostPC(); }
           else if (ev.type === 'chat') upsertSummary(ev.chat);
           else if (ev.type === 'chat_deleted') {
             chatList = chatList.filter((c) => c.id !== ev.id);
@@ -3717,7 +3933,7 @@ void main(){
       const b = div('bubble');
       if (m.attachments && m.attachments.length) {
         const t = div('thumbs');
-        for (const a of m.attachments) t.appendChild(a.kind === 'file' ? fileEl(a.name, '') : thumbEl(a.thumb, a.name, a.kind === 'video' ? `▶ ${a.frames} frames` : ''));
+        for (const a of m.attachments) t.appendChild(a.kind === 'file' ? fileEl(a.name, a.kept ? `first ${Math.max(1, Math.floor((a.kept / a.chars) * 100))}%` : '') : thumbEl(a.thumb, a.name, a.kind === 'video' ? `▶ ${a.frames} frames` : ''));
         b.appendChild(t);
       }
       if (m.content) b.appendChild(document.createTextNode(m.content));
@@ -3911,8 +4127,6 @@ void main(){
     const view = box.getBoundingClientRect();
     if (!retryBtn.isConnected || r.bottom < view.top || r.top > view.bottom) return closeRetryMenu(); // scrolled away, or gone
     placeMenu(retryBtn, $('retryMenu'));
-    const h = $('retryMenu').offsetHeight;
-    if (r.bottom + h + 14 > innerHeight) $('retryMenu').style.top = Math.max(8, r.top - h - 6) + 'px';
   }
   function closeRetryMenu(focusButton) {
     if ($('retryMenu').hidden) return;
@@ -4105,7 +4319,10 @@ void main(){
   }
 
   // What the open chat's reply is doing right now, above the message box, so it's always in view.
+  let hintFor = null;
   function updateLiveBar() {
+    // While a question is open, the message box says it can be answered there.
+    if (hintFor !== openAsk()) { hintFor = openAsk(); $('input').placeholder = boxHint(); }
     const bar = $('liveBar');
     let text = '';
     if (chat && chat.run) {
@@ -4113,14 +4330,15 @@ void main(){
       if (chat.run.kind === 'compact') text = 'Compacting the conversation…';
       else if (m && m.blocks) {
         const tool = [...m.blocks].reverse().find((b) => b.type === 'tool' && b.ok === undefined);
-        text = m.notice || (m.blocks.some((b) => b.type === 'permission' && b.state === 'pending') ? 'Waiting for your approval…' : genText(m.gen) || (tool ? `Running ${tool.name}…` : 'Working…'));
+        const card = m.blocks.find((b) => b.type === 'permission' && b.state === 'pending');
+        text = m.notice || (card ? `Waiting for your ${card.toolName === 'AskUserQuestion' ? 'answer' : 'approval'}…` : genText(m.gen) || (tool ? `Running ${tool.name}…` : 'Working…'));
       } else if (m) {
         const tool = [...(m.tools || [])].reverse().find((t) => t.ok === undefined);
         text = m.notice || genText(m.gen) || (tool ? `Running ${tool.name}…` : chat.run.state === 'queued' ? 'Waiting for the model…' : m.gen ? 'Working…' : 'Starting…');
       }
     }
     bar.hidden = !text;
-    const waiting = /your approval/.test(text);
+    const waiting = /^Waiting for your/.test(text);
     document.body.classList.toggle('working', !!text);
     document.body.dataset.phase = !text ? '' : waiting ? 'wait' : /^Reading|^Starting|^Waiting/.test(text) ? 'read' : /^Writing/.test(text) ? 'write' : 'think';
     if (!text || bar.textContent === text) return; // while it closes it keeps its last words
@@ -4163,7 +4381,7 @@ void main(){
     let images = 0;
     for (const m of live) {
       chars += (m.content || '').length;
-      for (const a of m.attachments || []) images += a.frames || 1;
+      for (const a of m.attachments || []) if (a.kind === 'file') chars += a.kept || a.chars || 0; else images += a.frames || 1;
     }
     return live.length || summary ? Math.round(chars / 4 + images * 1000 + 1500) : 0;
   }
@@ -4240,6 +4458,7 @@ void main(){
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      heard = Date.now();
       buf += dec.decode(value, { stream: true });
       let i;
       while ((i = buf.indexOf('\n\n')) >= 0) {
@@ -4390,9 +4609,10 @@ void main(){
   }
 
   const imageCount = () => pending.reduce((n, p) => n + (p.kind === 'file' ? 0 : p.images ? p.images.length : p.kind === 'video' ? MAX_FRAMES : 1), 0);
-  const MAX_FILE = 10 * 1024 * 1024; // per file, for Codepad sessions
+  const MAX_FILE = 10 * 1024 * 1024; // per file
 
-  // Any other file (code, text, PDF…): sent as-is and saved in the session's folder.
+  // Any other file (code, text, PDF…): sent as-is. Codepad saves it in the session's folder; in a chat
+  // the model gets its text (bridge/documents.js).
   function readFileData(file) {
     return new Promise((resolve, reject) => {
       const r = new FileReader();
@@ -4407,7 +4627,6 @@ void main(){
       const isVideo = /^video\//.test(f.type);
       const isImage = /^image\//.test(f.type) || /\.(heic|heif)$/i.test(f.name || '');
       if (!isVideo && !isImage) {
-        if (!isCode()) continue;
         if (f.size > MAX_FILE) { flashTray(`"${f.name}" is too big (up to 10 MB per file).`); continue; }
         const item = { kind: 'file', name: f.name || 'file', size: f.size, loading: true };
         pending.push(item);
@@ -4421,6 +4640,7 @@ void main(){
         renderTray();
         continue;
       }
+      if (!isCode() && !visionAvailable()) { flashTray("The selected model can't see images or videos."); continue; }
       if (imageCount() >= MAX_IMAGES) { flashTray(`Up to ${MAX_IMAGES} images per message (a video counts as up to ${MAX_FRAMES}).`); break; }
       const item = { kind: isVideo ? 'video' : 'image', name: f.name || (isVideo ? 'video' : 'pasted image'), loading: true };
       pending.push(item);
@@ -4464,7 +4684,7 @@ void main(){
   }
 
   let flashTimer = 0;
-  const boxHint = () => (isCode() ? `Tell ${chat.origin === 'terminal' ? 'Note' : 'Codepad'} what to do…` : 'Message your local model…');
+  const boxHint = () => (openAsk() ? (openAsk().toolName === 'ExitPlanMode' ? 'Or say what to change in the plan…' : 'Or type your answer…') : isCode() ? `Tell ${chat.origin === 'terminal' ? 'Note' : 'Codepad'} what to do…` : 'Message your local model…');
   // A short remark: in the empty message box, or above it when there's text in it.
   function flashTray(msg) {
     if ($('input').value) return tell(msg, 6000);
@@ -4491,17 +4711,8 @@ void main(){
     return !m || m.vision !== false;
   }
   function updateAttach() {
-    if (isCode()) {
-      // Sessions take any file; images go to the model if it can see them.
-      $('attach').disabled = false;
-      $('attach').title = 'Attach files or images (files are saved in the session folder)';
-      $('fileInput').accept = '';
-      return;
-    }
-    $('fileInput').accept = 'image/*,video/*';
-    const ok = visionAvailable();
-    $('attach').disabled = !ok;
-    $('attach').title = ok ? 'Attach images or a video' : "The selected model can't see images";
+    // Codepad takes any file, a chat the ones with text in them. Images go to the model if it can see them.
+    $('attach').title = isCode() ? 'Attach files or images (files are saved in the session folder)' : 'Attach files or images (text, code, PDF, Word, Excel, PowerPoint)';
   }
 
   // -------------------------------------------------------------- chat --
@@ -4664,7 +4875,7 @@ void main(){
     const fromInput = typeof textOverride !== 'string';
     const text = (fromInput ? $('input').value : textOverride).trim();
     if (fromInput && pending.some((p) => p.loading)) { flashTray('Still reading attachments…'); return; }
-    const atts = fromInput ? pending.filter((p) => !p.error && ((p.images && p.images.length) || (isCode() && p.kind === 'file' && p.data))) : [];
+    const atts = fromInput ? pending.filter((p) => !p.error && ((p.images && p.images.length) || (p.kind === 'file' && p.data))) : [];
     if (!text && !atts.length) return;
     if (fromInput && !atts.length && text.startsWith('/')) {
       const did = await runCommand(text);
@@ -4672,6 +4883,20 @@ void main(){
       if (did) return;
     }
     if (!settings.bridgeUrl || !settings.token) { showSignIn(); return; }
+    if (waking && wanted && !chat) return tell('Waking up the PC. Your conversation opens in a moment.', 6000, true); // not into a new one
+
+    // Typed while Codepad waits for an answer: this is it.
+    const asked = fromInput && !atts.length && openAsk();
+    if (asked) {
+      $('input').value = '';
+      autosize();
+      updateBtw();
+      const only = asked.toolName === 'AskUserQuestion' ? questionsOf(asked) : [];
+      if (await answerCard(asked, only.length === 1 ? { allow: true, answers: { [only[0].question]: text } } : { allow: false, message: text })) return;
+      $('input').value = [text, $('input').value].filter(Boolean).join('\n\n');
+      autosize();
+      return updateBtw();
+    }
 
     const keepText = $('input').value;
     const keepPending = pending;
@@ -4966,6 +5191,18 @@ void main(){
     if ($('codeDlg').open) fillHosts();
   }
 
+  // A question from Codepad and its finished plan are approvals with a card of their own; the step they
+  // came with isn't shown (the bridge marks it the same way, markAsked in bridge/hosts.js).
+  const isAsk = (b) => b.type === 'permission' && (b.toolName === 'AskUserQuestion' || b.toolName === 'ExitPlanMode');
+  function markAsked(B, id) {
+    const step = B.some((b) => isAsk(b) && b.requestId === id) && B.find((b) => b.type === 'tool' && b.id === id);
+    if (step) step.asked = true;
+  }
+  const openAsk = () => {
+    const m = isCode() && chat.run && byId(chat.run.messageId);
+    return (m && m.blocks && m.blocks.find((b) => isAsk(b) && b.state === 'pending')) || null;
+  };
+
   function handleCodeEvent(m, ev) {
     const B = m.blocks;
     switch (ev.type) {
@@ -4976,18 +5213,20 @@ void main(){
         b.text += ev.text;
         break;
       }
-      case 'tool_use': B.push({ type: 'tool', id: ev.toolId, name: ev.name, input: ev.input }); break;
+      case 'tool_use': B.push({ type: 'tool', id: ev.toolId, name: ev.name, input: ev.input }); markAsked(B, ev.toolId); break;
       case 'tool_result': {
         const b = B.find((x) => x.type === 'tool' && x.id === ev.toolId);
-        if (b) { b.ok = ev.ok; b.result = ev.result; }
+        if (b) { b.ok = ev.ok; b.result = ev.result; if (ev.image) b.image = ev.image; }
         break;
       }
       case 'permission_request':
         B.push({ type: 'permission', requestId: ev.requestId, toolName: ev.toolName, input: ev.input, blockedPath: ev.blockedPath, state: 'pending' });
+        markAsked(B, ev.requestId);
         break;
+      case 'checklist': m.checklist = ev.items; break;
       case 'permission_resolved': {
         const b = B.find((x) => x.type === 'permission' && x.requestId === ev.requestId);
-        if (b && b.state === 'pending') { b.state = ev.allow ? 'allowed' : 'denied'; if (ev.always) b.always = true; }
+        if (b && b.state === 'pending') { b.state = ev.allow ? 'allowed' : 'denied'; if (ev.always) b.always = true; for (const k of ['answers', 'message', 'mode']) if (ev[k]) b[k] = ev[k]; }
         break;
       }
       case 'result': m.result = ev.result; m.notice = ''; m.gen = null; break;
@@ -5000,15 +5239,47 @@ void main(){
 
   const parseInput = (v) => { if (v && typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
   // Which icon a step gets.
-  const stepKind = (name) => ({ Bash: 'k-run ', Read: 'k-read ', Write: 'k-edit ', Edit: 'k-edit ', NotebookEdit: 'k-edit ', Glob: 'k-find ', Grep: 'k-find ', WebFetch: 'k-web ', WebSearch: 'k-web ' }[name] || '');
+  const stepKind = (name) => ({ Bash: 'k-run ', TaskStop: 'k-run ', Read: 'k-read ', Write: 'k-edit ', Edit: 'k-edit ', NotebookEdit: 'k-edit ', mcp__files__read_document: 'k-read ', Glob: 'k-find ', Grep: 'k-find ', WebFetch: 'k-web ', WebSearch: 'k-web ' }[name] || (name.startsWith(BROWSER) ? 'k-web ' : ''));
+  const BROWSER = 'mcp__browser__browser_';
+  function browserLine(what, a) {
+    const on = a.element || a.target || 'the page';
+    switch (what) {
+      case 'navigate': return 'open ' + (a.url || 'a page');
+      case 'navigate_back': return 'go back';
+      case 'snapshot': return 'read the page';
+      case 'take_screenshot': return 'take a screenshot';
+      case 'click': return 'click ' + on;
+      case 'hover': return 'point at ' + on;
+      case 'type': return `type "${a.text || ''}" in ${on}`;
+      case 'press_key': return 'press ' + (a.key || 'a key');
+      case 'fill_form': return 'fill in a form';
+      case 'select_option': return 'choose an option in ' + on;
+      case 'drag': return 'drag something';
+      case 'console_messages': return "read the page's errors and messages";
+      case 'network_requests': return "look at the page's requests";
+      case 'evaluate': return 'run a script in the page';
+      case 'resize': return 'change the window size';
+      case 'handle_dialog': return 'answer a dialog';
+      case 'wait_for': return 'wait';
+      default: return what.replace(/_/g, ' ');
+    }
+  }
   function toolLine(name, input) {
     const a = parseInput(input) || {};
+    if (name.startsWith(BROWSER)) return 'Browser: ' + browserLine(name.slice(BROWSER.length), a);
     switch (name) {
+      case 'mcp__files__read_document': return 'Read ' + (a.file_path || 'a document');
       case 'Bash': return '$ ' + (a.command || '');
       case 'Read': case 'Write': case 'Edit': return name + ' ' + (a.file_path || '');
       case 'Glob': case 'Grep': return name + ' ' + (a.pattern || '') + (a.path ? ' in ' + a.path : '');
       case 'WebFetch': return 'WebFetch ' + (a.url || '');
       case 'WebSearch': return 'WebSearch "' + (a.query || '') + '"';
+      case 'TaskStop': return 'Stop a command running in the background';
+      case 'TaskCreate': return 'Checklist: add ' + (a.subject || 'a step');
+      case 'TaskUpdate': return 'Checklist: update a step';
+      case 'TaskList': case 'TaskGet': return 'Checklist: look at it';
+      case 'AskUserQuestion': return 'Ask you a question';
+      case 'ExitPlanMode': return 'Show you the plan';
       default: return name;
     }
   }
@@ -5019,23 +5290,164 @@ void main(){
     if (name === 'Bash') return a.command + (a.description ? '\n\n# ' + a.description : '');
     if (name === 'Write') return a.file_path + '\n\n' + String(a.content || '').slice(0, 3000);
     if (name === 'Edit') return a.file_path + '\n\n- ' + String(a.old_string || '').slice(0, 1500) + '\n+ ' + String(a.new_string || '').slice(0, 1500);
+    if (name.startsWith(BROWSER)) { const line = browserLine(name.slice(BROWSER.length), a), more = { evaluate: a.function, fill_form: JSON.stringify(a.fields, null, 2) }[name.slice(BROWSER.length)]; return line[0].toUpperCase() + line.slice(1) + (more ? '\n\n' + more : ''); }
     return JSON.stringify(a, null, 2);
   }
-  const permQuestion = (name) => ({ Bash: 'Run this command?', Write: 'Create or overwrite this file?', Edit: 'Make this change?', WebFetch: 'Open this web page?', WebSearch: 'Search the web?' }[name] || `Use ${name}?`);
+  const permQuestion = (name) => name.startsWith(BROWSER) ? 'Use the browser for this?' : ({ Bash: 'Run this command?', Write: 'Create or overwrite this file?', Edit: 'Make this change?', WebFetch: 'Open this web page?', WebSearch: 'Search the web?', mcp__files__read_document: 'Read this document?' }[name] || `Use ${name}?`);
 
   // What "for this session" covers, said on the button (see alwaysAllow in bridge/hosts.js).
-  const alwaysWhat = (b) => chat && chat.origin !== 'terminal' && !b.blockedPath && { Bash: 'all commands', Write: 'all file changes', Edit: 'all file changes' }[b.toolName];
+  const alwaysWhat = (b) => chat && chat.origin !== 'terminal' && !b.blockedPath && (b.toolName.startsWith(BROWSER) ? 'the browser' : { Bash: 'all commands', Write: 'all file changes', Edit: 'all file changes' }[b.toolName]);
 
-  async function answerPermission(b, allow, always, card) {
-    for (const btn of card.querySelectorAll('button')) btn.disabled = true;
-    card.classList.add('answering');
+  const answerPermission = (b, allow, always, card) => answerCard(b, { allow, always }, card);
+  async function answerCard(b, answer, card = cardOf.get(b)) {
+    const parts = card ? card.querySelectorAll('button, input, textarea') : [];
+    const off = [...parts].filter((x) => x.disabled);
+    for (const x of parts) x.disabled = true;
+    if (card) card.classList.add('answering');
     try {
-      await apiJson(`/api/chats/${chat.id}/permission`, { method: 'POST', body: JSON.stringify({ requestId: b.requestId, allow, always }) });
+      await apiJson(`/api/chats/${chat.id}/permission`, { method: 'POST', body: JSON.stringify({ requestId: b.requestId, ...answer }) });
+      return true;
     } catch (e) {
-      for (const btn of card.querySelectorAll('button')) btn.disabled = false;
-      card.classList.remove('answering');
+      for (const x of parts) x.disabled = off.includes(x);
+      if (card) card.classList.remove('answering');
       flashTray(e.message);
+      return false;
     }
+  }
+  const cardOf = new WeakMap(); // a question or a plan -> its card
+
+  const cardButton = (label, cls, fn) => Object.assign(document.createElement('button'), { type: 'button', textContent: label, className: cls, onclick: fn });
+  const questionsOf = (b) => { const a = parseInput(b.input); return a && Array.isArray(a.questions) ? a.questions.filter((q) => q && q.question) : []; };
+
+  // The card for a question: what to pick from, and room for your own words. Up to four at a time.
+  function questionCard(el, b) {
+    el.className = 'perm ask';
+    const all = questionsOf(b).map((q) => ({ q, picked: new Set(), own: null }));
+    const valueOf = (x) => [...x.picked, x.own.value.trim()].filter(Boolean).join(', ');
+    const go = cardButton('Send answer', 'primary', () => answerCard(b, { allow: true, answers: Object.fromEntries(all.map((x) => [x.q.question, valueOf(x)])) }, el));
+    const check = () => { go.disabled = !all.every(valueOf); };
+    for (const x of all) {
+      const box = div('asked'), title = div('q'), opts = div('opts'), many = !!x.q.multiSelect;
+      title.textContent = x.q.question;
+      title.id = `ask-${b.requestId}-${all.indexOf(x)}`;
+      opts.setAttribute('role', many ? 'group' : 'radiogroup');
+      opts.setAttribute('aria-labelledby', title.id);
+      const draw = () => { for (const o of opts.children) o.setAttribute('aria-checked', String(x.picked.has(o.value))); check(); };
+      for (const o of Array.isArray(x.q.options) ? x.q.options : []) {
+        const label = String((o && o.label) || ''), tip = / *\(recommended\)$/i;
+        const btn = cardButton('', 'opt' + (many ? ' many' : ''), () => {
+          if (many && x.picked.has(label)) x.picked.delete(label);
+          else {
+            if (!many) { x.picked.clear(); x.own.value = ''; }
+            x.picked.add(label);
+          }
+          draw();
+        });
+        btn.value = label;
+        btn.setAttribute('role', many ? 'checkbox' : 'radio');
+        const name = document.createElement('span');
+        name.textContent = label.replace(tip, '');
+        if (tip.test(label)) name.append(Object.assign(document.createElement('em'), { textContent: 'Recommended' }));
+        btn.append(name);
+        if (o && o.description) btn.append(Object.assign(document.createElement('small'), { textContent: o.description }));
+        opts.append(btn);
+      }
+      x.own = Object.assign(document.createElement('input'), { type: 'text', placeholder: many ? 'Anything else' : 'Or type your own answer', maxLength: 2000 });
+      x.own.setAttribute('aria-labelledby', title.id);
+      x.own.addEventListener('input', () => { if (!many && x.own.value.trim()) x.picked.clear(); draw(); });
+      x.own.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && !go.disabled) { e.preventDefault(); go.click(); } });
+      box.append(title, opts, x.own);
+      el.append(box);
+      draw();
+    }
+    const row = div('row');
+    row.append(go, cardButton('Skip', '', () => answerCard(b, { allow: false }, el)));
+    el.append(row);
+  }
+
+  // The card for a finished plan.
+  function planCard(el, b) {
+    el.className = 'perm ask';
+    const title = div('q'), plan = div('plan body'), row = div('row'), more = div(''), words = document.createElement('textarea');
+    title.textContent = 'The plan is ready. Go ahead with it?';
+    setBody(plan, planText(b), false);
+    words.rows = 3;
+    words.placeholder = 'What should be different?';
+    const send = cardButton('Send', 'primary', () => answerCard(b, { allow: false, message: words.value.trim() }, el));
+    send.disabled = true;
+    words.addEventListener('input', () => { send.disabled = !words.value.trim(); });
+    const go = cardButton('Approve', 'primary', () => answerCard(b, { allow: true, mode: 'default' }, el));
+    go.title = 'It asks before each file change and command';
+    const change = cardButton('Ask for changes', '', () => {
+      more.hidden = !more.hidden;
+      row.hidden = !more.hidden;
+      if (!more.hidden) { anim(more, RISE); words.focus({ preventScroll: true }); row2.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }); }
+    });
+    row.append(go, cardButton('Approve and allow file changes', '', () => answerCard(b, { allow: true, mode: 'acceptEdits' }, el)), change);
+    const row2 = div('row');
+    row2.append(send, cardButton('Back', '', () => { more.hidden = true; row.hidden = false; }));
+    more.hidden = true;
+    more.style.marginTop = '12px';
+    more.append(words, row2);
+    el.append(title, plan, row, more);
+  }
+  const planText = (b) => String((parseInput(b.input) || {}).plan || '').trim() || '*The plan is in the reply above.*';
+
+  // What's left of either once it's answered.
+  function askedDone(el, b, m) {
+    if (b.toolName === 'ExitPlanMode') {
+      const box = document.createElement('details'), line = document.createElement('summary'), plan = div('body');
+      box.className = 'said';
+      line.textContent = b.state === 'allowed' ? `Plan approved${b.mode === 'acceptEdits' ? ', file changes allowed' : ''}` : b.message ? `Changes to the plan: ${b.message}` : b.state === 'denied' ? 'Plan not approved' : 'Plan, not answered';
+      box.append(line, plan);
+      const show = () => { if (!box.open) return; if (b.later) { plan.textContent = 'Loading…'; fill(m); } else setBody(plan, planText(b), false); };
+      box.addEventListener('toggle', show);
+      el.className = '';
+      el.append(box);
+      return show;
+    }
+    el.className = 'said';
+    const qs = questionsOf(b);
+    for (const q of qs) {
+      const one = div(''), a = document.createElement('b'), t = document.createElement('span');
+      t.textContent = q.question;
+      a.textContent = (b.answers && b.answers[q.question]) || (b.message ? '' : b.state === 'denied' ? 'Skipped' : b.state === 'allowed' ? '' : 'Not answered');
+      one.append(t, a);
+      el.append(one);
+    }
+    if (b.message) el.append(Object.assign(document.createElement('b'), { textContent: b.message }));
+    if (!el.childNodes.length) el.textContent = 'A question';
+  }
+
+  // The checklist, as a card where it last changed: it moves along with the work.
+  const LIST_STEPS = new Set(['TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']);
+  function drawChecklist(v, m, streaming) {
+    const items = m.checklist || [];
+    if (!v.list) {
+      v.list = Object.assign(document.createElement('details'), { className: 'todo', open: true });
+      const line = document.createElement('summary');
+      line.append('Checklist', document.createElement('small'), document.createElement('i'));
+      v.list.append(line, document.createElement('ol'));
+      line.addEventListener('click', () => { v.listMine = true; }); // folded or opened by hand: leave it
+    }
+    const el = v.list, done = items.filter((t) => t.state === 'completed').length, all = done === items.length;
+    el.hidden = !items.length;
+    el.classList.toggle('all', all);
+    el.classList.toggle('live', streaming);
+    el.querySelector('small').textContent = `${done} of ${items.length} done`;
+    el.style.setProperty('--done', items.length ? `${(100 * done) / items.length}%` : '0%');
+    if (!v.listMine) el.open = streaming || !all;
+    const ol = el.lastElementChild;
+    items.forEach((t, i) => {
+      const li = ol.children[i] || ol.appendChild(document.createElement('li'));
+      const cls = { completed: 'done', in_progress: 'now' }[t.state] || '';
+      if (li.className !== cls && li.textContent && streaming) anim(li, [{ transform: 'translateX(3px)', opacity: 0.5 }, { transform: 'none', opacity: 1 }]);
+      li.className = cls;
+      const says = (cls === 'now' && t.doing) || t.text;
+      if (li.textContent !== says) li.textContent = says;
+    });
+    while (ol.children.length > items.length) ol.lastElementChild.remove();
+    return el;
   }
 
   // Builds each block once and then only updates it, so open tool details stay open while it works.
@@ -5049,6 +5461,8 @@ void main(){
     const blocks = m.blocks || [];
     const asking = blocks.some((b) => b.type === 'permission' && b.state === 'pending'); // waiting for you, not running
     v.notice.hidden = true; // the status while it works is shown above the message box (updateLiveBar)
+    const inList = (b) => b.type === 'tool' && LIST_STEPS.has(b.name);
+    const listAt = m.checklist ? blocks.findLastIndex(inList) : -1;
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
       if (b.type === 'thinking') continue; // behind the link under the reply (drawFoot)
@@ -5074,10 +5488,35 @@ void main(){
         it.el.className = 'blk-tool ' + stepKind(b.name) + (b.ok === undefined ? 'pending' + (streaming && !asking ? ' live' : '') : b.ok ? 'ok' : 'bad');
         if (it.waiting && b.ok !== undefined) anim(it.sum, [{ opacity: 0, transform: 'scale(.4)' }, { opacity: 1, transform: 'none' }], { pseudoElement: '::before', duration: 280 });
         it.waiting = b.ok === undefined;
+        it.el.hidden = !!b.asked || (listAt >= 0 && inList(b));
+        if (i === listAt) {
+          const card = drawChecklist(v, m, streaming);
+          if (it.el.nextSibling !== card) it.el.after(card);
+        }
         it.sum.textContent = toolLine(b.name, b.input);
         it.sum.title = it.sum.textContent;
         const res = b.result === undefined ? (b.later ? 'Loading…' : '(running…)') : b.result || '(no output)';
         if (it.pre.textContent !== res) it.pre.textContent = res;
+        if (b.image && !it.img) {
+          it.img = Object.assign(new Image(), { className: 'shot', src: b.image, alt: toolLine(b.name, b.input) });
+          it.img.onclick = () => it.img.classList.toggle('full');
+          it.pre.after(it.img);
+          it.pre.hidden = true; // only says where the picture is
+        }
+      } else if (isAsk(b)) {
+        if (it.key !== b.state) {
+          const was = it.key === 'pending' ? it.el.offsetHeight : 0;
+          it.key = b.state;
+          it.el.textContent = '';
+          it.again = null;
+          if (b.state !== 'pending') it.again = askedDone(it.el, b, m);
+          else {
+            cardOf.set(b, it.el);
+            if (b.toolName === 'ExitPlanMode') planCard(it.el, b);
+            else questionCard(it.el, b);
+          }
+          if (was) anim(it.el, [{ height: was + 'px', overflow: 'hidden' }, { height: it.el.offsetHeight + 'px', overflow: 'hidden' }], { duration: 260 });
+        } else if (it.again) it.again(); // the plan arrived after it was opened
       } else if (b.type === 'permission' && it.key !== b.state) {
         const was = it.key === 'pending' ? it.el.offsetHeight : 0;
         it.key = b.state;
@@ -5348,10 +5787,12 @@ void main(){
     renderInvite();
     renderPeople();
     $('settings').showModal();
+    renderSleep();
   }
 
   $('settings').addEventListener('close', () => {
     if ($('settings').returnValue !== 'save') return;
+    const { bridgeUrl, token } = settings;
     settings = {
       bridgeUrl: $('sUrl').value.trim(),
       token: $('sToken').value.trim(),
@@ -5360,7 +5801,8 @@ void main(){
     };
     for (const k of Object.keys(settings)) store.set(k, settings[k]);
     applyTheme();
-    connect();
+    // Not every time: connecting wakes the PC, or keeps it from sleeping after "Sleep now".
+    if (settings.bridgeUrl !== bridgeUrl || settings.token !== token) connect();
   });
 
   $('sTest').addEventListener('click', async () => {
@@ -5385,7 +5827,10 @@ void main(){
     t.style.height = Math.min(t.scrollHeight + 2, 200) + 'px';
     t.style.overflowY = t.scrollHeight > 200 ? 'auto' : 'hidden';
   }
-  $('input').addEventListener('input', () => { autosize(); slashSel = 0; showSlash($('input').value); updateBtw(); });
+  $('input').addEventListener('input', () => {
+    autosize(); slashSel = 0; showSlash($('input').value); updateBtw();
+    if (asleep && !waking && waker()) wakeUp(); // so it's awake by the time this is sent
+  });
   $('input').addEventListener('blur', () => setTimeout(hideSlash, 150));
   $('input').addEventListener('keydown', (e) => {
     // While the command list is open: arrows move, Tab completes, Enter runs, Esc closes.
@@ -5506,7 +5951,10 @@ void main(){
       }
     });
     addEventListener('resize', () => { if (!menu.hidden) place(); });
+    window.visualViewport?.addEventListener('resize', () => { if (!menu.hidden) place(); }); // a phone's keyboard closes
   }
+  arrange();
+  phone.addEventListener('change', arrange);
   wireMenu($('modelBtn'), $('modelMenu'), openModelMenu, closeModelMenu, placeModelMenu);
   wireMenu(null, $('pickMenu'), null, closePick, placePick);
   wireMenu(null, $('retryMenu'), null, closeRetryMenu, placeRetryMenu);
@@ -5528,6 +5976,8 @@ void main(){
     }
     renderSecond();
   });
+  $('sSleep').addEventListener('change', () => setSleep({ minutes: Number($('sSleep').value) }));
+  $('sSleepNow').addEventListener('click', () => setSleep({ now: true }));
   $('btnCompact').addEventListener('click', openCompact);
   $('cpGo').addEventListener('click', runCompact);
   $('compactDlg').addEventListener('cancel', () => {
@@ -5555,7 +6005,8 @@ void main(){
   // Phones pause background pages: when this one comes back, reconnect right away.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden || !settings.token) return;
-    refreshStatus();
+    if (!listAbort) return void connect(); // opened in the background, and never reached
+    refreshStatus(true);
     loadProjects();
     watchList();
     if (chat) follow(chat.id);
@@ -5565,7 +6016,14 @@ void main(){
   let wanted = ''; // the chat to open once the PC can be reached
   async function connect() {
     wanted = chatFromHash() || wanted || store.get('chat', '');
-    const s = await refreshStatus();
+    const first = refreshStatus(true);
+    let s = null;
+    // Opening the page wakes the PC. Whichever comes first: its answer, or word that it's asleep.
+    if (settings.token && !document.hidden && waker() && (await Promise.race([first.then((x) => !x && new Promise(() => {})), checkAsleep()]))) {
+      if (wanted) setOpening(wanted);
+      if (await wakeUp()) return null; // backAgain connects
+      setOpening('');
+    } else s = await first;
     if (signedOut()) return null;
     await loadProjects();
     try {
