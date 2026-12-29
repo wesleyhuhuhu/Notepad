@@ -9,7 +9,7 @@
   ],
   "allowModelEdits": true,
   "allowCodeReading": true,
-  "maxToolRounds": 12,
+  "maxToolRounds": 300,
   "maxBackups": 50,
   "autoCompact": true,
   "compactAt": 0.8,
