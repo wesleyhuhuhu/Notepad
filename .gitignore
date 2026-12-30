@@ -18,4 +18,5 @@ bridge/model-in-use.json
 bridge/people.json
 bridge/signing-key
 bridge/sleep-state.json
+bridge/read-marks.json
 __pycache__/
