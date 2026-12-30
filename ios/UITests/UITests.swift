@@ -578,31 +578,34 @@ final class PhoneTests: Base {
         start(["TEST_TOKEN": key]); see(words("That sign-in doesn't work anymore"), "blocked: back to signing in"); see(el("name"), "the sign-in screen"); snap("d0 blocked")
     }
     // What is read on one device is read on all of them.
-    func testMReadMarks() throws {
-        func fresh() -> [[String: Any]] {
-            (ask("/api/chats")["chats"] as? [[String: Any]] ?? []).filter { c in
-                let at = (c["lastRun"] as? [String: Any])?["at"] as? Double ?? 0
-                return c["kind"] as? String == "chat" && c["project"] as? String == nil && at > (c["read"] as? Double ?? .infinity)
-            }
+    func testMReadMarks() {
+        func chat(_ id: String) -> [String: Any] { (ask("/api/chats")["chats"] as? [[String: Any]] ?? []).first { $0["id"] as? String == id } ?? [:] }
+        func done(_ c: [String: Any]) -> Double { (c["lastRun"] as? [String: Any])?["at"] as? Double ?? 0 }
+        // A conversation of its own with a new reply, so a second try starts afresh.
+        func make(_ text: String) -> (id: String, title: String) {
+            let id = ask("/api/chats", "{}")["id"] as? String ?? ""
+            _ = ask("/api/chats/\(id)/messages", "{\"content\":\"\(text) \(Int.random(in: 1000...9999))\"}")
+            for _ in 0..<60 { if done(chat(id)) > 0 { break }; pause(1) }
+            let c = chat(id)
+            XCTAssertGreaterThan(done(c), c["read"] as? Double ?? .infinity, "a new reply, not read yet")
+            return (id, c["title"] as? String ?? "?")
         }
         func becomes(_ title: String, _ want: String, _ what: String) {
             let e = expectation(for: NSPredicate { x, _ in ((x as? XCUIElement)?.value as? String ?? "") == want }, evaluatedWith: el("chat-" + title))
-            if XCTWaiter().wait(for: [e], timeout: 20) != .completed { snap("not " + what); XCTFail("\(what): \(String(describing: el("chat-" + title).value))") }
+            if XCTWaiter().wait(for: [e], timeout: 60) != .completed { snap("not " + what); XCTFail("\(what): \(String(describing: el("chat-" + title).value))") }
         }
-        let new = fresh()
-        try XCTSkipIf(new.count < 2, "this bridge doesn't keep read marks yet")
-        let one = new[0]["title"] as? String ?? "", two = new[1]["title"] as? String ?? "", id = new[0]["id"] as? String ?? ""
-        start(); see(label("Model: qwen4-35b"), "the loaded model"); tap(el("chats"), "chats"); see(el("chat-" + one), one); pause()
-        becomes(one, "New reply", "green"); becomes(two, "New reply", "the other green, too"); snap("m0 two new replies")
-        let at = (new[0]["lastRun"] as? [String: Any])?["at"] as? Double ?? 0
-        _ = ask("/api/chats/\(id)/read", "{\"at\":\(Int(at))}")
-        becomes(one, "", "read on another device"); becomes(two, "New reply", "the other still green"); snap("m1 one read elsewhere")
-        tap(el("chat-" + two), two); pause(2)
-        XCTAssertFalse(fresh().contains { $0["title"] as? String == two }, "the PC knows what was read here")
-        start(); see(label("Model: qwen4-35b"), "the loaded model"); tap(el("chats"), "chats"); see(el("chat-" + two), two); becomes(two, "", "still read after signing in again")
-        tap(el("pick-Whose chats"), "whose chats"); pause()
+        let one = make("One fast reply"), two = make("Two fast replies")
+        start(); see(label("Model: qwen4-35b"), "the loaded model"); tap(el("chats"), "chats"); see(el("chat-" + one.title), one.title); pause()
+        becomes(one.title, "New reply", "green"); becomes(two.title, "New reply", "the other green, too"); snap("m0 two new replies")
+        _ = ask("/api/chats/\(one.id)/read", "{\"at\":\(Int(done(chat(one.id))))}")
+        becomes(one.title, "", "read on another device"); becomes(two.title, "New reply", "the other still green"); snap("m1 one read elsewhere")
+        tap(el("chat-" + two.title), two.title)
+        for _ in 0..<30 { let c = chat(two.id); if done(c) <= c["read"] as? Double ?? 0 { break }; pause(1) }
+        let c = chat(two.id); XCTAssertLessThanOrEqual(done(c), c["read"] as? Double ?? 0, "the PC knows what was read here")
+        start(); see(label("Model: qwen4-35b"), "the loaded model"); tap(el("chats"), "chats"); see(el("chat-" + two.title), two.title); becomes(two.title, "", "still read after signing in again"); snap("m2 signed in again")
+        if el("pick-Whose chats").exists { tap(el("pick-Whose chats"), "whose chats"); pause() } // a menu, or a row of buttons when there are few
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Everyone'")).firstMatch, "Everyone")
-        see(el("chat-Alex's trip"), "Alex's chat"); becomes("Alex's trip", "", "someone else's isn't green"); snap("m2 everyone")
+        see(el("chat-Alex's trip"), "Alex's chat"); becomes("Alex's trip", "", "someone else's isn't green"); snap("m3 everyone")
     }
     // A chat opens even when the page that draws its formulas doesn't start (here for 100 s).
     func test9SlowFormulas() {
