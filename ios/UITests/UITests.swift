@@ -297,7 +297,10 @@ final class PhoneTests: Base {
         XCTAssertEqual(first.frame.width / first.frame.height, 960.0 / 540, accuracy: 0.05, "its own shape")
         see(el("pictureFailed"), "the one that isn't there"); snap("121 one arrived, one failed")
         tap(el("pictureFailed"), "Try again"); see(app.buttons["A second picture"].firstMatch, "the second picture", 30); XCTAssertEqual(all.count, 2)
-        first.tap(); see(el("pictureLarge"), "the picture, large"); pause(1); snap("122 large"); XCTAssertFalse(el("pictureLink").exists, "it only links to itself")
+        // At its left side: "Start of reply" and "Latest" float over the middle.
+        func press(_ e: XCUIElement) { e.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.3)).tap() }
+        if el("replyStart").exists { el("replyStart").tap(); pause(2) }
+        press(first); see(el("pictureLarge"), "the picture, large"); pause(1); snap("122 large"); XCTAssertFalse(el("pictureLink").exists, "it only links to itself")
         el("pictureLarge").doubleTap(); pause(1); snap("123 zoomed"); el("pictureLarge").doubleTap(); pause(1)
         tap(el("pictureSave"), "Save")
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard"), yes = home.buttons.matching(NSPredicate(format: "label IN {'Allow', 'OK', 'Allow Full Access'}")).firstMatch
@@ -305,7 +308,7 @@ final class PhoneTests: Base {
         see(app.buttons["Saved"].firstMatch, "Saved", 30); snap("125 saved")
         tap(el("pictureShare"), "Share"); pause(3); snap("126 share")
         app.terminate(); start(["TEST_FRESH": "0"]); open("Draw me a wallpaper"); see(app.buttons["A second picture"].firstMatch, "the pictures, opened again", 40)
-        app.buttons["A second picture"].firstMatch.tap(); see(el("pictureLink"), "Open link"); snap("127 with a link")
+        if bring(app.buttons["A second picture"].firstMatch, "the second picture") { press(app.buttons["A second picture"].firstMatch) }; see(el("pictureLink"), "Open link"); snap("127 with a link")
         tap(el("pictureClose"), "Close"); pause(1); XCTAssertFalse(el("pictureLarge").exists, "closed")
     }
     func test4Sheets() {
