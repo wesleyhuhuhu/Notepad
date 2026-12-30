@@ -18,6 +18,7 @@
   "webSearchType": "auto",
   "webSearchResults": 8,
   "webSearchChars": 1500,
+  "braveApiKey": "",
   "siteUrl": "",
   "secondModel": {
     "enabled": false,
