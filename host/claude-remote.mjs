@@ -260,6 +260,23 @@ try {
   if (e.code !== 'ERR_MODULE_NOT_FOUND') console.log(`The browser tools can't be used: ${e.message}`);
 }
 
+// Reddit doesn't let programs open its pages. Without this, a model goes from one way in to the next,
+// up to clicking through the robot check in the browser. The bridge searches Reddit (bridge/reddit.js).
+// Reddit's API for approved programs stays open to commands.
+const REDDIT = /(?:^|[\s"'/.@])(?:reddit\.com|redd\.it)(?=[\s"'/:?#]|%2F|$)/i;
+function redditPage(tool, input = {}) {
+  let at = String(input.url || '');
+  if (tool === 'Bash') {
+    at = String(input.command || '').replace(/oauth\.reddit\.com|reddit\.com\/api\/v1/gi, '');
+    if (!/\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b/i.test(at)) return '';
+  }
+  if (!REDDIT.test(at)) return '';
+  const title = ((/\/comments\/[a-z0-9]+\/([^/?#\s"']+)/i.exec(at) || [])[1] || '').replace(/[_-]+/g, ' ').trim();
+  const what = title ? `the query "${title}"` : /\/(s|comments)\/|redd\.it/i.test(at) ? '' : 'a few words about it';
+  return "Reddit doesn't let programs open its pages, so don't try other ways in (commands, the browser, copies on other sites): they are blocked too. " +
+    (what ? `Search instead: WebSearch with allowed_domains ["reddit.com"] and ${what}. If that doesn't find it, ask the user to paste the text.` : "This link doesn't say what the thread is about: ask the user for its title, or to paste its text.");
+}
+
 // Claude Code names the path when a command reaches outside the folder (blockedPath), but not when a
 // file change does, so that is checked here. Returns the outside path, or null.
 function outsidePath(cwd, input) {
@@ -467,6 +484,11 @@ async function startSession(chatId, cmd) {
     // Claude Code's own Read can't open these, or sends them in a form the model doesn't take.
     hooks.PreToolUse = [...(hooks.PreToolUse || []), { matcher: 'Read', hooks: [async (h) => (reader.isDocument(h.tool_input?.file_path) ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `Use the ${READ_DOCUMENT} tool for this kind of file.` } } : {})] }];
   }
+
+  hooks.PreToolUse = [...(hooks.PreToolUse || []), { matcher: 'WebFetch|Bash|mcp__browser__browser_navigate|mcp__browser__browser_tabs', hooks: [async (h) => {
+    const why = redditPage(h.tool_name, h.tool_input);
+    return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } } : {};
+  }] }];
 
   s.q = query({
     prompt: input(),
