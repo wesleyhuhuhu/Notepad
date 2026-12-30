@@ -306,7 +306,10 @@ final class PhoneTests: Base {
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard"), yes = home.buttons.matching(NSPredicate(format: "label IN {'Allow', 'OK', 'Allow Full Access'}")).firstMatch
         if yes.waitForExistence(timeout: 20) { snap("124 may it save"); yes.tap() }
         see(app.buttons["Saved"].firstMatch, "Saved", 30); snap("125 saved")
-        tap(el("pictureShare"), "Share"); pause(3); snap("126 share")
+        tap(el("pictureShare"), "Share")
+        // The first share sheet on a new simulator takes its time.
+        let sheet = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN {'ActivityListView', 'UIActivityContentView'} OR label IN {'Save Image', 'AirDrop'}")).firstMatch
+        see(sheet, "the share sheet", 45); pause(2); snap("126 share")
         app.terminate(); start(["TEST_FRESH": "0"]); open("Draw me a wallpaper"); see(app.buttons["A second picture"].firstMatch, "the pictures, opened again", 40)
         if bring(app.buttons["A second picture"].firstMatch, "the second picture") { press(app.buttons["A second picture"].firstMatch) }; see(el("pictureLink"), "Open link"); snap("127 with a link")
         tap(el("pictureClose"), "Close"); pause(1); XCTAssertFalse(el("pictureLarge").exists, "closed")
