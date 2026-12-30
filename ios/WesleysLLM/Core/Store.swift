@@ -71,6 +71,7 @@ enum Phase: String { case idle, read, think, write, wait }
     var problem: (kind: String, text: String)? = ("warn", "Not connected") // shown on the chip instead of the model
     var viewAs: String
     var seen: [String: Double]
+    @ObservationIgnored private var telling: Set<String> = []
     // on screen
     // Starting to type wakes a sleeping PC, so it's awake by the time the message is sent.
     var input = "" { didSet { if asleep, waking == nil, !sending, !input.isEmpty, input != oldValue { Task { await wakeUp() } } } }
@@ -521,17 +522,45 @@ enum Phase: String { case idle, read, think, write, wait }
     func loadList() async throws {
         let j = try await api.json("/api/chats" + listQuery, quiet: true)
         withAnimation(Move.soft) { list = j.list("chats").map(Summary.init) }
+        readOpen()
+        tellRead()
     }
-    func markSeen(_ id: String, _ at: Double) {
-        guard at > 0 else { return }
-        seen[id] = at
+    // What was read. The bridge keeps it for all of someone's devices (Summary.read); `seen` is what this
+    // one hasn't told it yet, or all there is with a bridge that doesn't know about it.
+    private func isMine(_ c: Summary) -> Bool { c.owner == nil || status?.user == nil || c.owner == status?.user?.id }
+    private func readTo(_ c: Summary) -> Double { max(c.read ?? 0, seen[c.id] ?? 0) }
+    // The open chat counts as read while the app is on the screen.
+    func readOpen() {
+        guard UIApplication.shared.applicationState == .active, let c = list.first(where: { $0.id == chat?.id }), isMine(c), c.lastAt > readTo(c) else { return }
+        seen[c.id] = c.lastAt
         Saved.seen = seen
+        tellRead()
+    }
+    private func tellRead() {
+        let known = list.filter { c in
+            guard let at = seen[c.id], let read = c.read else { return false }
+            return at <= read || !isMine(c)
+        }
+        if !known.isEmpty { for c in known { seen[c.id] = nil }; Saved.seen = seen }
+        for c in list where c.read != nil && !telling.contains(c.id) {
+            guard let at = seen[c.id] else { continue }
+            telling.insert(c.id)
+            Task {
+                let j = try? await api.json("/api/chats/\(c.id)/read", method: "POST", body: ["at": at], quiet: true)
+                telling.remove(c.id)
+                guard let read = j?.dbl("read") else { return } // not reached: with the next list
+                if let i = list.firstIndex(where: { $0.id == c.id }), read > (list[i].read ?? 0) { list[i].read = read }
+                if seen[c.id] != at { return tellRead() } // read further meanwhile
+                seen[c.id] = nil
+                Saved.seen = seen
+            }
+        }
     }
     func dot(_ c: Summary) -> String {
         if c.waiting > 0 { return "approval" }
         if c.state == "running" { return "running" }
         if c.state == "queued" { return "queued" }
-        if c.lastAt > (seen[c.id] ?? 0), chat?.id != c.id { return c.lastState == "error" ? "error" : "unseen" }
+        if isMine(c), c.lastAt > readTo(c), chat?.id != c.id { return c.lastState == "error" ? "error" : "unseen" }
         return ""
     }
     private func upsert(_ s: Summary) {
@@ -540,7 +569,7 @@ enum Phase: String { case idle, read, think, write, wait }
         let title = s.title ?? "Wesley's Local LLM"
         if let before, before.state != "idle", s.state == "idle", !s.goesOn { Notices.finished(id: s.id, title: title, failed: s.lastState == "error") }
         if s.waiting > (before?.waiting ?? 0) { Notices.waiting(id: s.id, title: title, agent: s.isTerminal ? "Note" : "Codepad") }
-        if chat?.id == s.id { markSeen(s.id, s.lastAt) }
+        if chat?.id == s.id { readOpen() }
     }
     // Follows changes to the chat list (new chats, titles, replies starting and finishing).
     func watchList() {
@@ -595,7 +624,7 @@ enum Phase: String { case idle, read, think, write, wait }
         withAnimation(other ? Move.fade : nil) { chat = c; messages = ms }
         lastSeq = j.int("seq") ?? 0
         Saved.set("chat", c.id)
-        markSeen(c.id, c.lastAt)
+        readOpen()
         if !c.isCode || !(c.project ?? "").isEmpty, (c.project ?? "") != project { switchProject(c.project ?? "", keepChat: true) }
         scrollTick += 1
     }

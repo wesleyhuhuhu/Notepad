@@ -20,6 +20,7 @@ import UserNotifications
         }
         .onChange(of: phase) { _, p in
             if p == .background { wasAway = true; Notices.left() }
+            if p == .active { store.readOpen() }
             if p == .active, wasAway { wasAway = false; Notices.back(); store.resume() }
         }
     }

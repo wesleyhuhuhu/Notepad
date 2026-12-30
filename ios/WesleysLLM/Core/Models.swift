@@ -92,6 +92,7 @@ struct Summary: Identifiable, Equatable {
     let id: String
     var owner: String?, kind: String?, title: String?, project: String?, updatedAt: Double, state: String
     var lastState: String?, lastAt: Double, host: String?, cwd: String?, waiting: Int, origin: String?, queued: Int
+    var read: Double? // read up to here, on any of its owner's devices; nil from a bridge that doesn't know
     var isCode: Bool { kind == "code" }
     var isTerminal: Bool { origin == "terminal" }
     init(_ j: J) {
@@ -100,6 +101,7 @@ struct Summary: Identifiable, Equatable {
         let last = j.obj("lastRun")
         lastState = last?.str("state"); lastAt = last?.dbl("at") ?? 0
         host = j.str("host"); cwd = j.str("cwd"); waiting = j.int("waiting") ?? 0; origin = j.str("origin"); queued = j.int("queued") ?? 0
+        read = j.dbl("read")
     }
     // The next message goes out by itself.
     var goesOn: Bool { queued > 0 && lastState == "done" }

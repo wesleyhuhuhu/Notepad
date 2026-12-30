@@ -130,6 +130,7 @@ struct SideRow: View {
         .contextMenu { ForEach(actions) { a in Button(role: a.danger ? .destructive : nil, action: a.run) { Label(a.title, systemImage: a.icon) } } }
         .animation(Move.snap, value: active).animation(Move.fade, value: opening)
         .accessibilityElement(children: .combine).accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityValue(["approval": "Waiting for you", "running": "Writing", "queued": "Waiting for the model", "unseen": "New reply", "error": "Ended with an error"][store.dot(c)] ?? "")
         .accessibilityIdentifier("chat-" + (c.title ?? "New chat"))
     }
     private var actions: [Action] { [Action(title: "Rename", icon: "pencil") { store.rename(c) }, Action(title: "Delete", icon: "trash", danger: true) { store.delete(c) }] }

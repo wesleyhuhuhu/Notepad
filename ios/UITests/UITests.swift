@@ -577,6 +577,33 @@ final class PhoneTests: Base {
         _ = ask("/api/people", #"{"id":"\#(key.split(separator: "-")[1])","codepad":"blocked"}"#)
         start(["TEST_TOKEN": key]); see(words("That sign-in doesn't work anymore"), "blocked: back to signing in"); see(el("name"), "the sign-in screen"); snap("d0 blocked")
     }
+    // What is read on one device is read on all of them.
+    func testMReadMarks() throws {
+        func fresh() -> [[String: Any]] {
+            (ask("/api/chats")["chats"] as? [[String: Any]] ?? []).filter { c in
+                let at = (c["lastRun"] as? [String: Any])?["at"] as? Double ?? 0
+                return c["kind"] as? String == "chat" && c["project"] as? String == nil && at > (c["read"] as? Double ?? .infinity)
+            }
+        }
+        func becomes(_ title: String, _ want: String, _ what: String) {
+            let e = expectation(for: NSPredicate { x, _ in ((x as? XCUIElement)?.value as? String ?? "") == want }, evaluatedWith: el("chat-" + title))
+            if XCTWaiter().wait(for: [e], timeout: 20) != .completed { snap("not " + what); XCTFail("\(what): \(String(describing: el("chat-" + title).value))") }
+        }
+        let new = fresh()
+        try XCTSkipIf(new.count < 2, "this bridge doesn't keep read marks yet")
+        let one = new[0]["title"] as? String ?? "", two = new[1]["title"] as? String ?? "", id = new[0]["id"] as? String ?? ""
+        start(); see(label("Model: qwen4-35b"), "the loaded model"); tap(el("chats"), "chats"); see(el("chat-" + one), one); pause()
+        becomes(one, "New reply", "green"); becomes(two, "New reply", "the other green, too"); snap("m0 two new replies")
+        let at = (new[0]["lastRun"] as? [String: Any])?["at"] as? Double ?? 0
+        _ = ask("/api/chats/\(id)/read", "{\"at\":\(Int(at))}")
+        becomes(one, "", "read on another device"); becomes(two, "New reply", "the other still green"); snap("m1 one read elsewhere")
+        tap(el("chat-" + two), two); pause(2)
+        XCTAssertFalse(fresh().contains { $0["title"] as? String == two }, "the PC knows what was read here")
+        start(); see(label("Model: qwen4-35b"), "the loaded model"); tap(el("chats"), "chats"); see(el("chat-" + two), two); becomes(two, "", "still read after signing in again")
+        tap(el("pick-Whose chats"), "whose chats"); pause()
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Everyone'")).firstMatch, "Everyone")
+        see(el("chat-Alex's trip"), "Alex's chat"); becomes("Alex's trip", "", "someone else's isn't green"); snap("m2 everyone")
+    }
     // A chat opens even when the page that draws its formulas doesn't start (here for 100 s).
     func test9SlowFormulas() {
         start(["TEST_SLOWMATH": "1"])
