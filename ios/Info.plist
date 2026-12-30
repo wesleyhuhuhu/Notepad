@@ -18,6 +18,7 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>NSCameraUsageDescription</key><string>To take a photo and attach it to your message.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>To save a picture from a reply.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Only used if you set a bridge address on your own network.</string>
 	<key>UIAppFonts</key><array><string>Geist.ttf</string><string>GeistMono.ttf</string></array>
 	<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>

@@ -287,6 +287,27 @@ final class PhoneTests: Base {
         print("HEADERS \(seen) at \(Set(ys.map { $0.rounded() }).sorted()) below \(bar)")
         XCTAssertEqual(seen, ["pipeline.py", "src/components/settings/panels/SettingsPanelContainer.css", "src/state.js"], "each file has its header at the top in turn")
     }
+    // A picture in a reply that takes a while and fails at first still arrives, and opens large.
+    func testNPictures() {
+        start()
+        say("Draw me a wallpaper"); see(el("pictureLoading"), "a picture on its way", 60); snap("120 on its way"); idle()
+        let all = app.descendants(matching: .any).matching(identifier: "picture")
+        see(app.buttons["A custom wallpaper"].firstMatch, "the slow picture", 60)
+        let first = app.buttons["A custom wallpaper"].firstMatch
+        XCTAssertEqual(first.frame.width / first.frame.height, 960.0 / 540, accuracy: 0.05, "its own shape")
+        see(el("pictureFailed"), "the one that isn't there"); snap("121 one arrived, one failed")
+        tap(el("pictureFailed"), "Try again"); see(app.buttons["A second picture"].firstMatch, "the second picture", 30); XCTAssertEqual(all.count, 2)
+        first.tap(); see(el("pictureLarge"), "the picture, large"); pause(1); snap("122 large"); XCTAssertFalse(el("pictureLink").exists, "it only links to itself")
+        el("pictureLarge").doubleTap(); pause(1); snap("123 zoomed"); el("pictureLarge").doubleTap(); pause(1)
+        tap(el("pictureSave"), "Save")
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard"), yes = home.buttons.matching(NSPredicate(format: "label IN {'Allow', 'OK', 'Allow Full Access'}")).firstMatch
+        if yes.waitForExistence(timeout: 20) { snap("124 may it save"); yes.tap() }
+        see(app.buttons["Saved"].firstMatch, "Saved", 30); snap("125 saved")
+        tap(el("pictureShare"), "Share"); pause(3); snap("126 share")
+        app.terminate(); start(["TEST_FRESH": "0"]); open("Draw me a wallpaper"); see(app.buttons["A second picture"].firstMatch, "the pictures, opened again", 40)
+        app.buttons["A second picture"].firstMatch.tap(); see(el("pictureLink"), "Open link"); snap("127 with a link")
+        tap(el("pictureClose"), "Close"); pause(1); XCTAssertFalse(el("pictureLarge").exists, "closed")
+    }
     func test4Sheets() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")

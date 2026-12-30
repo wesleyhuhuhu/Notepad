@@ -10,7 +10,7 @@ struct Style: OptionSet, Hashable {
 enum Piece: Equatable {
     case text(String, Style, String?)
     case math(String, display: Bool, raw: String)
-    case image(String, alt: String)
+    case image(String, alt: String, link: String?)
 }
 
 indirect enum MdBlock: Equatable {
@@ -45,7 +45,7 @@ indirect enum MdBlock: Equatable {
             guard let j = x as? J else { return nil }
             if let s = j.str("s") { return .text(s, Style(rawValue: j.int("f") ?? 0), j.str("l")) }
             if let m = j.str("m") { return .math(m, display: j.int("d") == 1, raw: j.str("raw") ?? m) }
-            if let i = j.str("img") { return .image(i, alt: j.str("alt") ?? "") }
+            if let i = j.str("img") { return .image(i, alt: j.str("alt") ?? "", link: j.str("l")) }
             return nil
         } ?? []
     }

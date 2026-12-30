@@ -83,7 +83,7 @@ struct BlockView: View, Equatable {
                     switch part {
                     case .words(let w): RichText(pieces: w, size: size, color: color, live: live, caret: last && i == parts.count - 1, tick: tick)
                     case .math(let m, let raw): MathBlock(tex: m, raw: raw, size: size, color: color, tick: tick)
-                    case .picture(let u, let alt): PictureView(url: u, alt: alt)
+                    case .picture(let u, let alt, let link): PictureView(url: u, alt: alt, link: link)
                     }
                 }
             }
@@ -119,7 +119,7 @@ struct BlockView: View, Equatable {
         } else if ordered { Text(verbatim: "\(n).").font(.g(size)).monospacedDigit().foregroundStyle(C.faint) } else { Text(verbatim: "•").font(.g(size)).foregroundStyle(C.faint) }
     }
 
-    private enum Part { case words([Piece]), math(String, String), picture(String, String) }
+    private enum Part { case words([Piece]), math(String, String), picture(String, String, String?) }
     // Formulas and pictures on their own line stand between the paragraph's text.
     private func split(_ p: [Piece]) -> [Part] {
         var out: [Part] = [], words: [Piece] = []
@@ -131,7 +131,7 @@ struct BlockView: View, Equatable {
         for x in p {
             switch x {
             case .math(let m, true, let raw): flush(); out.append(.math(m, raw))
-            case .image(let u, let alt): flush(); out.append(.picture(u, alt))
+            case .image(let u, let alt, let link): flush(); out.append(.picture(u, alt, link))
             default: words.append(x)
             }
         }
@@ -142,15 +142,32 @@ struct BlockView: View, Equatable {
 
 struct PictureView: View {
     let url: String, alt: String
+    var link: String? // what the reply linked the picture to
+    private var name: String { alt.isEmpty ? "Picture" : alt }
     var body: some View {
         Group {
             if let i = Pictures.shared.ready[url] {
-                Image(uiImage: i).resizable().scaledToFit().frame(maxWidth: min(i.size.width, 700)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .transition(.opacity)
-            } else { Text(verbatim: alt.isEmpty ? "Picture" : alt).font(.g(13)).foregroundStyle(C.muted) }
+                Button { Haptic.tap(); PictureScreen.show(i, file: Pictures.shared.files[url], name: name, link: link == url ? nil : link) } label: {
+                    Image(uiImage: i).resizable().scaledToFit().frame(maxWidth: min(i.size.width, 700)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(Press(scale: 0.98))
+                .transition(.opacity).accessibilityLabel(name).accessibilityHint("Opens it large").accessibilityIdentifier("picture")
+            } else if Pictures.shared.failed.contains(url) {
+                Button { Haptic.tap(); Pictures.shared.again(url) } label: {
+                    card { Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .semibold)); Text(verbatim: "\(name) didn't load. Tap to try again.") }
+                }
+                .buttonStyle(Press(scale: 0.98)).accessibilityIdentifier("pictureFailed")
+            } else { card { Spinner(size: 18); Text(verbatim: name) }.accessibilityElement(children: .combine).accessibilityIdentifier("pictureLoading") }
         }
-        .accessibilityLabel(alt)
-        .task { await Pictures.shared.load(url) }
+        .onChange(of: url, initial: true) { _, u in Pictures.shared.load(u) }
+    }
+    private func card(@ViewBuilder _ what: () -> some View) -> some View {
+        VStack(spacing: 10) { what() }
+            .font(.g(13)).foregroundStyle(C.muted).multilineTextAlignment(.center).lineLimit(3).padding(16)
+            .frame(maxWidth: 420, minHeight: 170)
+            .background(C.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(C.border))
+            .contentShape(Rectangle())
     }
 }
 

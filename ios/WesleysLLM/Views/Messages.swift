@@ -160,7 +160,7 @@ struct TextActions: View {
         present(n)
     }
     static func share(_ text: String) { present(UIActivityViewController(activityItems: [text], applicationActivities: nil)) }
-    private static func present(_ c: UIViewController) {
+    static func present(_ c: UIViewController) {
         var top = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
         while let p = top?.presentedViewController { top = p }
         // On an iPad the share sheet has to point at something.

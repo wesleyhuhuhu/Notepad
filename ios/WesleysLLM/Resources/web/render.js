@@ -183,7 +183,7 @@
   const B = 1, I = 2, CODE = 4, STRIKE = 8, SUB = 16, SUP = 32, MARK = 64, KBD = 128, UNDER = 256;
   const TAGS = { b: B, strong: B, i: I, em: I, cite: I, var: I, code: CODE, kbd: KBD, samp: CODE, tt: CODE, s: STRIKE, del: STRIKE, strike: STRIKE, sub: SUB, sup: SUP, mark: MARK, u: UNDER, ins: UNDER };
 
-  // One flat list per paragraph: { s: text, f: style flags, l: link } | { m: formula, d: on its own line } | { img, alt }
+  // One flat list per paragraph: { s: text, f: style flags, l: link } | { m: formula, d: on its own line } | { img, alt, l }
   function inline(tokens) {
     const out = [];
     const html = []; // tags open in the source, e.g. <b>
@@ -205,7 +205,7 @@
       if (name === 'br') return push('\n', 0);
       if (name === 'img') {
         const src = /\bsrc\s*=\s*["']?([^"'\s>]+)/i.exec(m[3]);
-        if (src && /^(https?:|data:image\/)/i.test(src[1])) out.push({ img: decode(src[1]), alt: decode((/\balt\s*=\s*"([^"]*)"/i.exec(m[3]) || [])[1]) });
+        if (src && /^(https?:|data:image\/)/i.test(src[1])) out.push({ img: decode(src[1]), alt: decode((/\balt\s*=\s*"([^"]*)"/i.exec(m[3]) || [])[1]), l: linkOf() });
         return;
       }
       if (m[1]) { for (let i = html.length - 1; i >= 0; i--) if (html[i].name === name) { html.splice(i, 1); break; } return; }
@@ -224,7 +224,7 @@
           case 'codespan': push(decode(t.text), f | CODE, l); break;
           case 'br': push('\n', f, l); break;
           case 'link': walk(t.tokens, f, safe(decode(t.href)) || l); break;
-          case 'image': if (/^(https?:|data:image\/)/i.test(t.href)) out.push({ img: decode(t.href), alt: decode(t.text) }); else push(decode(t.text), f, l); break;
+          case 'image': if (/^(https?:|data:image\/)/i.test(t.href)) out.push({ img: decode(t.href), alt: decode(t.text), l: linkOf(l) }); else push(decode(t.text), f, l); break;
           case 'mathInline': if (!hidden) out.push({ m: t.text.trim(), d: t.display ? 1 : 0, raw: t.raw.trim() }); break;
           case 'html': for (const x of String(t.raw || t.text).match(/<!--[\s\S]*?-->|<[^>]*>|[^<]+|</g) || []) { if (x.startsWith('<!--')) continue; if (/^<\/?[a-z]/i.test(x)) tag(x); else push(decode(x), f, l); } break;
           default: if (t.tokens) walk(t.tokens, f, l); else push(decode(t.text), f, l);

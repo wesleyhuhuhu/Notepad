@@ -158,7 +158,7 @@ struct RichText: View {
                 if let d = MathStore.shared.inline(f, UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))) {
                     out = out + Text(Image(uiImage: d.image)).baselineOffset(-d.depth)
                 } else { out = out + Text(verbatim: raw).font(.g(size, weight)) }
-            case .image(let url, let alt):
+            case .image(let url, let alt, _):
                 if let img = Pictures.shared.ready[url] { out = out + Text(Image(uiImage: img)) } else { out = out + Text(verbatim: alt.isEmpty ? "[image]" : "[\(alt)]").font(.g(size, weight)).foregroundColor(C.muted) }
             }
         }
@@ -192,12 +192,31 @@ struct RichText: View {
 @MainActor @Observable final class Pictures {
     static let shared = Pictures()
     private(set) var ready: [String: UIImage] = [:]
-    @ObservationIgnored private var asked: Set<String> = []
-    func load(_ url: String) async {
-        guard !asked.contains(url) else { return }
-        asked.insert(url)
-        if let i = UIImage.fromDataURL(url) { ready[url] = i; return }
-        guard let u = URL(string: url), let (d, _) = try? await URLSession.shared.data(from: u), let i = UIImage(data: d) else { return }
-        ready[url] = i
+    private(set) var failed: Set<String> = []
+    @ObservationIgnored private(set) var files: [String: Data] = [:] // as they came, to save or share
+    @ObservationIgnored private var loading: Set<String> = []
+    // Goes on when the view that asked is gone: a reply's text is laid out anew while it grows and when
+    // it ends, and a picture that's made when it's asked for takes seconds.
+    func load(_ url: String) {
+        guard ready[url] == nil, !failed.contains(url), loading.insert(url).inserted else { return }
+        Task {
+            if let (d, i) = await Self.fetch(url) { files[url] = d; withAnimation(Move.fade) { ready[url] = i } } else { failed.insert(url) }
+            loading.remove(url)
+        }
+    }
+    func again(_ url: String) { failed.remove(url); load(url) }
+
+    private nonisolated static func fetch(_ url: String) async -> (Data?, UIImage)? {
+        if url.hasPrefix("data:") { return UIImage.fromDataURL(url).map { (nil, $0) } }
+        guard let u = URL(string: url) else { return nil }
+        for wait in [3, 8, 0] {
+            if let (d, r) = try? await URLSession.shared.data(for: URLRequest(url: u, timeoutInterval: 120)) {
+                let code = (r as? HTTPURLResponse)?.statusCode ?? 200
+                if code < 300, let i = UIImage(data: d) { return (d, await i.byPreparingForDisplay() ?? i) }
+                if code < 500, ![408, 425, 429].contains(code) { return nil } // it won't be there the next time either
+            }
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+        }
+        return nil
     }
 }
