@@ -2579,13 +2579,55 @@ void main(){
   }
 
   // ------------------------------------------------------------- chats --
+  // What was read. The bridge keeps it for all of someone's devices (c.read); `seen` is what this
+  // device hasn't told it yet, or all there is with a bridge that doesn't know about it.
   const seen = store.get('seen', {});
-  function markSeen(c) {
-    if (!c || !c.lastRun) return;
+  const isMine = (c) => !c.owner || !(status && status.user) || c.owner === status.user.id;
+  const readTo = (c) => Math.max(c.read || 0, seen[c.id] || 0);
+  const unseen = (c) => c.lastRun && isMine(c) && c.lastRun.at > readTo(c) && !(chat && chat.id === c.id);
+  // The open chat counts as read when someone is there to see it, not on a screen that was left on.
+  const LEFT = 2 * 60 * 1000;
+  let lastInput = document.hidden ? 0 : Date.now();
+  function readOpen() {
+    if (!chat || document.hidden || Date.now() - lastInput > LEFT) return;
+    const c = chatList.find((x) => x.id === chat.id) || chat;
+    if (!c.lastRun || !isMine(c) || c.lastRun.at <= readTo(c)) return;
     seen[c.id] = c.lastRun.at;
     store.set('seen', seen);
+    tellRead();
   }
-  const unseen = (c) => c.lastRun && c.lastRun.at > (seen[c.id] || 0) && !(chat && chat.id === c.id);
+  let mouse = '';
+  function someoneHere(e) {
+    if (Date.now() - lastInput < 1000) return;
+    if (e.type === 'pointermove') { // not when the page moves under a mouse that lies still
+      const at = e.screenX + ' ' + e.screenY;
+      if (at === mouse) return;
+      mouse = at;
+    }
+    lastInput = Date.now();
+    readOpen();
+  }
+  for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) addEventListener(type, someoneHere, { passive: true, capture: true });
+  const telling = new Set();
+  function tellRead() {
+    let known = false;
+    for (const c of chatList) {
+      const at = seen[c.id];
+      if (!at || c.read === undefined || telling.has(c.id)) continue;
+      if (at <= c.read || !isMine(c)) { delete seen[c.id]; known = true; continue; }
+      telling.add(c.id);
+      apiJson(`/api/chats/${c.id}/read`, { method: 'POST', body: JSON.stringify({ at }), quiet: true })
+        .then((j) => {
+          telling.delete(c.id);
+          const now = chatList.find((x) => x.id === c.id);
+          if (now && j.read > now.read) now.read = j.read;
+          if (seen[c.id] !== at) return tellRead(); // read further meanwhile
+          delete seen[c.id];
+          store.set('seen', seen);
+        }, () => telling.delete(c.id)); // not reached: with the next list
+    }
+    if (known) store.set('seen', seen);
+  }
 
   function ago(t) {
     const s = (Date.now() - t) / 1000;
@@ -2699,7 +2741,7 @@ void main(){
     const k = c.waiting ? 'approval' : c.state === 'running' ? 'running' : c.state === 'queued' ? 'queued'
       : unseen(c) ? (c.lastRun.state === 'error' ? 'error' : 'unseen') : '';
     st.className = 'st' + (k ? ' ' + k : '');
-    st.title = { approval: 'Waiting for your approval', running: 'Working…', queued: 'Waiting for the model', unseen: 'Finished', error: 'Ended with an error' }[k] || '';
+    st.title = { approval: 'Waiting for your approval', running: 'Working…', queued: 'Waiting for the model', unseen: 'New reply', error: 'Ended with an error' }[k] || '';
     // A session in one of the PC's project folders shows which project it belongs to.
     // Someone else's chat in a project says so too, and among everyone's a session is marked ">_".
     const mark = viewAs === 'all' && c.kind === 'code' ? '>_' : '';
@@ -2750,7 +2792,7 @@ void main(){
       const agent = s.origin === 'terminal' ? 'Note' : 'Codepad';
       try { new Notification(s.title || agent, { body: agent + ' is waiting for you', tag: s.id + ':approve' }); } catch {}
     }
-    if (chat && chat.id === s.id && s.lastRun) markSeen(s);
+    if (chat && chat.id === s.id) readOpen();
     renderChatList();
   }
 
@@ -2942,6 +2984,8 @@ void main(){
   async function loadChatList() {
     const j = await apiJson('/api/chats' + listQuery(), { quiet: true });
     chatList = j.chats;
+    readOpen();
+    tellRead();
     renderChatList();
   }
 
@@ -3009,7 +3053,7 @@ void main(){
     lastSeq = c.seq || 0;
     store.set('chat', c.id);
     setChatHash(c.id);
-    markSeen(c);
+    readOpen();
     // A session outside any project leaves the project menu as it is.
     if ((c.kind !== 'code' || c.project) && (c.project || '') !== project) switchProject(c.project || '', { keepChat: true });
     render();
@@ -6195,6 +6239,7 @@ void main(){
   // Phones pause background pages: when this one comes back, reconnect right away.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden || !settings.token) return;
+    lastInput = Date.now();
     if (!listAbort) return void connect(); // opened in the background, and never reached
     refreshStatus(true);
     loadProjects();

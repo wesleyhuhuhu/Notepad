@@ -27,6 +27,7 @@ module.exports = function createChats(d) {
   const dirOf = (id) => path.join(ROOT, id);
 
   const chats = new Map(); // id -> chat, all kept in memory (text and small thumbnails only)
+  const marks = require('./read-marks')(path.join(__dirname, 'read-marks.json'), log);
   const watchers = new Map(); // chat id -> Set of send functions
   const listWatchers = new Map(); // send function for /api/events -> which owner's chats it shows
   const buffers = new Map(); // chat id -> { events, timer }
@@ -197,6 +198,7 @@ module.exports = function createChats(d) {
     updatedAt: c.updatedAt,
     state: c.run ? c.run.state : 'idle',
     lastRun: c.lastRun || null,
+    read: marks.at(c.id), // read up to here, on any of its owner's devices
     messages: c.messages.length,
     host: c.host || undefined,
     cwd: c.cwd || undefined,
@@ -965,6 +967,7 @@ module.exports = function createChats(d) {
       if (code) code.end(chat);
     } else stop(chat);
     chats.delete(chat.id);
+    marks.forget(chat.id);
     clearTimeout(saveTimers.get(chat.id));
     saveTimers.delete(chat.id);
     buffers.delete(chat.id);
@@ -1036,7 +1039,7 @@ module.exports = function createChats(d) {
       json(res, 200, msg.blocks ? { ...msg, blocks: await Promise.all(msg.blocks.map(pic)) } : msg);
       return true;
     }
-    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|queue|retry|stop|compact|stream|permission|mode|model|rewind|aside))?$/.exec(p);
+    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|queue|retry|stop|compact|stream|permission|mode|model|rewind|aside|read))?$/.exec(p);
     if (!m) return false;
     const chat = getChat(m[1], req.user);
     const action = `${req.method} ${m[2] || ''}`;
@@ -1100,6 +1103,14 @@ module.exports = function createChats(d) {
         // A side question ({ question }), or remove one ({ dismiss: id }), which also stops it.
         json(res, 200, await aside(chat, await readJson(req)));
         return true;
+      case 'POST read': {
+        // The person it belongs to has read it, up to the reply that finished `at`. An admin looking
+        // at someone else's conversation doesn't change what that person has read.
+        const at = Math.min(Number((await readJson(req)).at) || 0, (chat.lastRun && chat.lastRun.at) || 0);
+        if ((!req.user || ownerOf(chat) === req.user.id) && marks.mark(chat.id, at)) listChanged(chat);
+        json(res, 200, { read: marks.at(chat.id) });
+        return true;
+      }
       case 'GET stream':
         watch(req, res, chat, Number(url.searchParams.get('since')));
         return true;

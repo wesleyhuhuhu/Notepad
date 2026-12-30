@@ -2332,7 +2332,7 @@ const sleep = require('./sleep')(cfg, log, {
 });
 // What counts as someone using it: anything they do, and opening the page ("here") or a chat. Not
 // what an open page or a Codepad host asks by itself.
-const isUse = (req, url) => (req.method !== 'GET' ? !url.pathname.startsWith('/api/hosts/') : url.searchParams.has('here') || /^\/api\/chats\/[a-z0-9]+$/.test(url.pathname));
+const isUse = (req, url) => (req.method !== 'GET' ? !/^\/api\/(hosts\/|chats\/[a-z0-9]+\/read$)/.test(url.pathname) : url.searchParams.has('here') || /^\/api\/chats\/[a-z0-9]+$/.test(url.pathname));
 
 const server = http.createServer(async (req, res) => {
   applyCors(req, res);
