@@ -394,6 +394,14 @@ code, pre, kbd, textarea#mdtext, .blk-tool, .slashpop b { font-variant-ligatures
 .body hr { border: 0; border-top: 1px solid var(--border); margin: 1.6em 0; }
 .body a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .body img { max-width: 100%; border-radius: 10px; }
+.body img.pic { cursor: zoom-in; vertical-align: middle; }
+.body img.pic:focus-visible { outline: none; box-shadow: var(--ring); }
+/* Still on its way: a picture that's made when it's asked for can take a while. */
+.body img.pic.wait {
+  width: min(100%, 420px); aspect-ratio: 16 / 10; background: var(--chip); border: 1px solid var(--border);
+  color: var(--muted); font-size: 13px; cursor: default; animation: pulse 1.6s ease-in-out infinite;
+}
+.body .pic-failed { font-size: 13.5px; color: var(--muted); }
 /* Math (KaTeX). A formula wider than the screen scrolls by itself. */
 .body .katex { font-size: 1.12em; }
 .body .katex-display { margin: .9em 0; padding: 4px 3px 4px 0; overflow-x: auto; overflow-y: hidden; }
@@ -1028,6 +1036,15 @@ dialog h2 { margin: 0 0 16px; font-size: 19px; font-weight: 650; letter-spacing:
 .field.check label { display: flex; gap: 9px; align-items: center; font-weight: 500; }
 .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
 #askDlg { width: min(430px, calc(100vw - 32px)); }
+#picDlg {
+  width: auto; max-width: min(1600px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 10px; gap: 10px;
+  overflow: hidden; flex-direction: column;
+}
+#picDlg[open] { display: flex; }
+#picBig { display: block; min-height: 0; max-width: 100%; object-fit: contain; border-radius: 12px; cursor: zoom-out; }
+#picDlg .row { margin: 0; align-items: center; }
+#picName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); padding-left: 6px; }
+#picLink { font-size: 14px; color: var(--accent); white-space: nowrap; }
 #askText { margin: -4px 0 0; overflow-wrap: anywhere; }
 #askField { margin: 0; }
 .row .grow { min-width: 0; overflow-wrap: anywhere; flex: 1; font-size: 13px; }
@@ -1253,6 +1270,16 @@ dialog .row { margin-top: 22px; }
       <button type="button" id="askOk"></button>
     </div>
   </form>
+</dialog>
+
+<dialog id="picDlg" aria-label="Picture">
+  <img id="picBig" alt="">
+  <div class="row">
+    <span id="picName"></span>
+    <a id="picLink" target="_blank" rel="noopener noreferrer">Open link</a>
+    <button type="button" id="picSave">Save</button>
+    <button type="button" id="picClose">Close</button>
+  </div>
 </dialog>
 
 <dialog id="newProject">
@@ -3670,6 +3697,103 @@ void main(){
     },
   } });
 
+  // Pictures in replies, by address: 'ok' once one arrived, 'bad' after three tries. Kept here because
+  // a reply's text is rebuilt while it grows. A click opens the picture large, with a Save button.
+  const pics = new Map();
+  function picFailed(img) {
+    const el = document.createElement('span');
+    el.className = 'pic-failed';
+    el.dataset.src = img.src;
+    el.dataset.alt = img.alt;
+    el.append((img.alt || 'The picture') + " didn't load. ");
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'pic-again';
+    again.textContent = 'Try again';
+    el.append(again);
+    return el;
+  }
+  const picsOf = (src) => [...document.querySelectorAll('.body img.pic')].filter((i) => i.src === src);
+  document.addEventListener('load', (e) => {
+    if (!e.target.matches || !e.target.matches('.body img.pic')) return;
+    pics.set(e.target.src, { state: 'ok' });
+    e.target.classList.remove('wait');
+  }, true);
+  document.addEventListener('error', (e) => {
+    if (!e.target.matches || !e.target.matches('.body img.pic')) return;
+    const src = e.target.src;
+    const p = pics.get(src) || { state: 'wait', tries: 0 };
+    pics.set(src, p);
+    if (p.timer || p.state !== 'wait') return;
+    p.tries++;
+    if (p.tries < 3 && /^https?:/i.test(src)) {
+      p.timer = setTimeout(() => { p.timer = 0; for (const i of picsOf(src)) i.src = src; }, p.tries * 3000);
+      return;
+    }
+    p.state = 'bad';
+    for (const i of picsOf(src)) i.replaceWith(picFailed(i));
+  }, true);
+  let picNow = null;
+  function openPic(img) {
+    const a = img.closest('a');
+    picNow = { src: img.src, name: img.alt };
+    $('picBig').src = img.src;
+    $('picBig').alt = img.alt;
+    $('picName').textContent = img.alt;
+    $('picLink').hidden = !a || a.href === img.src;
+    if (a) $('picLink').href = a.href;
+    $('picDlg').showModal();
+  }
+  async function savePic() {
+    const { src, name } = picNow;
+    const btn = $('picSave');
+    btn.disabled = true;
+    try {
+      const r = await fetch(src);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const blob = await r.blob();
+      const kind = (/^image\/(png|jpeg|webp|gif|avif|svg)/.exec(blob.type) || [, 'jpeg'])[1];
+      const file = new File([blob], ((name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'picture') + '.' + (kind === 'jpeg' ? 'jpg' : kind), { type: blob.type });
+      // On a phone the share sheet is the way to Photos.
+      if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = file.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    } catch {
+      window.open(src, '_blank', 'noopener'); // its site doesn't let this page read it: save it from its own tab
+    } finally { btn.disabled = false; }
+  }
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest ? e.target : null;
+    if (!t) return;
+    const again = t.closest('.pic-again');
+    if (again) {
+      e.preventDefault();
+      const { src } = again.parentElement.dataset;
+      pics.delete(src);
+      for (const el of document.querySelectorAll('.pic-failed')) {
+        if (el.dataset.src !== src) continue;
+        const img = new Image();
+        img.className = 'pic wait';
+        img.tabIndex = 0;
+        img.alt = el.dataset.alt;
+        el.replaceWith(img);
+        img.src = src;
+      }
+    } else if (t.matches('.body img.pic')) {
+      e.preventDefault(); // also when the picture is a link: that's in the window that opens
+      if (!t.classList.contains('wait')) openPic(t);
+    } else if (t.id === 'picSave') savePic();
+    else if (t.id === 'picDlg' || t.id === 'picBig' || t.id === 'picClose') $('picDlg').close();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.matches && e.target.matches('.body img.pic:not(.wait)')) { e.preventDefault(); openPic(e.target); }
+  });
+
   // Markdown to safe HTML. Every code block gets a header with its language, its file if the reply
   // names one, and a Copy button; clicks are handled by one listener on the page (below), so the
   // buttons keep working while a reply streams and re-renders.
@@ -3681,9 +3805,16 @@ void main(){
     marked.walkTokens(tokens, (x) => { if (x.type === 'code') x.lang = (x.kind || '') + '\u0001' + (x.file || ''); });
     let html = DOMPurify.sanitize(marked.parser(tokens, opts));
     if (mathFound.length) html = html.replace(new RegExp(mathMark + '(\\d+)x', 'g'), (_, i) => (mathFound[i] ? drawMath(mathFound[i]) : ''));
-    if (!html.includes('<pre')) return html;
+    if (!html.includes('<pre') && !html.includes('<img')) return html;
     const tpl = document.createElement('template');
     tpl.innerHTML = html;
+    for (const img of tpl.content.querySelectorAll('img')) {
+      const p = pics.get(img.src);
+      if (p && p.state === 'bad') { img.replaceWith(picFailed(img)); continue; }
+      img.classList.add('pic');
+      img.tabIndex = 0;
+      if (!p || p.state !== 'ok') img.classList.add('wait');
+    }
     for (const pre of tpl.content.querySelectorAll('pre')) {
       const wrap = document.createElement('div');
       wrap.className = 'codeblock';
