@@ -107,13 +107,23 @@ const reddit = require('./reddit')(cfg, (code, message) => searchError(code, mes
 // A request to a model (its "model" field says which). Basalt's go through its gate, so a model
 // isn't swapped while it answers; read or drop the reply's body. `level`: how much a model should think
 // (bridge/thinking.js), asked for here because only here it's certain which one answers.
-const modelFetch = async (route, body, { headers, signal, explicit, level } = {}) => {
+const modelFetch = async (route, body, { headers, signal, explicit, level, place } = {}) => {
   if (!explicit) body = { ...body, model: await follow(body.model, () => (route === '/v1/messages' ? anthropicTokens(body) : estimate(body.messages || [], body.tools).tokens) + (body.max_tokens || 0)) };
   if (level) body = thinking.ask(route, body, level(body.model));
   return second.has(body.model)
     ? fetch(second.url + route, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal })
-    : basalt.send(route, body, { headers, signal });
+    : basalt.send(route, body, { headers, signal, place });
 };
+// A model that answers one request at a time makes the others wait in line. inLine() says for how many
+// replies a request waits, and for how many seconds it has been doing what it does now (waiting or
+// reading). `place` is the object modelFetch got for it, `since` when it began.
+function inLine(place, since) {
+  const ahead = place.ahead ? place.ahead() : 0;
+  if (place.waits && !ahead) place.from = Date.now();
+  place.waits = ahead > 0;
+  return { ahead: ahead || undefined, waited: Math.round((Date.now() - (place.from || since)) / 100) / 10 };
+}
+const places = new Map(); // chat id -> { place, since } of a Codepad session's request
 
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -1038,6 +1048,7 @@ async function streamCompletion(payload, send, signal, promptEstimate, level) {
   let thinkingN = 0;
   let writingN = 0;
   let lastGen = 0;
+  const place = {};
   const gen = (phase, force) => {
     const now = Date.now();
     if (!force && now - lastGen < 500) return;
@@ -1051,7 +1062,7 @@ async function streamCompletion(payload, send, signal, promptEstimate, level) {
       tokens: n,
       thinking: thinkingN,
       tps: secs > 0.5 ? Math.round((n / secs) * 10) / 10 : 0,
-      waited: Math.round((now - t0) / 100) / 10,
+      ...inLine(place, t0),
       quiet: tFirst ? Math.round((now - tLast) / 1000) : 0,
       prompt: promptEstimate || undefined,
     });
@@ -1064,7 +1075,7 @@ async function streamCompletion(payload, send, signal, promptEstimate, level) {
     else if (Date.now() - tLast >= 3000) gen('quiet', true);
   }, 1000);
   try {
-  const r = await modelFetch('/v1/chat/completions', { ...payload, stream: true, stream_options: { include_usage: true } }, { signal, level });
+  const r = await modelFetch('/v1/chat/completions', { ...payload, stream: true, stream_options: { include_usage: true } }, { signal, level, place });
   if (!r.ok) {
     const t = await r.text().catch(() => '');
     throw new Error(`The model server returned ${r.status}: ${t.slice(0, 400)}`);
@@ -1807,12 +1818,15 @@ async function handleAnthropic(req, res, route) {
   }
 
   const ac = new AbortController();
+  const place = {};
+  if (counted) places.set(tag, { place, since: Date.now() });
   res.on('close', () => {
     if (!res.writableEnded) ac.abort();
+    if (counted && places.get(tag) && places.get(tag).place === place) places.delete(tag);
   });
   let upstream;
   try {
-    upstream = await modelFetch('/v1/messages', body, { headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal, explicit: !ofSession, level: ofSession && chats.levelOf(tag) });
+    upstream = await modelFetch('/v1/messages', body, { place, headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal, explicit: !ofSession, level: ofSession && chats.levelOf(tag) });
   } catch (e) {
     return json(res, e.status || 502, { type: 'error', error: { type: 'api_error', message: friendlyError(e) } });
   }
@@ -2375,6 +2389,7 @@ async function ensureProjectMd(name) {
   return true;
 }
 const hosts = require('./hosts')({
+  inLine: (id) => (places.has(id) ? inLine(places.get(id).place, places.get(id).since) : null),
   log, httpError, readJson, json, openEventStream, chats, projectForFolder, ensureProjectMd, getProjectDir, people, readMd, mdTarget,
   listModels, modelFor, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), useModel, ownGpu: (model) => second.has(model),
 });

@@ -86,6 +86,8 @@ module.exports = function gaming(cfg, log) {
     enabled: names.length > 0,
     names: names.map((n) => n.replace(/\.exe$/, '')),
     active: () => !!game || Date.now() < until,
+    // Low memory because of a game, not because Basalt ran short of RAM by itself.
+    played: () => !!game || (Date.now() < until && !!cause),
     // Why low memory is on, in words for the website.
     reason: () => (game ? `${label(game)} is running` : Date.now() < until ? (cause ? `${cause} closed less than ${wait / 60000} minutes ago` : 'other apps need the memory') : ''),
     pressure() {

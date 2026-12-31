@@ -20,7 +20,8 @@
 // config, each its own alias with a "resident-budget-gib", biggest first:
 //   "lowMemory": { "mistral-5-nano-heretic": [{ "id": "mistral-5-nano-heretic-36gb", "freeGB": 48 }, ...] }
 // While a game runs (and for a while after), the bridge loads the first one that fits in the free
-// RAM ("freeGB"). To everything outside this file it is still the same model.
+// RAM ("freeGB"). To everything outside this file it is still the same model. Once the game's time is
+// over, the next request brings the better settings back, also in the middle of long tasks.
 //
 // A low-memory setting can run in another build of Basalt, such as SSDamn, which is faster when part
 // of a model stays on the SSD:
@@ -57,7 +58,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Basalt's own words when a request was stopped because the PC ran short of RAM.
 const RAM_ERROR = /"error"\s*:\s*\{[^}]*RAM (?:low|critical)/;
 
-const NO_GAMES = { names: [], active: () => false, reason: () => '', pressure() {}, start: async () => {} };
+const NO_GAMES = { names: [], active: () => false, played: () => false, reason: () => '', pressure() {}, start: async () => {} };
 
 module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   const c = cfg.basalt;
@@ -104,6 +105,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     api.onUse(id);
   }
   let running = 0; // replies in progress
+  const line = []; // the same ones, the oldest first: { slots } says how many the model answers at once
   let swap = null; // the load or swap in progress (a promise); requests wait for it
   let swapId = '';
   let swapImages = false; // it is for a request with pictures
@@ -121,6 +123,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   // Pictures: which model had them last, and whether what is loaded was loaded for them.
   const pictures = {}; // id -> { at, running, text }: the last one, how many run or wait, the first request without any since
   let forImages = false;
+  let forGame = false; // what is loaded was loaded beside a game
   const imagesMs = (c.imagesMinutes === undefined ? 10 : Math.max(0, Number(c.imagesMinutes) || 0)) * 60000;
   const picturing = (id) => !!pictures[id] && (pictures[id].running > 0 || Date.now() - pictures[id].at < imagesMs);
   // Long tasks never pause: after that long without a picture the model itself comes back between two steps.
@@ -160,12 +163,13 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     return images && pics[id] ? usable(pics[id]) : [];
   }
   // Can this request be answered by what is loaded? Beside a game a model with low-memory settings
-  // has to be in one of them. Afterwards either will do: settle() brings the full one back. One that
-  // was loaded for pictures answers text too.
+  // has to be in one of them. Once the game is over they no longer do: a busy model never has the quiet
+  // minute settle() waits for. One that was loaded for pictures answers text too.
   function fits(h, id, images = false) {
     const alias = aliasIn(h);
     if (!alias || baseOf[alias] !== id) return false;
     if (images && pics[id] && !seeing.has(alias)) return false;
+    if (forGame && alias !== id && !gaming.active()) return false;
     if (!tiers[id] || !gaming.active()) return images || !forImages || picturing(id) || !textOnly(id);
     const list = [...settings(id, images), ...(picturing(id) ? settings(id, true) : [])];
     return !list.length || list.some((x) => x.id === alias);
@@ -352,6 +356,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     }
     loadingAlias = await choose(id, images);
     forImages = loadingAlias !== id && !gaming.active();
+    forGame = loadingAlias !== id && gaming.active() && gaming.played();
     await useEngine(engineOf[loadingAlias]);
     return control('/v1/load', loadingAlias);
   }
@@ -438,6 +443,16 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     return swap;
   }
 
+  // How many requests a model answers at a time ("max-running" in Basalt's own config).
+  function slots(id) {
+    try {
+      const m = JSON.parse(fs.readFileSync(configFile, 'utf8')).models.find((x) => x.alias === id);
+      return Math.max(1, Number(m && m['max-running']) || 1);
+    } catch {
+      return 1;
+    }
+  }
+
   // Waits until `id` can answer, then counts one reply as running until leave() is called. Nothing between the check and the count can wait, so no swap can slip in.
   async function enter(id, onLoading, images = false) {
     if (!images || !pics[id]) {
@@ -476,17 +491,23 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
         alias = aliasIn(h);
         break;
       }
-      had = (await swapTo(id, onLoading, images)) || had;
+      // After a game: text beside a conversation with pictures loads what answers both.
+      had = (await swapTo(id, onLoading, images || (forGame && !gaming.active() && picturing(id)))) || had;
     }
     running++;
+    const me = { slots: slots(id) };
+    line.push(me);
     let done = false;
     return {
       had,
       alias,
+      // How many replies have to end before this one can begin.
+      ahead: () => (done ? 0 : Math.max(0, line.indexOf(me) + 1 - me.slots)),
       leave() {
         if (done) return;
         done = true;
         running--;
+        line.splice(line.indexOf(me), 1);
         lastUse = Date.now();
         over();
       },
@@ -522,11 +543,12 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       if (!id || (!tiers[id] && !pics[id]) || swap) return;
       const quiet = !running && Date.now() - lastUse > (Number(c.quietMs) || 60000);
       const low = !!tiers[id] && gaming.active();
-      const swapNeeded = low ? !fits(h, id) : alias !== id && quiet && !picturing(id) && !(forImages && pictures[id] && !pictures[id].text);
+      const swapNeeded = low ? !fits(h, id) : alias !== id && quiet && (forGame || (!picturing(id) && !(forImages && pictures[id] && !pictures[id].text)));
+      const full = !low && !picturing(id);
       if (!swapNeeded) return;
-      log(low ? `Basalt: ${id} gives memory back (${gaming.reason()})` : `Basalt: ${id} goes back to full speed`);
-      forced = !low;
-      const done = swapTo(id, undefined, !forced && picturing(id));
+      log(low ? `Basalt: ${id} gives memory back (${gaming.reason()})` : `Basalt: ${id} goes back to ${full ? 'full speed' : 'more memory, with images'}`);
+      forced = full;
+      const done = swapTo(id, undefined, !full && picturing(id));
       api.onSwap(id, done);
       await done;
     } catch (e) {
@@ -638,15 +660,8 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     url,
     ids,
     has: (model) => ids.includes(model),
-    // Whether it answers more than one request at a time ("max-running" in Basalt's own config).
-    parallel(id) {
-      try {
-        const m = JSON.parse(fs.readFileSync(configFile, 'utf8')).models.find((x) => x.alias === id);
-        return Number(m && m['max-running']) > 1;
-      } catch {
-        return false;
-      }
-    },
+    // Whether it answers more than one request at a time.
+    parallel: (id) => slots(id) > 1,
     async models() {
       const h = await probe();
       if (h) await learnModels();
@@ -674,13 +689,15 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       return pass.had;
     },
     // Sends a request to one of the models, loading it first if needed, and returns the response.
-    // No swap happens until the reply has been read to the end (or dropped).
-    async send(route, body, { headers, signal } = {}) {
+    // No swap happens until the reply has been read to the end (or dropped). `place`: an object that
+    // gets ahead(), how many replies this one still waits for.
+    async send(route, body, { headers, signal, place } = {}) {
       const id = body.model;
       const images = !!pics[id] && hasImages(body.messages);
       wanted = true;
       for (let attempt = 0; ; attempt++) {
         const pass = await enter(id, undefined, images);
+        if (place) place.ahead = pass.ahead;
         let r;
         try {
           r = await fetch(url + route, {

@@ -4555,6 +4555,7 @@ void main(){
   // Live status while the model works, reading the prompt, thinking, writing.
   function genText(g) {
     if (!g) return '';
+    if (g.phase === 'reading' && g.ahead) return `Waiting for another reply to finish · ${Math.round(g.waited || 0)} s`;
     if (g.phase === 'reading') return `Reading the prompt${g.prompt ? ` (~${kTok(g.prompt)} tokens)` : ''} · ${Math.round(g.waited || 0)} s`;
     const rate = g.tps ? ` · ${g.tps.toFixed(1)} tok/s` : '';
     if (g.phase === 'done') return '';
