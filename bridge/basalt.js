@@ -34,12 +34,16 @@
 //   "imageSettings": { "mistral-5-nano-heretic": [{ "id": "mistral-5-nano-heretic-images-ssd-41gb", "freeGB": 52, "engine": "ssdamn" }, ...] }
 // A request with pictures in it (also earlier in the conversation, or in one being compacted) loads
 // the first of these that fits. It answers text too and stays loaded: the model itself comes back once
-// requests without pictures use it, at the earliest "imagesMinutes" (10) after the last picture.
+// nobody has needed pictures for "imagesMinutes" (5).
 // Low-memory settings that take pictures say "images": true.
 //
 // Every request goes through send(), a gate with one rule: the model is only swapped when no reply
 // is running, and requests that come in meanwhile wait for the swap. So a swap never cuts off a
 // reply, and a request never reaches a model that is being unloaded.
+//
+// The requests wait in line here, not in Basalt, which only gets as many as it answers at a time. Each
+// is checked when its turn comes, so a swap that is due happens after the running reply, before the
+// ones that already wait.
 
 const fs = require('fs');
 const os = require('os');
@@ -106,7 +110,23 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     api.onUse(id);
   }
   let running = 0; // replies in progress
-  const line = []; // the same ones, the oldest first: { slots } says how many the model answers at once
+  // Everyone who wants a reply, the oldest first: { slots, on } says how many the model answers at once and
+  // whether this one has begun. { held: id } keeps a place for a moment (ensureReady).
+  const line = [];
+  let moved = () => {}; // tells those who wait that the line changed
+  let change = new Promise((r) => (moved = r));
+  const step = () => {
+    const tell = moved;
+    change = new Promise((r) => (moved = r));
+    tell();
+  };
+  const drop = (me) => {
+    const i = line.indexOf(me);
+    if (i >= 0) line.splice(i, 1);
+    step();
+  };
+  // In turn: the first of those that haven't begun, if the model has room for one more.
+  const myTurn = (me) => line.find((x) => !x.on) === me && running < me.slots;
   let swap = null; // the load or swap in progress (a promise); requests wait for it
   let swapId = '';
   let swapImages = false; // it is for a request with pictures
@@ -122,13 +142,11 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     for (const e of Object.values(engines)) e.exits = 0;
   }
   // Pictures: which model had them last, and whether what is loaded was loaded for them.
-  const pictures = {}; // id -> { at, running, text }: the last one, how many run or wait, the first request without any since
+  const pictures = {}; // id -> { at, running }: when the last one was needed, how many run or wait
   let forImages = false;
   let forGame = false; // what is loaded was loaded beside a game
-  const imagesMs = (c.imagesMinutes === undefined ? 10 : Math.max(0, Number(c.imagesMinutes) || 0)) * 60000;
+  const imagesMs = (c.imagesMinutes === undefined ? 5 : Math.max(0, Number(c.imagesMinutes) || 0)) * 60000;
   const picturing = (id) => !!pictures[id] && (pictures[id].running > 0 || Date.now() - pictures[id].at < imagesMs);
-  // Long tasks never pause: after that long without a picture the model itself comes back between two steps.
-  const textOnly = (id) => !!pictures[id] && pictures[id].text > 0 && Date.now() - pictures[id].text >= imagesMs;
   let lastError = '';
   let quickExits = 0;
   let pausedUntil = 0;
@@ -164,14 +182,14 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     return images && pics[id] ? usable(pics[id]) : [];
   }
   // Can this request be answered by what is loaded? Beside a game a model with low-memory settings
-  // has to be in one of them. Once the game is over they no longer do: a busy model never has the quiet
-  // minute settle() waits for. One that was loaded for pictures answers text too.
+  // has to be in one of them. Once the game is over they no longer do. One that was loaded for pictures
+  // answers text too, until nobody has needed pictures for a while.
   function fits(h, id, images = false) {
     const alias = aliasIn(h);
     if (!alias || baseOf[alias] !== id) return false;
     if (images && pics[id] && !seeing.has(alias)) return false;
     if (forGame && alias !== id && !gaming.active()) return false;
-    if (!tiers[id] || !gaming.active()) return images || !forImages || picturing(id) || !textOnly(id);
+    if (!tiers[id] || !gaming.active()) return images || !forImages || picturing(id);
     const list = [...settings(id, images), ...(picturing(id) ? settings(id, true) : [])];
     return !list.length || list.some((x) => x.id === alias);
   }
@@ -455,30 +473,52 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   }
 
   // Waits until `id` can answer, then counts one reply as running until leave() is called. Nothing between the check and the count can wait, so no swap can slip in.
-  async function enter(id, onLoading, images = false) {
-    if (!images || !pics[id]) {
-      const p = pictures[id];
-      if (p && !p.running && !p.text) p.text = Date.now();
-      return admit(id, onLoading, false);
-    }
-    const seen = (pictures[id] = pictures[id] || { at: 0, running: 0, text: 0 });
-    seen.text = 0;
+  // place: gets ahead() and loading(). signal: leaves the line. first: goes before the others who wait.
+  async function enter(id, { onLoading, images = false, place, signal, first } = {}) {
+    if (!images || !pics[id]) return admit(id, { onLoading, images: false, place, signal, first });
+    const seen = (pictures[id] = pictures[id] || { at: 0, running: 0 });
     const over = () => {
       seen.running--;
       seen.at = Date.now();
     };
     seen.running++;
     try {
-      return await admit(id, onLoading, true, over);
+      return await admit(id, { onLoading, images: true, place, signal, first }, over);
     } catch (e) {
       over();
       throw e;
     }
   }
-  async function admit(id, onLoading, images, over = () => {}) {
+  async function admit(id, { onLoading, images, place, signal, first }, over = () => {}) {
+    const me = { slots: slots(id), on: false };
+    const kept = line.findIndex((x) => x.held === id);
+    if (kept >= 0) line.splice(kept, 1, me);
+    else if (first && line.some((x) => !x.on)) line.splice(line.findIndex((x) => !x.on), 0, me);
+    else line.push(me);
+    if (place) {
+      // How many replies have to end before this one can begin, and whether a model is loading for it.
+      place.ahead = () => (line.includes(me) && !me.on ? Math.max(0, line.indexOf(me) + 1 - me.slots) : 0);
+      place.loading = () => !!swap && !running && !me.on && line.includes(me);
+    }
+    if (signal) signal.addEventListener('abort', step);
+    try {
+      return await turn(id, me, { onLoading, images, signal }, over);
+    } catch (e) {
+      drop(me);
+      throw e;
+    } finally {
+      if (signal) signal.removeEventListener('abort', step);
+    }
+  }
+  async function turn(id, me, { onLoading, images, signal }, over) {
     let had = false;
     let alias = '';
     for (;;) {
+      if (signal && signal.aborted) throw signal.reason;
+      if (!swap && !myTurn(me)) {
+        await change;
+        continue;
+      }
       if (swap) {
         const same = swapId === id && swapImages === images;
         if (swapId === id && onLoading) onLoading(loadingText(id, swapImages));
@@ -486,31 +526,37 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
         continue;
       }
       const h = await probe();
-      if (swap) continue;
+      if (swap || !myTurn(me) || (signal && signal.aborted)) continue;
       aim(id);
       if (fits(h, id, images)) {
         alias = aliasIn(h);
         break;
       }
       // After a game: text beside a conversation with pictures loads what answers both.
-      had = (await swapTo(id, onLoading, images || (forGame && !gaming.active() && picturing(id)))) || had;
+      const swapping = swapTo(id, onLoading, images || (forGame && !gaming.active() && picturing(id)));
+      api.onSwap(id, swapping);
+      had = (await swapping) || had;
     }
     running++;
-    const me = { slots: slots(id) };
-    line.push(me);
+    me.on = true;
+    step();
     let done = false;
     return {
       had,
       alias,
-      // How many replies have to end before this one can begin.
-      ahead: () => (done ? 0 : Math.max(0, line.indexOf(me) + 1 - me.slots)),
-      leave() {
+      // keep: the place in line stays for a moment, for the request this was loaded for.
+      leave(keep) {
         if (done) return;
         done = true;
         running--;
-        line.splice(line.indexOf(me), 1);
         lastUse = Date.now();
         over();
+        if (keep && line.length > 1) {
+          const held = { slots: me.slots, on: false, held: id };
+          line.splice(line.indexOf(me), 1, held);
+          setTimeout(() => line.includes(held) && drop(held), 3000).unref();
+          step();
+        } else drop(me);
       },
     };
   }
@@ -531,8 +577,8 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   }
 
   // A game started: swap to low memory now, not at the next request, so the game gets the RAM.
-  // It is over, or requests without pictures use the model again: the full one, once nobody has used
-  // it for a minute.
+  // It is over, or nobody needed pictures for a while: the full one, as soon as no reply runs. In low
+  // memory for another reason (RAM ran short by itself), only once nobody has used it for a minute.
   let settling = false;
   async function settle() {
     if (settling || swap || !health) return;
@@ -542,9 +588,10 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       const alias = aliasIn(h);
       const id = baseOf[alias];
       if (!id || (!tiers[id] && !pics[id]) || swap) return;
-      const quiet = !running && Date.now() - lastUse > (Number(c.quietMs) || 60000);
+      const due = forGame || (forImages && !picturing(id));
+      const free = !line.length && (due || Date.now() - lastUse > (Number(c.quietMs) || 60000));
       const low = !!tiers[id] && gaming.active();
-      const swapNeeded = low ? !fits(h, id) : alias !== id && quiet && (forGame || (!picturing(id) && !(forImages && pictures[id] && !pictures[id].text)));
+      const swapNeeded = low ? !fits(h, id) : alias !== id && free && (forGame || !picturing(id));
       const full = !low && !picturing(id);
       if (!swapNeeded) return;
       log(low ? `Basalt: ${id} gives memory back (${gaming.reason()})` : `Basalt: ${id} goes back to ${full ? 'full speed' : 'more memory, with images'}`);
@@ -617,9 +664,11 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     arm();
     if (signal) signal.addEventListener('abort', end);
     const named = (s) => enc.encode(s.replaceAll(`"${pass.alias}"`, `"${id}"`));
+    // Read as fast as it comes, not as fast as it is taken: others wait in line for its end.
     return new ReadableStream({
-      async pull(ctl) {
-        try {
+      async start(ctl) {
+        // start() may not take long, or nothing could be read or cancelled meanwhile.
+        (async () => {
           for (;;) {
             const { done, value } = await reader.read();
             if (done) {
@@ -635,18 +684,22 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
               tail = '';
               ramShort(id, pass.alias);
             }
-            if (!rename) return ctl.enqueue(value);
+            if (!rename) {
+              ctl.enqueue(value);
+              continue;
+            }
             held += text;
             const cut = held.lastIndexOf('\n') + 1;
             if (!cut) continue;
             ctl.enqueue(named(held.slice(0, cut)));
             held = held.slice(cut);
-            return;
           }
-        } catch (e) {
+        })().catch((e) => {
           end();
-          ctl.error(e);
-        }
+          try {
+            ctl.error(e);
+          } catch {}
+        });
       },
       cancel(why) {
         end();
@@ -685,20 +738,32 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     // Loads the model if it isn't. Returns true if it had to.
     async ensureReady(id, onLoading, images = false) {
       wanted = true;
-      const pass = await enter(id, onLoading, images);
-      pass.leave();
-      return pass.had;
+      let had = false;
+      for (;;) {
+        while (swap) {
+          const same = swapId === id && swapImages === images;
+          if (swapId === id && onLoading) onLoading(loadingText(id, swapImages));
+          await swap.then((did) => (had = had || (same && did)), (e) => { if (same) throw e; });
+        }
+        // Others are in line and it is loaded, if perhaps not in the version this needs: the request
+        // itself sees to that when its turn comes, and says meanwhile that it waits.
+        const h = await probe();
+        if (swap) continue;
+        if (line.length && loaded(h, id)) return had;
+        const pass = await enter(id, { onLoading, images });
+        pass.leave(true);
+        return pass.had || had;
+      }
     },
     // Sends a request to one of the models, loading it first if needed, and returns the response.
     // No swap happens until the reply has been read to the end (or dropped). `place`: an object that
-    // gets ahead(), how many replies this one still waits for.
+    // gets ahead(), how many replies this one still waits for, and loading().
     async send(route, body, { headers, signal, place } = {}) {
       const id = body.model;
       const images = !!pics[id] && hasImages(body.messages);
       wanted = true;
       for (let attempt = 0; ; attempt++) {
-        const pass = await enter(id, undefined, images);
-        if (place) place.ahead = pass.ahead;
+        const pass = await enter(id, { images, place, signal, first: attempt > 0 });
         let r;
         try {
           r = await ask(url + route, {
@@ -719,7 +784,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
         return new Response(watched(r.body, id, pass, signal), { status: r.status, headers: r.headers });
       }
     },
-    busy: () => running > 0 || !!swap || moving,
+    busy: () => line.length > 0 || !!swap || moving,
     // Before the PC sleeps (sleep.js): stops the server, because what's on the graphics card may not
     // outlast it. The next request, or ensureReady, starts it again. False if it's working.
     async rest() {

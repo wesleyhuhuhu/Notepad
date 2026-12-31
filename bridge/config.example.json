@@ -58,7 +58,7 @@
         { "id": "mistral-5-nano-heretic-images-20gb", "freeGB": 33 }
       ]
     },
-    "imagesMinutes": 10,
+    "imagesMinutes": 5,
     "engines": {
       "ssdamn": {
         "name": "SSDamn",
@@ -72,7 +72,7 @@
     "cudaPath": "C:/basalt/basalt-v0.11.0-windows-x64/.venv/Lib/site-packages/nvidia/cu13/bin/x86_64",
     "port": 8090
   },
-  "gaming": { "processes": ["cs2.exe"], "backAfterMinutes": 10 },
+  "gaming": { "processes": ["cs2.exe"], "backAfterMinutes": 5 },
   "sleep": { "url": "", "key": "" },
   "ownerName": "",
   "users": [

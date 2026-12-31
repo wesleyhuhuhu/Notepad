@@ -116,13 +116,15 @@ const modelFetch = async (route, body, { headers, signal, explicit, level, place
     : basalt.send(route, body, { headers, signal, place });
 };
 // A model that answers one request at a time makes the others wait in line. inLine() says for how many
-// replies a request waits, and for how many seconds it has been doing what it does now (waiting or
-// reading). `place` is the object modelFetch got for it, `since` when it began.
+// replies a request waits, whether a model loads for it, and for how many seconds it has been doing what
+// it does now (waiting, loading or reading). `place` is the object modelFetch got for it, `since` when it began.
 function inLine(place, since) {
   const ahead = place.ahead ? place.ahead() : 0;
-  if (place.waits && !ahead) place.from = Date.now();
-  place.waits = ahead > 0;
-  return { ahead: ahead || undefined, waited: Math.round((Date.now() - (place.from || since)) / 100) / 10 };
+  const loading = !!place.loading && place.loading();
+  const now = loading ? 'loading' : ahead ? 'waiting' : 'reading';
+  if (place.ahead && place.now && place.now !== now) place.from = Date.now();
+  if (place.ahead) place.now = now;
+  return { ahead: (!loading && ahead) || undefined, loading: loading || undefined, waited: Math.round((Date.now() - (place.from || since)) / 100) / 10 };
 }
 const places = new Map(); // chat id -> { place, since } of a Codepad session's request
 
@@ -855,7 +857,7 @@ async function announceLoad(model, job, images) {
   if (loadingModel === model) setLoading('');
 }
 
-// A swap the bridge starts by itself (a game started or is over) shows up there too.
+// The main models: every swap, also one the bridge starts by itself (a game started or is over).
 basalt.onSwap = (model, done) => {
   setLoading(model);
   done.catch(() => {}).finally(() => {
@@ -2229,7 +2231,7 @@ async function resolveModel(requested) {
 // Throws if it can't be loaded. images: the request has pictures in it.
 async function prepareModel(model, onStatus = () => {}, images = false) {
   const job = { failed: false };
-  announceLoad(model, job, images).catch(() => {});
+  if (second.has(model)) announceLoad(model, job, images).catch(() => {}); // Basalt says when it loads (onSwap)
   try {
     return await (second.has(model) ? second.ensureReady(onStatus) : basalt.ensureReady(model, onStatus, images));
   } catch (e) {
@@ -2637,7 +2639,7 @@ if (require.main === module) chats.init().then(forgetRemovedModels).then(() => h
   if (second.enabled) log(`Second model:     ${second.id} at ${second.url}`);
   second.start();
   if (basalt.enabled) log(`Basalt:           ${basalt.ids.join(', ')} at ${basalt.url}`);
-  if (gaming.enabled) log(`Low memory:       while ${cfg.gaming.processes.join(', ')} runs, and ${cfg.gaming.backAfterMinutes ?? 10} minutes after`);
+  if (gaming.enabled) log(`Low memory:       while ${cfg.gaming.processes.join(', ')} runs, and ${cfg.gaming.backAfterMinutes ?? 5} minutes after`);
   basalt.start(!!inUse || basalt.has(cfg.model), inUse || cfg.model);
   sleep.start();
 }));
