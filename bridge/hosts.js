@@ -655,7 +655,7 @@ module.exports = function createHosts(d) {
       json(res, 200, { hosts: list(req.user) });
       return true;
     }
-    const m = /^\/api\/hosts\/([a-z0-9-]{1,60})\/(register|commands|events)$/.exec(p);
+    const m = /^\/api\/hosts\/([a-z0-9-]{1,60})\/(register|commands|events|pictures)$/.exec(p);
     if (!m) return false;
     // A computer can run commands for everyone's sessions, so it takes full access to connect one.
     if (d.people.limited(req.user)) throw httpError(403, 'Connecting a computer needs full access.');
@@ -688,11 +688,20 @@ module.exports = function createHosts(d) {
           if (chat.kind === 'code' && chat.host === id && chat.run && !alive.has(chat.id)) endTurn(chat, 'stopped', `"${h.name}" restarted while Codepad was working.`);
       }
       announce();
-      json(res, 200, { ok: true });
+      json(res, 200, { ok: true, pictures: d.pictures.ready() });
       return true;
     }
     const h = hosts.get(id);
     if (!h) throw httpError(404, 'Register first.');
+    // For find_pictures. The computer asks, not the session, so it works for everyone's sessions.
+    if (action === 'POST pictures') {
+      const { query, count } = await readJson(req);
+      const t0 = Date.now();
+      const out = await d.pictures.find({ query, count });
+      log(`Picture search: "${String(query).slice(0, 80)}" -> ${out.pictures.length} in ${((Date.now() - t0) / 1000).toFixed(1)}s, $${out.cost}`);
+      json(res, 200, { pictures: out.pictures });
+      return true;
+    }
     if (action === 'GET commands') {
       if (h.send) h.close();
       const { send, close } = openEventStream(req, res, () => {

@@ -249,6 +249,35 @@ function documentTools(s, refuse) {
   });
 }
 
+// Real pictures of something, from the bridge (bridge/pictures.js). Web search only has text, and a model
+// that draws from memory gets the looks of things wrong without noticing. What to do with them is said
+// here, where it is read at the right moment, not in a standing rule.
+let findsPictures = false; // whether the bridge can, said when registering
+const FIND_PICTURES = 'mcp__web__find_pictures';
+const pictureTools = () => createSdkMcpServer({
+  name: 'web',
+  tools: [
+    tool('find_pictures', 'Finds pictures on the web and shows them to you. Use it BEFORE you draw, design or build anything that has to look like something real: a character, person, animal, product, logo, place, game or style. Do it even when you think you remember how it looks: details from memory are often wrong.', {
+      query: z.string().describe('What to look for, with its full name and where it is from, e.g. "Totoro character Studio Ghibli"'),
+      count: z.number().int().min(1).max(6).optional().describe('How many pictures (default 4)'),
+    }, async ({ query, count }) => {
+      const say = (text, isError) => ({ content: [{ type: 'text', text }], isError });
+      try {
+        const r = await fetch(`${BRIDGE}/api/hosts/${HOST_ID}/pictures`, { method: 'POST', headers: H, body: JSON.stringify({ query, count }), signal: AbortSignal.timeout(40000) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return say(`The picture search didn't work: ${(j.error && j.error.message) || j.error || `error ${r.status}`}`, true);
+        if (!j.pictures.length) return say(`No pictures found for "${query}". Try other words.`);
+        return { content: [
+          ...j.pictures.flatMap((p, i) => [{ type: 'text', text: `Picture ${i + 1}: ${p.title || 'no title'} (${p.page})` }, { type: 'image', data: p.data, mimeType: p.mime }]),
+          { type: 'text', text: 'First write down what these have in common: shapes, proportions, colors, face, and what is NOT there. Leave out pictures of something else. Work from that list, also where it differs from what you remembered. When you are done, look at your result and go through the list again.' },
+        ] };
+      } catch (e) {
+        return say(`The picture search didn't work: ${e.message}`, true);
+      }
+    }, { annotations: { readOnlyHint: true } }),
+  ],
+});
+
 // A browser, to open and try the pages it makes (browser.mjs). Not for people with limited access: a
 // page can reach whatever this computer can.
 let browserFor = null;
@@ -479,6 +508,7 @@ async function startSession(chatId, cmd) {
     mcpServers.files = documentTools(s, (a) => (limited ? limited.refuse(READ_DOCUMENT, a) : null));
     env.MAX_MCP_OUTPUT_TOKENS = '50000'; // a part that is all numbers has many
   }
+  if (findsPictures) mcpServers.web = pictureTools();
   const browser = browserFor && !limited ? await browserFor(cwd).catch((e) => void log(`No browser for ${chatId}: ${e.message}`)) : null;
   if (browser) mcpServers.browser = browser.config;
   const { hooks = {}, settings = {}, ...limits } = limited ? limited.options : {};
@@ -510,7 +540,7 @@ async function startSession(chatId, cmd) {
       // plan: plan only. Web searches and page reads never ask. Anything outside the session's
       // folder still asks.
       permissionMode: sdkMode(s.mode),
-      allowedTools: ['WebSearch', 'WebFetch'],
+      allowedTools: ['WebSearch', 'WebFetch', ...(findsPictures ? [FIND_PICTURES] : [])],
       includePartialMessages: true,
       ...(cmd.resume ? { resume: cmd.resume } : {}),
       // After a rewind: only the conversation up to this entry (findRewindPoint).
@@ -935,6 +965,7 @@ async function register() {
   });
   if (r.status === 401) throw Object.assign(new Error('The bridge rejected the access token.'), { fatal: !opt.managed });
   if (!r.ok) throw new Error('bridge returned ' + r.status);
+  findsPictures = !!(await r.json().catch(() => ({}))).pictures;
 }
 
 async function listen() {

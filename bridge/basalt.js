@@ -46,6 +46,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 const { hasImages } = require('./images');
+const ask = require('./patient');
 
 const OFF = {
   enabled: false, id: '', ids: [], url: '', current: () => '', use() {}, ready: async () => false, has: () => false, parallel: () => false, models: async () => [], context: async () => null,
@@ -700,8 +701,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
         if (place) place.ahead = pass.ahead;
         let r;
         try {
-          r = await fetch(url + route, {
-            method: 'POST',
+          r = await ask(url + route, {
             headers: { 'Content-Type': 'application/json', ...headers },
             body: JSON.stringify({ ...body, model: pass.alias }),
             signal,

@@ -5937,7 +5937,7 @@ void main(){
 
   const parseInput = (v) => { if (v && typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
   // Which icon a step gets.
-  const stepKind = (name) => ({ Bash: 'k-run ', TaskStop: 'k-run ', Read: 'k-read ', Write: 'k-edit ', Edit: 'k-edit ', NotebookEdit: 'k-edit ', mcp__files__read_document: 'k-read ', Glob: 'k-find ', Grep: 'k-find ', WebFetch: 'k-web ', WebSearch: 'k-web ' }[name] || (name.startsWith(BROWSER) ? 'k-web ' : ''));
+  const stepKind = (name) => ({ Bash: 'k-run ', TaskStop: 'k-run ', Read: 'k-read ', Write: 'k-edit ', Edit: 'k-edit ', NotebookEdit: 'k-edit ', mcp__files__read_document: 'k-read ', Glob: 'k-find ', Grep: 'k-find ', WebFetch: 'k-web ', WebSearch: 'k-web ', mcp__web__find_pictures: 'k-web ' }[name] || (name.startsWith(BROWSER) ? 'k-web ' : ''));
   const BROWSER = 'mcp__browser__browser_';
   function browserLine(what, a) {
     const on = a.element || a.target || 'the page';
@@ -5973,6 +5973,7 @@ void main(){
       case 'Glob': case 'Grep': return name + ' ' + (a.pattern || '') + (a.path ? ' in ' + a.path : '');
       case 'WebFetch': return 'WebFetch ' + (a.url || '');
       case 'WebSearch': return 'WebSearch "' + (a.query || '') + '"';
+      case 'mcp__web__find_pictures': return 'Look at pictures of "' + (a.query || '') + '"';
       case 'TaskStop': return 'Stop a command running in the background';
       case 'TaskCreate': return 'Checklist: add ' + (a.subject || 'a step');
       case 'TaskUpdate': return 'Checklist: update a step';

@@ -102,6 +102,7 @@ basalt.onLevels = thinking.learn;
 const { shrinkImages, hasImages } = require('./images');
 const { weigh, fit } = require('./documents');
 const { loopWatcher, LOOP_NOTE } = require('./loops');
+const ask = require('./patient');
 const reddit = require('./reddit')(cfg, (code, message) => searchError(code, message));
 // Where requests for `model` go: the second model's llama-server or Basalt.
 // A request to a model (its "model" field says which). Basalt's go through its gate, so a model
@@ -111,7 +112,7 @@ const modelFetch = async (route, body, { headers, signal, explicit, level, place
   if (!explicit) body = { ...body, model: await follow(body.model, () => (route === '/v1/messages' ? anthropicTokens(body) : estimate(body.messages || [], body.tools).tokens) + (body.max_tokens || 0)) };
   if (level) body = thinking.ask(route, body, level(body.model));
   return second.has(body.model)
-    ? fetch(second.url + route, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal })
+    ? ask(second.url + route, { headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal })
     : basalt.send(route, body, { headers, signal, place });
 };
 // A model that answers one request at a time makes the others wait in line. inLine() says for how many
@@ -1769,6 +1770,29 @@ function contextOverflow(status, text) {
   return { type: 'error', error: { type: 'invalid_request_error', message } };
 }
 
+// Claude Code gives up on a request after about 6 minutes without a sign of life, whatever its own time
+// limits say, and asks again, at the back of the line. So one that waits longer than a minute (for
+// another reply, a model that loads, or a long prompt) gets the "ping" events Anthropic's service sends
+// too. `sent` takes everything else that is sent, since a ping can only go between two events.
+const PING_AFTER = Number(process.env.BRIDGE_PING_AFTER_MS) || 60000;
+const PING_EVERY = Math.min(20000, PING_AFTER);
+function keepAlive(res) {
+  let tail = '\n\n';
+  let next = Date.now() + PING_AFTER;
+  const timer = setInterval(() => {
+    if (Date.now() < next || tail !== '\n\n' || res.writableEnded || res.destroyed) return;
+    if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+    res.write('event: ping\ndata: {"type":"ping"}\n\n');
+    next = Date.now() + PING_EVERY;
+  }, PING_EVERY / 4);
+  res.on('close', () => clearInterval(timer));
+  return (text) => {
+    tail = (tail + text.replace(/\r/g, '')).slice(-2);
+    next = Date.now() + PING_AFTER;
+    return text;
+  };
+}
+
 async function handleAnthropic(req, res, route) {
   const body = await readJson(req, 64 * 1024 * 1024);
   const known = (await listModels(req.user).catch(() => [])).map((m) => m.id);
@@ -1787,10 +1811,13 @@ async function handleAnthropic(req, res, route) {
   const searchTool = (body.tools || []).find(isWebSearchTool);
   if (searchTool) return handleWebSearch(req, res, body, searchTool);
 
+  const sent = body.stream ? keepAlive(res) : (text) => text;
+  // After a ping the status is out already, and an error is an event.
+  const failed = (status, error) => (res.headersSent ? res.end(sent(`event: error\ndata: ${JSON.stringify(error)}\n\n`)) : json(res, status, error));
   try {
     await prepareModel(model, undefined, hasImages(body.messages));
   } catch (e) {
-    return json(res, e.status || 503, { type: 'error', error: { type: 'api_error', message: e.message } });
+    return failed(e.status || 503, { type: 'error', error: { type: 'api_error', message: e.message } });
   }
   // Big screenshots would need more GPU memory than the model has left (bridge/images.js).
   const shrunk = await shrinkImages(body.messages).catch(() => 0);
@@ -1828,18 +1855,19 @@ async function handleAnthropic(req, res, route) {
   try {
     upstream = await modelFetch('/v1/messages', body, { place, headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal, explicit: !ofSession, level: ofSession && chats.levelOf(tag) });
   } catch (e) {
-    return json(res, e.status || 502, { type: 'error', error: { type: 'api_error', message: friendlyError(e) } });
+    return failed(e.status || 502, { type: 'error', error: { type: 'api_error', message: friendlyError(e) } });
   }
   if (!upstream.ok) {
     const text = await upstream.text().catch(() => '');
     log(`Claude Code: ${basalt.has(model) ? 'Basalt' : 'the second model'} returned ${upstream.status}: ${text.slice(0, 300)}`);
     const overflow = contextOverflow(upstream.status, text);
-    if (overflow) return json(res, 400, overflow);
+    if (overflow) return failed(400, overflow);
+    if (res.headersSent) return failed(upstream.status, { type: 'error', error: { type: 'api_error', message: text.slice(0, 500) } });
     res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') || 'application/json' });
     return res.end(text);
   }
   const type = upstream.headers.get('content-type') || 'application/json';
-  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+  if (!res.headersSent) res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
   if (!/event-stream/i.test(type)) {
     // One JSON reply: correct its usage.
     let text = await upstream.text().catch(() => '');
@@ -1911,7 +1939,7 @@ async function handleAnthropic(req, res, route) {
           out.push(fixLine(line));
           if (looped) break;
         }
-        res.write(out.join('\n') + '\n');
+        res.write(sent(out.join('\n') + '\n'));
         if (looped) break;
       }
     }
@@ -2391,6 +2419,7 @@ async function ensureProjectMd(name) {
 const hosts = require('./hosts')({
   inLine: (id) => (places.has(id) ? inLine(places.get(id).place, places.get(id).since) : null),
   log, httpError, readJson, json, openEventStream, chats, projectForFolder, ensureProjectMd, getProjectDir, people, readMd, mdTarget,
+  pictures: require('./pictures')(cfg, httpError),
   listModels, modelFor, contextOf: knownContext, isLoaded, defaultModel: () => resolveModel(null), useModel, ownGpu: (model) => second.has(model),
 });
 
