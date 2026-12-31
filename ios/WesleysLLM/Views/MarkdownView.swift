@@ -143,27 +143,28 @@ struct BlockView: View, Equatable {
 struct PictureView: View {
     let url: String, alt: String
     var link: String? // what the reply linked the picture to
+    private var key: String { Pictures.key(url) }
     private var name: String { alt.isEmpty ? "Picture" : alt }
     var body: some View {
         Group {
-            if let i = Pictures.shared.ready[url] {
-                Button { Haptic.tap(); PictureScreen.show(i, file: Pictures.shared.files[url], name: name, link: link == url ? nil : link) } label: {
+            if let i = Pictures.shared.ready[key] {
+                Button { Haptic.tap(); PictureScreen.show(i, file: Pictures.shared.files[key], name: name, link: link == url || link?.hasPrefix(PCFile.scheme) == true ? nil : link, fileName: Pictures.shared.names[key]) } label: {
                     Image(uiImage: i).resizable().scaledToFit().frame(maxWidth: min(i.size.width, 700)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(Press(scale: 0.98))
                 .transition(.opacity).accessibilityLabel(name).accessibilityHint("Opens it large").accessibilityIdentifier("picture")
-            } else if Pictures.shared.failed.contains(url) {
-                Button { Haptic.tap(); Pictures.shared.again(url) } label: {
-                    card { Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .semibold)); Text(verbatim: "\(name) didn't load. Tap to try again.") }
+            } else if Pictures.shared.failed.contains(key) {
+                Button { Haptic.tap(); Pictures.shared.again(key) } label: {
+                    card { Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .semibold)); Text(verbatim: "\(name) didn't load. \(Pictures.shared.why[key].map { $0 + " " } ?? "")Tap to try again.") }
                 }
                 .buttonStyle(Press(scale: 0.98)).accessibilityIdentifier("pictureFailed")
             } else { card { Spinner(size: 18); Text(verbatim: name) }.accessibilityElement(children: .combine).accessibilityIdentifier("pictureLoading") }
         }
-        .onChange(of: url, initial: true) { _, u in Pictures.shared.load(u) }
+        .onChange(of: key, initial: true) { _, k in Pictures.shared.load(k) }
     }
     private func card(@ViewBuilder _ what: () -> some View) -> some View {
         VStack(spacing: 10) { what() }
-            .font(.g(13)).foregroundStyle(C.muted).multilineTextAlignment(.center).lineLimit(3).padding(16)
+            .font(.g(13)).foregroundStyle(C.muted).multilineTextAlignment(.center).lineLimit(6).padding(16)
             .frame(maxWidth: 420, minHeight: 170)
             .background(C.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(C.border))

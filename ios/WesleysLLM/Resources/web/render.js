@@ -173,6 +173,21 @@
   };
   })();
 
+  // ---- links to files on the PC, as in docs/index.html; the app opens pcfile:… (Views/FileScreen.swift)
+  const isFileLink = (href) => !!href && !/^(?:#|\/\/|www\.|localhost\b|\d+\.\d+\.\d+\.\d+|(?!file:)[a-z][a-z\d+-]+:)/i.test(href);
+  const PATH_LINK = /^(!?)\[((?:\\.|[^[\]\\\n]){0,300})\]\(\s*<?((?:(?:file:\/*)?\/?[a-z]:[\\/](?:[^()<>\n"]|\([^()<>\n]*\))+?|[^()<>\n":]+\.\w{1,8}))>?(?:\s+"[^"\n]*")?\s*\)/i;
+  marked.use({ extensions: [{
+    name: 'fileLink', level: 'inline',
+    start: (src) => { const i = src.search(/!?\[[^[\]\n]{0,300}\]\(/); return i < 0 ? undefined : i; },
+    tokenizer(src) {
+      const m = PATH_LINK.exec(src);
+      if (!m || !/[\s\\]/.test(m[3])) return;
+      const tok = { type: m[1] ? 'image' : 'link', raw: m[0], href: m[3].trim(), title: null, text: m[2] };
+      return m[1] ? tok : { ...tok, tokens: this.lexer.inlineTokens(m[2]) };
+    },
+  }] });
+  const fileLink = (href) => (isFileLink(href) ? 'pcfile:' + encodeURIComponent(href.replace(/[\ud800-\udfff]/gu, '')) : undefined);
+
   // ---- text
   const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', copy: '©', reg: '®', trade: '™', hellip: '…', mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', middot: '·', times: '×', divide: '÷', deg: '°', plusmn: '±', larr: '←', rarr: '→', uarr: '↑', darr: '↓', harr: '↔', rArr: '⇒', lArr: '⇐', le: '≤', ge: '≥', ne: '≠', infin: '∞', euro: '€', pound: '£', yen: '¥', cent: '¢', sect: '§', para: '¶', laquo: '«', raquo: '»', check: '✓', ensp: '\u2002', emsp: '\u2003', thinsp: '\u2009', zwnj: '\u200c', shy: '\u00ad', frac12: '½', frac14: '¼', frac34: '¾', sup2: '²', sup3: '³', micro: 'µ', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', pi: 'π', sigma: 'σ', omega: 'ω', lambda: 'λ', mu: 'μ', Delta: 'Δ', Omega: 'Ω', Sigma: 'Σ' };
   const decode = (s) => String(s || '').replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z][a-z0-9]*));/gi, (all, hex, dec, name) => {
@@ -223,8 +238,8 @@
           case 'del': walk(t.tokens, f | STRIKE, l); break;
           case 'codespan': push(decode(t.text), f | CODE, l); break;
           case 'br': push('\n', f, l); break;
-          case 'link': walk(t.tokens, f, safe(decode(t.href)) || l); break;
-          case 'image': if (/^(https?:|data:image\/)/i.test(t.href)) out.push({ img: decode(t.href), alt: decode(t.text), l: linkOf(l) }); else push(decode(t.text), f, l); break;
+          case 'link': walk(t.tokens, f, safe(decode(t.href)) || fileLink(decode(t.href)) || l); break;
+          case 'image': if (/^(https?:|data:image\/)/i.test(t.href)) out.push({ img: decode(t.href), alt: decode(t.text), l: linkOf(l) }); else if (fileLink(decode(t.href))) out.push({ img: fileLink(decode(t.href)), alt: decode(t.text), l: linkOf(l) }); else push(decode(t.text), f, l); break;
           case 'mathInline': if (!hidden) out.push({ m: t.text.trim(), d: t.display ? 1 : 0, raw: t.raw.trim() }); break;
           case 'html': for (const x of String(t.raw || t.text).match(/<!--[\s\S]*?-->|<[^>]*>|[^<]+|</g) || []) { if (x.startsWith('<!--')) continue; if (/^<\/?[a-z]/i.test(x)) tag(x); else push(decode(x), f, l); } break;
           default: if (t.tokens) walk(t.tokens, f, l); else push(decode(t.text), f, l);

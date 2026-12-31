@@ -785,6 +785,7 @@ enum Phase: String { case idle, read, think, write, wait }
             if active { chat.rewound = nil }
         }
         if !active {
+            Pictures.shared.refresh(chat.id)
             chat.lastAt = Date().timeIntervalSince1970 * 1000
             if state == "done", ev.str("kind") != "compact" { Haptic.good() } else if state == "error" { Haptic.warn() }
         }

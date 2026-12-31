@@ -37,6 +37,12 @@ fs.writeFileSync(path.join(D, 'm/c.json'), JSON.stringify({ sizes, models: Objec
 fs.writeFileSync(path.join(D, 'bridge/model-contexts.json'), JSON.stringify(sizes));
 fs.writeFileSync(path.join(D, 'projects/Weather App/CLAUDE.md'), '# Weather App\n\n## Overview\nShows the forecast for a saved place.\n\n## Commands\n- `npm test`\n');
 fs.writeFileSync(path.join(D, 'projects/demo/a.txt'), 'hi');
+// What a reply can link to ("link the files").
+for (const [n, x] of Object.entries({
+  'wallpaper.png': picture(), 'server.js': "// The limiter\nconst limits = require('./limits');\n" + Array.from({ length: 60 }, (_, i) => `const line${i} = ${i};\n`).join(''),
+  'drawing.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#223"/><circle cx="80" cy="45" r="30" fill="#7c5cf6"/></svg>',
+  'notes.md': '# Notes\n\n- The limiter is in [server.js](server.js)\n', 'my report.pdf': Buffer.from('%PDF-1.4\n%\0\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R>>endobj 4 0 obj<</Length 33>>stream\n0.5 0.3 0.9 rg 40 40 220 120 re f\nendstream endobj trailer<</Root 1 0 R>>\n%%EOF'), '.env': 'KEY=not-a-real-one',
+})) fs.writeFileSync(path.join(D, 'projects/demo', n), x);
 fs.writeFileSync(path.join(D, 'CLAUDE.md'), '# Global notes\n\n- Keep answers short.\n');
 const cfg = {
   port: 8899, accessToken: 'test-login-only', ownerName: 'Sam', users: [{ id: 'alex', name: 'Alex', token: 'test-login-for-alex' }], projectsRoot: path.join(D, 'projects'), claudeMdPath: path.join(D, 'CLAUDE.md'), model: 'qwen4-35b',
@@ -172,6 +178,12 @@ async function job(c) {
     for (const n of [1, 2, 3]) { await step(n, 'in_progress'); await tool('w' + n, 'Read', { file_path: `part${n}.js` }, 'const a = 1;'); await sleep(1800); await step(n, 'completed'); }
     await say('All three steps are done.');
     await seen(22000);
+    return end();
+  }
+  if (/link the files/.test(c.content)) {
+    const at = (n) => path.join(c.cwd, n).replace(/\\/g, '/');
+    await say(`The wallpaper is ready.\n\n- [PNG wallpaper](${at('wallpaper.png')})\n- [Drawing source](${at('drawing.svg')})\n- [The limiter](server.js:12)\n- [Notes](notes.md)\n- [Report 2026](my report.pdf)\n- [Old file](gone.txt)\n- [Elsewhere](${path.join(root, 'Weather App', 'CLAUDE.md').replace(/\\/g, '/')})\n- [Settings](.env)\n\n![The wallpaper](wallpaper.png)`);
+    await seen(21000);
     return end();
   }
   if (c.content.includes('short')) { await say('Nothing to change here.'); await seen(21000); return end(); }

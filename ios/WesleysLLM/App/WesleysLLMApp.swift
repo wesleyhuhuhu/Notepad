@@ -12,7 +12,7 @@ import UserNotifications
     }
     var body: some Scene {
         WindowGroup {
-            RootView().environment(store)
+            RootView().environment(store).environment(\.openURL, .files)
                 .preferredColorScheme(store.theme == "light" ? .light : store.theme == "dark" ? .dark : nil)
                 .tint(C.accent)
                 .task { if !started { started = true; await store.connect() } }

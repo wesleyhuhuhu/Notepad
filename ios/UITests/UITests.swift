@@ -314,6 +314,35 @@ final class PhoneTests: Base {
         if bring(app.buttons["A second picture"].firstMatch, "the second picture") { press(app.buttons["A second picture"].firstMatch) }; see(el("pictureLink"), "Open link"); snap("127 with a link")
         tap(el("pictureClose"), "Close"); pause(1); XCTAssertFalse(el("pictureLarge").exists, "closed")
     }
+    // Files in the project's folder that a reply links to.
+    func testOFiles() {
+        start()
+        see(label("Model: qwen4-35b"), "the loaded model")
+        tap(el("chats"), "chats"); tap(el("newCodepad"), "Codepad"); see(el("pick-Folder"), "session sheet"); pause(1)
+        tap(el("pick-Folder"), "Folder"); pause(); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'demo' AND NOT (identifier BEGINSWITH 'chat-')")).firstMatch, "demo"); pause()
+        tap(el("start"), "Start"); see(label("Codepad on"), "session")
+        say("Now link the files"); see(app.buttons["The wallpaper"].firstMatch, "the picture in the reply", 60); idle(); pause(1); snap("130 links")
+        func link(_ name: String) { let l = app.links[name].firstMatch; if bring(l, name) { l.tap() } }
+        func words(_ id: String, _ part: String) { if see(el(id), part) { XCTAssertTrue(el(id).label.contains(part), "\(el(id).label) instead of \(part)") } }
+        link("PNG wallpaper"); see(el("pictureLarge"), "the PNG"); pause(1); snap("131 png"); tap(el("pictureClose"), "Close"); pause(1)
+        link("Drawing source"); see(el("pictureLarge"), "the SVG"); pause(1); snap("132 svg"); XCTAssertTrue(el("pictureShare").isEnabled); tap(el("pictureClose"), "Close"); pause(1)
+        link("The limiter"); see(el("fileCode"), "the code"); see(label("The limiter"), "its text"); pause(1); snap("133 code")
+        tap(el("fileShare"), "Share")
+        let sheet = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN {'ActivityListView', 'UIActivityContentView'} OR label IN {'Save to Files', 'AirDrop'}")).firstMatch
+        see(sheet, "the share sheet", 45); pause(2); snap("134 share")
+        let shut = app.buttons.matching(NSPredicate(format: "identifier == 'header.closeButton' OR label == 'Close'")).firstMatch
+        if shut.exists { shut.tap() } else { app.swipeDown(velocity: .fast) }
+        pause(1); tap(el("fileDone"), "Done"); pause(1)
+        link("Notes"); see(el("fileNotes"), "the notes"); pause(1); snap("135 notes")
+        tap(app.links["server.js"].firstMatch, "a link in the notes"); see(el("fileCode"), "the code from the notes"); pause(1); snap("136 from the notes")
+        app.buttons.matching(identifier: "fileDone").allElementsBoundByIndex.last?.tap(); pause(1); tap(el("fileDone"), "Done"); pause(1)
+        link("Report 2026"); see(el("fileName"), "the report"); pause(2); snap("137 pdf"); tap(el("fileDone"), "Done"); pause(1)
+        link("Old file"); words("fileWords", "isn't in the project's folder"); snap("138 gone"); tap(el("fileDone"), "Done"); pause(1)
+        link("Elsewhere"); words("fileWords", "outside this conversation"); tap(el("fileDone"), "Done"); pause(1)
+        link("Settings"); words("fileWords", "may contain secrets"); tap(el("fileDone"), "Done"); pause(1)
+        if bring(app.buttons["The wallpaper"].firstMatch, "the picture") { app.buttons["The wallpaper"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.3)).tap() }
+        see(el("pictureLarge"), "it, large"); pause(1); snap("139 large"); tap(el("pictureClose"), "Close")
+    }
     func test4Sheets() {
         start()
         see(label("Model: qwen4-35b"), "the loaded model")

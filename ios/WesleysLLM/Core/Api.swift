@@ -91,6 +91,18 @@ struct Api: Sendable {
         } catch { throw Self.friendly(error) }
     }
 
+    // A file from the PC, with its name there.
+    func file(_ path: String, quiet: Bool = false) async throws -> PCFile {
+        if !quiet, let wake, !(await wake()) { throw ApiError(message: Self.stillAsleep) }
+        do {
+            let (data, resp) = try await Self.quick.data(for: request(path))
+            Heard.now()
+            let r = resp as? HTTPURLResponse, status = r?.statusCode ?? 0
+            if !(200..<300).contains(status) { throw ApiError(message: ((try? JSONSerialization.jsonObject(with: data)) as? J)?.str("error") ?? "Error \(status)", status: status) }
+            return PCFile(name: r?.value(forHTTPHeaderField: "X-File-Name")?.removingPercentEncoding ?? "file", data: data)
+        } catch { throw Self.friendly(error) }
+    }
+
     // One JSON object per "data:" line, until the connection ends.
     func events(_ path: String) -> AsyncThrowingStream<[J], Error> {
         AsyncThrowingStream { out in

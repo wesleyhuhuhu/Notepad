@@ -159,7 +159,7 @@ struct RichText: View {
                     out = out + Text(Image(uiImage: d.image)).baselineOffset(-d.depth)
                 } else { out = out + Text(verbatim: raw).font(.g(size, weight)) }
             case .image(let url, let alt, _):
-                if let img = Pictures.shared.ready[url] { out = out + Text(Image(uiImage: img)) } else { out = out + Text(verbatim: alt.isEmpty ? "[image]" : "[\(alt)]").font(.g(size, weight)).foregroundColor(C.muted) }
+                if let img = Pictures.shared.ready[Pictures.key(url)] { out = out + Text(Image(uiImage: img)) } else { out = out + Text(verbatim: alt.isEmpty ? "[image]" : "[\(alt)]").font(.g(size, weight)).foregroundColor(C.muted) }
             }
         }
         return out.font(.g(size, weight)).foregroundColor(color)
@@ -194,17 +194,45 @@ struct RichText: View {
     private(set) var ready: [String: UIImage] = [:]
     private(set) var failed: Set<String> = []
     @ObservationIgnored private(set) var files: [String: Data] = [:] // as they came, to save or share
+    @ObservationIgnored private(set) var names: [String: String] = [:] // of files on the PC
+    private(set) var why: [String: String] = [:]
     @ObservationIgnored private var loading: Set<String> = []
+    // A file on the PC is another one in each conversation: pcfile:<conversation>|<path>
+    static func key(_ url: String) -> String { url.hasPrefix(PCFile.scheme) ? "\(PCFile.scheme)\(Store.shared.chat?.id ?? "")|\(url.dropFirst(PCFile.scheme.count))" : url }
     // Goes on when the view that asked is gone: a reply's text is laid out anew while it grows and when
     // it ends, and a picture that's made when it's asked for takes seconds.
     func load(_ url: String) {
         guard ready[url] == nil, !failed.contains(url), loading.insert(url).inserted else { return }
+        if url.hasPrefix(PCFile.scheme) { Task { await loadFile(url) }; return }
         Task {
             if let (d, i) = await Self.fetch(url) { files[url] = d; withAnimation(Move.fade) { ready[url] = i } } else { failed.insert(url) }
             loading.remove(url)
         }
     }
     func again(_ url: String) { failed.remove(url); load(url) }
+    private func loadFile(_ key: String) async {
+        defer { loading.remove(key) }
+        let parts = key.dropFirst(PCFile.scheme.count).split(separator: "|", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let path = parts[1].removingPercentEncoding else { failed.insert(key); return }
+        // Only the open conversation's stay.
+        for k in ready.keys where k.hasPrefix(PCFile.scheme) && !k.hasPrefix("\(PCFile.scheme)\(parts[0])|") { ready[k] = nil; files[k] = nil }
+        do {
+            let f = try await PCFile.get(path, chat: parts[0], quiet: true)
+            if files[key] == f.data, ready[key] != nil { return }
+            guard let i = await f.picture else { throw ApiError(message: "It isn't a picture that can be shown.") }
+            files[key] = f.data; names[key] = f.name; failed.remove(key)
+            withAnimation(Move.fade) { ready[key] = i }
+        } catch {
+            guard ready[key] == nil else { return }
+            why[key] = Api.friendly(error).message
+            failed.insert(key)
+        }
+    }
+    // After a reply: it can have made or changed the files its pictures come from.
+    func refresh(_ chat: String) {
+        let mine = "\(PCFile.scheme)\(chat)|"
+        for k in Set(ready.keys).union(failed) where k.hasPrefix(mine) && loading.insert(k).inserted { Task { await loadFile(k) } }
+    }
 
     private nonisolated static func fetch(_ url: String) async -> (Data?, UIImage)? {
         if url.hasPrefix("data:") { return UIImage.fromDataURL(url).map { (nil, $0) } }
