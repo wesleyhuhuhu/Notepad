@@ -798,7 +798,10 @@ module.exports = function createHosts(d) {
     }
   }
 
-  const api = { list, accessChanged, validateNew, adoptExisting, attachments, message, stop, permission, setMode, setModel, rewindPoint, aside, end, handle, startLocalHost };
+  // The folder a session works in, if it's on this PC.
+  const folderOf = (chat) => { const h = hosts.get(chat.host); return h && h.managed ? chat.cwd : null; };
+
+  const api = { list, folderOf, accessChanged, validateNew, adoptExisting, attachments, message, stop, permission, setMode, setModel, rewindPoint, aside, end, handle, startLocalHost };
   chats.setCode(api);
   return api;
 };
