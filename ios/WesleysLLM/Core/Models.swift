@@ -308,7 +308,8 @@ struct Question: Identifiable {
         default: return what.replacingOccurrences(of: "_", with: " ")
         }
     }
-    var line: String {
+    var line: String { Paths.short(words) }
+    private var words: String {
         let a = input ?? [:]
         if inBrowser { return "Browser: " + browserLine }
         switch name {
@@ -327,7 +328,7 @@ struct Question: Identifiable {
         default: return name
         }
     }
-    var whole: String { line + (result.map { "\n\n" + $0 } ?? "") }
+    var whole: String { line + (result.map { "\n\n" + Paths.short($0) } ?? "") }
     var icon: String {
         if inBrowser { return "globe" }
         switch name {
@@ -354,7 +355,7 @@ struct Question: Identifiable {
             if name.hasSuffix("_fill_form") { s += "\n\n" + Block.words(a["fields"]) }
         }
         if let blockedPath { s += "\n\n(outside the session folder: \(blockedPath))" }
-        return s
+        return Paths.home(s)
     }
     var question: String {
         if inBrowser { return "Use the browser for this?" }
@@ -465,7 +466,7 @@ struct TurnResult: Equatable {
     // What "Copy" under a reply copies.
     var answer: String {
         guard let blocks else { return split.content }
-        return blocks.filter { $0.kind == .text }.map(\.text.trimmed).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return Paths.reply(blocks.filter { $0.kind == .text }.map(\.text.trimmed).filter { !$0.isEmpty }.joined(separator: "\n\n"))
     }
     var hasAnswer: Bool { blocks?.contains { $0.kind == .text && $0.text.contains { !$0.isWhitespace } } ?? !content.isEmpty }
     func take(usage u: J?) {

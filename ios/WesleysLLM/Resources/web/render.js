@@ -173,6 +173,74 @@
   };
   })();
 
+  // Where a session's folder is on the PC isn't shown. A file in it goes by its path from there and can be
+  // opened, and the rest of the PC user's own folder is ~. `cwd` is the session's folder. (The same code is
+  // in the website, docs/index.html, and the app, Resources/web/render.js.)
+  const shortPaths = (() => {
+  const SEP = '(?:\\\\{1,2}|\\/)', REST = '[^\\s"\'<>|*?`)\\]]*';
+  const KIND = 'png|jpe?g|gif|webp|avif|bmp|ico|svg|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|log|json|jsonc|ya?ml|toml|ini|cfg|conf|xml|html?|css|s[ac]ss|less|m?js|cjs|jsx|m?ts|tsx|vue|svelte|py|ipynb|rb|php|java|kt|swift|cs|cpp|cc|hpp|[ch]|go|rs|lua|sql|sh|ps1|bat|cmd|zip|7z|tar|gz|mp[34]|wav|ogg|webm|mov|blend|stl|obj|glb|gltf|ttf|otf|woff2?|exe|dll|db|sqlite';
+  const FILE = new RegExp('\\.(?:' + KIND + ')(?:[:#]L?\\d+(?:[-:]L?\\d+)?)?$', 'i');
+  const NAMES = new RegExp('(?:[\\w@+-][\\w.@+-]*[\\\\/])*[\\w@+-][\\w.@+-]*\\.(?:' + KIND + ')(?![\\w.-])', 'gi');
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '(?: |%20)');
+  let made = null;
+  function forFolder(cwd) {
+    if (made && made.cwd === cwd) return made;
+    const parts = cwd.split(/[\\/]+/).filter(Boolean), win = /^[a-z]:$/i.test(parts[0] || '');
+    const drive = (d) => `(?:(?:file:\\/{2,3})?${d}:|\\/(?:mnt\\/)?${d}(?=\\/))`;
+    const root = win ? drive(parts.shift()[0]) + SEP : '(?:file:\\/\\/)?\\/';
+    const from = '(?<![\\w.])', end = '(?![\\w-]|\\.\\w)';
+    const at = /^(?:users|home)$/i.test(parts[0] || '') && parts.length > 1 ? 2 : 0; // the PC user's own folder
+    const folder = from + root + parts.map(esc).join(SEP), flags = win ? 'i' : '';
+    const home = at ? from + root + parts.slice(0, at).map(esc).join(SEP) + end : '(?!)';
+    return (made = {
+      cwd, name: parts[parts.length - 1] || cwd,
+      folder: new RegExp(`${folder}(?:(${SEP})(?=[^\\s"'<>|*?\`)\\]])|${SEP}(?=\\W|$)|${end})`, 'g' + flags),
+      home: new RegExp(home, 'g' + flags),
+      slug: at && win ? new RegExp(`\\b[a-z]--${parts.slice(0, at).map((x) => x.replace(/[^a-z0-9]/gi, '-')).join('-')}(?=-)`, 'gi') : /(?!)/g, // as some tools name their folders
+      any: new RegExp(`${folder}(?:${SEP}|${end})|${home}`, flags),
+      bare: new RegExp(`^(?:${folder}(?:${SEP}${REST}|${end})|${home}${REST})`, flags),
+    });
+  }
+  const api = {
+    // Only ~, for a command someone is asked to approve: that keeps saying exactly where.
+    home: (s, cwd) => (cwd && s ? String(s).replace(forFolder(cwd).home, '~') : s),
+    text(s, cwd) {
+      if (!cwd || !s) return s;
+      const p = forFolder(cwd);
+      return String(s).replace(p.folder, (_, more) => (more ? '' : p.name)).replace(p.home, '~').replace(p.slug, '~');
+    },
+    // A reply's Markdown, for Copy: code in a language stays as it is.
+    reply: (s, cwd) => (cwd ? String(s).split(/(^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\2[^\n]*$|(?![\s\S])))/m).filter((_, i) => i % 3 !== 2).map((x, i) => (i % 2 && !/^[ \t]*[`~]+[ \t]*(?:text|txt|plaintext)?[ \t]*\n/i.test(x) ? x : api.text(x, cwd))).join('') : s),
+    // The files that steps name, from what the steps were given: name (or its last part) -> path.
+    files(inputs, cwd) {
+      const out = new Map();
+      for (const s of inputs) for (const f of api.text(s, cwd).match(NAMES) || []) {
+        const path = f.replace(/^\.[\\/]/, ''), all = path.replace(/\\/g, '/').toLowerCase(), base = all.split('/').pop();
+        out.set(all, path);
+        if (!out.has(base)) out.set(base, path);
+      }
+      return out;
+    },
+    start(src, cwd) { const i = src.search(forFolder(cwd).any); return i < 0 ? undefined : i; },
+    // A path in running text: { raw, text, href (for a file) }.
+    bare(src, cwd) {
+      const m = forFolder(cwd).bare.exec(src);
+      if (!m) return null;
+      const raw = m[0].replace(/[.,;:!?]+$/, ''), text = api.text(raw, cwd);
+      return { raw, text, href: FILE.test(text) && !/^~/.test(text) ? text : '' };
+    },
+    // `code` that is a path, or the name of a file the steps had.
+    code(text, cwd, files) {
+      const s = text.trim(), p = forFolder(cwd), whole = new RegExp(`^(?:${p.any.source})`, p.any.flags).test(s), short = whole ? api.text(s, cwd) : s;
+      if (whole && FILE.test(short) && !/^~|[\n"|<>]|\s-/.test(short)) return { text: short, href: short };
+      const known = !whole && files && files.get(s.replace(/^\.[\\/]/, '').replace(/\\/g, '/').replace(/[:#]L?\d+(?:[-:]L?\d+)?$/, '').toLowerCase());
+      if (known) return { text: s, href: known };
+      return { text: api.text(text, cwd), href: '' };
+    },
+  };
+  return api;
+  })();
+
   // ---- links to files on the PC, as in docs/index.html; the app opens pcfile:… (Views/FileScreen.swift)
   const isFileLink = (href) => !!href && !/^(?:#|\/\/|www\.|localhost\b|\d+\.\d+\.\d+\.\d+|(?!file:)[a-z][a-z\d+-]+:)/i.test(href);
   const PATH_LINK = /^(!?)\[((?:\\.|[^[\]\\\n]){0,300})\]\(\s*<?((?:(?:file:\/*)?\/?[a-z]:[\\/](?:[^()<>\n"]|\([^()<>\n]*\))+?|[^()<>\n":]+\.\w{1,8}))>?(?:\s+"[^"\n]*")?\s*\)/i;
@@ -183,10 +251,38 @@
       const m = PATH_LINK.exec(src);
       if (!m || !/[\s\\]/.test(m[3])) return;
       const tok = { type: m[1] ? 'image' : 'link', raw: m[0], href: m[3].trim(), title: null, text: m[2] };
-      return m[1] ? tok : { ...tok, tokens: this.lexer.inlineTokens(m[2]) };
+      if (m[1]) return tok;
+      const was = this.lexer.state.inLink;
+      this.lexer.state.inLink = true; // no links in it
+      const tokens = this.lexer.inlineTokens(m[2]);
+      this.lexer.state.inLink = was;
+      return { ...tok, tokens };
     },
   }] });
   const fileLink = (href) => (isFileLink(href) ? 'pcfile:' + encodeURIComponent(href.replace(/[\ud800-\udfff]/gu, '')) : undefined);
+
+  let folder = ''; // the folder of the open session, while its text is formatted
+  let files = null; // and the files its steps had
+  marked.use({ extensions: [{
+    name: 'pcPath', level: 'inline',
+    start: (src) => (folder ? shortPaths.start(src, folder) : undefined),
+    tokenizer(src) {
+      const p = folder && shortPaths.bare(src, folder);
+      if (!p) return;
+      const words = { type: 'text', raw: p.raw, text: p.text.replace(/&/g, '&amp;') };
+      return p.href && !this.lexer.state.inLink ? { type: 'link', raw: p.raw, href: p.href, title: null, text: p.text, tokens: [words] } : words;
+    },
+  }] });
+  // As in docs/index.html: `code` that is a file of the session becomes a link to it, all other paths get short.
+  function tidyPaths(x) {
+    if (x.type === 'link' || x.type === 'image') x.href = shortPaths.text(x.href, folder);
+    if (x.type === 'link') marked.walkTokens(x.tokens || [], (y) => { if (y.type === 'codespan') y.linked = true; });
+    if (x.type === 'code' && /^(?:|text|txt|plaintext)$/i.test(x.lang || '')) x.text = shortPaths.text(x.text, folder);
+    if (x.type !== 'codespan' || x.tidy) return;
+    const p = shortPaths.code(decode(x.text), folder, files), text = p.text.replace(/&/g, '&amp;');
+    if (p.href && !x.linked) Object.assign(x, { type: 'link', href: p.href, title: null, text, tokens: [{ type: 'codespan', raw: x.raw, text, tidy: true }] });
+    else x.text = text;
+  }
 
   // ---- text
   const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', copy: '©', reg: '®', trade: '™', hellip: '…', mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', middot: '·', times: '×', divide: '÷', deg: '°', plusmn: '±', larr: '←', rarr: '→', uarr: '↑', darr: '↓', harr: '↔', rArr: '⇒', lArr: '⇐', le: '≤', ge: '≥', ne: '≠', infin: '∞', euro: '€', pound: '£', yen: '¥', cent: '¢', sect: '§', para: '¶', laquo: '«', raquo: '»', check: '✓', ensp: '\u2002', emsp: '\u2003', thinsp: '\u2009', zwnj: '\u200c', shy: '\u00ad', frac12: '½', frac14: '¼', frac34: '¾', sup2: '²', sup3: '³', micro: 'µ', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', pi: 'π', sigma: 'σ', omega: 'ω', lambda: 'λ', mu: 'μ', Delta: 'Δ', Omega: 'Ω', Sigma: 'Σ' };
@@ -270,7 +366,13 @@
     }
     return out;
   }
-  root.llmMarkdown = (text) => JSON.stringify(blocks(nameFiles(marked.lexer(text || '', { ...marked.defaults, gfm: true, breaks: true }))));
+  // Which session the next texts are from: its folder, and what its steps were given. '' for none.
+  root.llmFolder = (cwd, inputs) => { folder = cwd || ''; files = folder ? shortPaths.files(inputs || [], folder) : null; };
+  root.llmMarkdown = (text) => {
+    const tokens = nameFiles(marked.lexer(text || '', { ...marked.defaults, gfm: true, breaks: true }));
+    if (folder) marked.walkTokens(tokens, tidyPaths);
+    return JSON.stringify(blocks(tokens));
+  };
 
   // ---- code colours (the .hljs-* rules in docs/index.html), as [text, colour, style] runs
   const PAINT = [

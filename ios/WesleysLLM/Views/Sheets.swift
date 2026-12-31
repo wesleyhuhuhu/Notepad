@@ -209,7 +209,7 @@ struct ProjectSheet: View {
     @State private var busy = false
     var body: some View {
         SheetFrame(title: "New project") {
-            Labeled(label: "Name", hint: store.projectsRoot.isEmpty ? "Creates a folder with starter project notes on your PC." : "Creates a folder in \(store.projectsRoot) with starter project notes.") { Entry(hint: "e.g. Weather App", text: $name, id: "projectName").onChange(of: name) { _, n in if n.count > 80 { name = String(n.prefix(80)) } } }
+            Labeled(label: "Name", hint: store.projectsRoot.isEmpty ? "Creates a folder with starter project notes on your PC." : "Creates a folder in \(Paths.home(of: store.projectsRoot)) with starter project notes.") { Entry(hint: "e.g. Weather App", text: $name, id: "projectName").onChange(of: name) { _, n in if n.count > 80 { name = String(n.prefix(80)) } } }
             Labeled(label: "What is it? (optional)") { Entry(hint: "One or two sentences. Goes in the Overview section of its project notes.", text: $about, lines: 3...7) }
             if !problem.isEmpty { Text(problem).font(.g(13.5)).foregroundStyle(C.bad) }
         } buttons: {
@@ -263,7 +263,7 @@ struct CodepadSheet: View {
     private var canMake: Bool { store.host(host)?.managed == true && !(store.status?.projectsRoot ?? "").isEmpty }
     private var folders: [Choice] {
         guard let h = store.host(host) else { return [] }
-        var c = h.folders.map { Choice(id: $0, title: h.roots.contains($0) ? $0 : $0.baseName) }
+        var c = h.folders.map { Choice(id: $0, title: h.roots.contains($0) ? Paths.home(of: $0) : $0.baseName) }
         if let extra, !h.folders.contains(extra) { c.append(Choice(id: extra, title: extra.baseName)) } // just created
         if canMake { c.append(Choice(id: Self.new, title: "+ New project…", action: true)) }
         return c
@@ -331,7 +331,7 @@ struct NotesSheet: View {
             do {
                 let r = try await store.loadNotes(at)
                 let changed = r.content != loaded
-                loaded = r.content; text = r.content; path = r.path
+                loaded = r.content; text = r.content; path = Paths.home(of: r.path)
                 note = byModel ? (changed ? "Updated by the model just now." : note) : r.exists ? "" : "Not created yet. Save to create it."
                 if byModel, changed { withAnimation(Move.pop) { glow = true }; try? await Task.sleep(for: .seconds(1.2)); withAnimation(.easeOut(duration: 0.6)) { glow = false } }
             } catch { note = "Could not load: " + error.localizedDescription }

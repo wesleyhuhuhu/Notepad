@@ -71,6 +71,7 @@ actor Formatter {
     private var made: JSContext?
     private var docs: [String: [MdBlock]] = [:]
     private var kept = 0
+    private var place = Place()
     private var paints: [String: [Paint]] = [:]
     private var paintKept = 0
 
@@ -84,15 +85,17 @@ actor Formatter {
         return c
     }
 
-    func doc(_ text: String, keep: Bool) -> [MdBlock] {
-        if let d = docs[text] { return d }
+    func doc(_ text: String, in p: Place, keep: Bool) -> [MdBlock] {
+        let key = p.folder.isEmpty ? text : "\(p.folder)|\(p.steps)|\(text)"
+        if let d = docs[key] { return d }
+        if p != place { js.objectForKeyedSubscript("llmFolder")?.call(withArguments: [p.folder, p.inputs]); place = p }
         guard let s = js.objectForKeyedSubscript("llmMarkdown")?.call(withArguments: [text])?.toString(),
               let a = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [Any] else { return [.para([.text(text, [], nil)])] }
         let d = a.compactMap { ($0 as? J).flatMap(MdBlock.parse) }
         if keep {
             kept += text.count
             if kept > 3_000_000 { docs.removeAll(); kept = text.count }
-            docs[text] = d
+            docs[key] = d
         }
         return d
     }
@@ -125,6 +128,8 @@ actor Formatter {
     @ObservationIgnored private var want: (text: String, live: Bool)?
     @ObservationIgnored private var shown: String?
     @ObservationIgnored private var busy = false
+    @ObservationIgnored private let ours: Bool // from the open session, whose folder's paths are shortened
+    init(ours: Bool = true) { self.ours = ours }
 
     func show(_ text: String, live: Bool) {
         guard text != shown || want != nil else { return }
@@ -154,7 +159,7 @@ actor Formatter {
     // hidden page that draws them can be slow to start; then they come in once they are drawn.
     nonisolated static var patience: ContinuousClock.Instant { ContinuousClock.now.advanced(by: .milliseconds(700)) }
     private func format(_ text: String, live: Bool, until: ContinuousClock.Instant = BodyModel.patience) async {
-        let d = await Formatter.shared.doc(text, keep: !live)
+        let d = await Formatter.shared.doc(text, in: ours ? Paths.place : Place(), keep: !live)
         let missing = Array(Set(d.flatMap(\.formulas))).filter { MathStore.shared.drawn[$0] == nil }
         if !missing.isEmpty {
             Task { await draw(missing) }

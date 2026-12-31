@@ -16,13 +16,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.rmSync(D, { recursive: true, force: true });
 for (const d of ['bridge', 'm', 'projects/Weather App', 'projects/demo']) fs.mkdirSync(path.join(D, d), { recursive: true });
 for (const f of fs.readdirSync(path.join(REPO, 'bridge'))) if (/\.js$/.test(f)) fs.copyFileSync(path.join(REPO, 'bridge', f), path.join(D, 'bridge', f));
-// The website and the app find the names of the files in a reply with the same code.
-{
+// The website and the app find the names of the files in a reply, and shorten paths, with the same code.
+for (const name of ['nameFiles', 'shortPaths']) {
   const [a, b] = ['docs/index.html', 'ios/WesleysLLM/Resources/web/render.js'].map((f) => {
-    const s = fs.readFileSync(path.join(f.startsWith('docs') ? REPO : path.join(HERE, '../..'), f), 'utf8').replace(/\r/g, ''), i = s.indexOf('const nameFiles = '), end = '\n  })();\n';
+    const s = fs.readFileSync(path.join(f.startsWith('docs') ? REPO : path.join(HERE, '../..'), f), 'utf8').replace(/\r/g, ''), i = s.indexOf(`const ${name} = `), end = '\n  })();\n';
     return i < 0 ? f : s.slice(i, s.indexOf(end, i) + end.length);
   });
-  if (a !== b) throw new Error('nameFiles differs between docs/index.html and render.js');
+  if (a !== b) throw new Error(name + ' differs between docs/index.html and render.js');
 }
 // Every page and app gets a name in a stand-in for the mailbox, where a note wakes the PC (below, on 8892).
 {
@@ -37,11 +37,19 @@ fs.writeFileSync(path.join(D, 'm/c.json'), JSON.stringify({ sizes, models: Objec
 fs.writeFileSync(path.join(D, 'bridge/model-contexts.json'), JSON.stringify(sizes));
 fs.writeFileSync(path.join(D, 'projects/Weather App/CLAUDE.md'), '# Weather App\n\n## Overview\nShows the forecast for a saved place.\n\n## Commands\n- `npm test`\n');
 fs.writeFileSync(path.join(D, 'projects/demo/a.txt'), 'hi');
+// A PDF with a coloured box on its one page.
+function onePage() {
+  const s = '0.5 0.3 0.9 rg 40 40 220 120 re f', at = [];
+  let o = '%PDF-1.4\n%\0\n';
+  for (const b of ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R>>', `<</Length ${s.length}>>\nstream\n${s}\nendstream`]) { at.push(o.length); o += `${at.length} 0 obj\n${b}\nendobj\n`; }
+  const x = o.length;
+  return Buffer.from(o + `xref\n0 5\n0000000000 65535 f \n${at.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n${x}\n%%EOF\n`);
+}
 // What a reply can link to ("link the files").
 for (const [n, x] of Object.entries({
   'wallpaper.png': picture(), 'server.js': "// The limiter\nconst limits = require('./limits');\n" + Array.from({ length: 60 }, (_, i) => `const line${i} = ${i};\n`).join(''),
   'drawing.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><rect width="160" height="90" fill="#223"/><circle cx="80" cy="45" r="30" fill="#7c5cf6"/></svg>',
-  'notes.md': '# Notes\n\n- The limiter is in [server.js](server.js)\n', 'my report.pdf': Buffer.from('%PDF-1.4\n%\0\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R>>endobj 4 0 obj<</Length 33>>stream\n0.5 0.3 0.9 rg 40 40 220 120 re f\nendstream endobj trailer<</Root 1 0 R>>\n%%EOF'), '.env': 'KEY=not-a-real-one',
+  'notes.md': '# Notes\n\n- The limiter is in [server.js](server.js)\n', 'my report.pdf': onePage(), '.env': 'KEY=not-a-real-one',
 })) fs.writeFileSync(path.join(D, 'projects/demo', n), x);
 fs.writeFileSync(path.join(D, 'CLAUDE.md'), '# Global notes\n\n- Keep answers short.\n');
 const cfg = {
@@ -178,6 +186,22 @@ async function job(c) {
     for (const n of [1, 2, 3]) { await step(n, 'in_progress'); await tool('w' + n, 'Read', { file_path: `part${n}.js` }, 'const a = 1;'); await sleep(1800); await step(n, 'completed'); }
     await say('All three steps are done.');
     await seen(22000);
+    return end();
+  }
+  // Full paths, as some models write them: none of them is shown.
+  if (/where the file is/.test(c.content)) {
+    const at = (n) => path.join(c.cwd, n);
+    await say(`I'll make it in ${c.cwd}, next to server.js.`, 'thinking');
+    await tool('w1', 'Write', { file_path: at('drawing.svg'), content: '<svg/>' }, `File created successfully at: ${at('drawing.svg')}`);
+    await tool('w2', 'Bash', { command: `cd "${c.cwd}" && python render.py -o wallpaper.png` }, `saved ${at('wallpaper.png')}\nlog in ${path.join(os.homedir(), 'render.log')}`);
+    const requestId = 'p' + Date.now(), input = { command: `del "${at('old.svg')}"`, description: 'Remove the old one' };
+    await send(id, { type: 'permission_request', requestId, toolName: 'Bash', input });
+    const a = await new Promise((r) => waiting.set(id, { requestId, r }));
+    waiting.delete(id);
+    if (!a) return;
+    await send(id, { type: 'permission_resolved', requestId, allow: a.allow, always: a.always });
+    await say(`Done. I created a custom wallpaper at:\n\n**\`${at('drawing.svg')}\`**\n\nThe picture is ${at('wallpaper.png')}. Both are in \`${c.cwd}\`, and \`wallpaper.png\` is made by \`python ${at('render.py')}\`. The log is in ${path.join(os.homedir(), 'render.log')}.\n\n- [${at('server.js')}](${at('server.js')})\n- \`np.array\` isn't a file\n\n\`\`\`\n${at('drawing.svg')}\n\`\`\`\n\n\`\`\`python\nopen(r"${at('drawing.svg')}")\n\`\`\``);
+    await seen(21000);
     return end();
   }
   if (/link the files/.test(c.content)) {

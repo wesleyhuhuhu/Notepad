@@ -1,3 +1,4 @@
+import PDFKit
 import QuickLook
 import SwiftUI
 import WebKit
@@ -78,8 +79,8 @@ struct FileSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var file: PCFile?
     @State private var shown = Shown.wait
-    @State private var notes = BodyModel()
-    private enum Shown { case wait, code(String, String), notes(String), look(URL), words(String) }
+    @State private var notes = BodyModel(ours: false)
+    private enum Shown { case wait, code(String, String), notes(String), pdf(PDFDocument), look(URL), words(String) }
     private static let most = 100_000 // characters
 
     var body: some View {
@@ -108,6 +109,7 @@ struct FileSheet: View {
         switch shown {
         case .wait: Spinner(size: 24).accessibilityLabel("Opening")
         case .words(let t): Text(verbatim: t).font(.g(15)).foregroundStyle(C.muted).lineSpacing(4).multilineTextAlignment(.center).padding(32).accessibilityIdentifier("fileWords")
+        case .pdf(let d): PDFPages(doc: d).ignoresSafeArea(edges: .bottom)
         case .look(let u): LookView(url: u).ignoresSafeArea(edges: .bottom)
         case .code(let t, let lang):
             ScrollView { VStack(alignment: .leading, spacing: 14) { CodeBlock(code: t, lang: lang, file: "", live: false); more(t) }.padding(14) }.accessibilityIdentifier("fileCode")
@@ -128,6 +130,7 @@ struct FileSheet: View {
     }
     private static func look(at f: PCFile) -> Shown {
         if f.data.isEmpty { return .words("This file is empty.") }
+        if f.name.lowercased().hasSuffix(".pdf"), let d = PDFDocument(data: f.data), !d.isLocked { return .pdf(d) }
         let head = f.data.prefix(most * 4), wide = head.starts(with: [0xFF, 0xFE])
         if wide || !head.prefix(8000).contains(0) {
             let all = wide ? String(data: head.count % 2 == 0 ? head : head.dropLast(), encoding: .utf16) ?? "" : String(decoding: head, as: UTF8.self)
@@ -149,7 +152,19 @@ extension OpenURLAction {
     }
 }
 
-// PDF, Word, Excel, sound, film: what iOS can show by itself.
+struct PDFPages: UIViewRepresentable {
+    let doc: PDFDocument
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.autoScales = true; v.displayMode = .singlePageContinuous; v.backgroundColor = UIColor(C.panel)
+        v.document = doc
+        v.accessibilityIdentifier = "filePages"
+        return v
+    }
+    func updateUIView(_ v: PDFView, context: Context) {}
+}
+
+// Word, Excel, sound, film: what iOS can show by itself.
 struct LookView: UIViewControllerRepresentable {
     let url: URL
     final class Source: NSObject, QLPreviewControllerDataSource {

@@ -8,7 +8,7 @@ struct SessionBar: View {
         if let chat = store.chat {
             let h = store.host(chat.host), note = chat.isTerminal
             VStack(alignment: .leading, spacing: 9) {
-                (Text(note ? "Note on " : "Codepad on ") + Text(h?.name ?? chat.hostName ?? chat.host ?? "").font(.g(12.5, 650)).foregroundColor(C.text) + Text(" in ") + Text(chat.cwd).font(.m(12)).foregroundColor(C.text) + Text(note ? " · running in a terminal there" : ""))
+                (Text(note ? "Note on " : "Codepad on ") + Text(h?.name ?? chat.hostName ?? chat.host ?? "").font(.g(12.5, 650)).foregroundColor(C.text) + Text(" in ") + Text(chat.cwd.baseName).font(.m(12)).foregroundColor(C.text) + Text(note ? " · running in a terminal there" : ""))
                     .font(.g(12.5)).foregroundStyle(C.muted).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 Flow(spacing: 8) {
                     pick(.mode, Mode.label[chat.mode] ?? chat.mode, "Permission mode")
@@ -80,7 +80,7 @@ struct StepRow: View {
                         .contextMenu { ShareLink(item: Image(uiImage: shot), preview: SharePreview(b.line)) }
                         .transition(.opacity).accessibilityLabel(b.line).accessibilityIdentifier("shot")
                 } else if b.open {
-                    Output(text: b.result.map { $0.isEmpty ? "(no output)" : $0 } ?? (b.later ? "Loading…" : "(running…)")).padding(.leading, 8).padding(.bottom, 9).transition(.opacity)
+                    Output(text: b.result.map { $0.isEmpty ? "(no output)" : Paths.short($0) } ?? (b.later ? "Loading…" : "(running…)")).padding(.leading, 8).padding(.bottom, 9).transition(.opacity)
                 }
             }
         }
@@ -159,8 +159,8 @@ struct ReplyEnd: View {
             guard b.hasThought else { return nil }
             guard m.thoughtsOpen, !m.later else { return Thought(text: "", then: "") } // only counted while closed
             let next = blocks[(i + 1)...].first { $0.kind != .permission }
-            let then = next == nil || next!.kind == .thinking ? "" : next!.kind == .tool ? String(next!.line.prefix(200)) : "wrote: " + String(next!.text.trimmed.prefix(300).replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).prefix(120))
-            return Thought(text: b.text, then: then)
+            let then = next == nil || next!.kind == .thinking ? "" : next!.kind == .tool ? String(next!.line.prefix(200)) : "wrote: " + String(Paths.short(String(next!.text.trimmed.prefix(300))).replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).prefix(120))
+            return Thought(text: Paths.short(b.text), then: then)
         }
     }
 }
