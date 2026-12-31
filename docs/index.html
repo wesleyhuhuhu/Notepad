@@ -242,6 +242,13 @@ button.status:hover, button.status[aria-expanded="true"] { color: var(--text); b
 .modelmenu .glide { position: absolute; left: 0; top: 0; z-index: 0; border-radius: 9px; background: var(--accent-soft); pointer-events: none; }
 .modelmenu.picking button { background: transparent !important; }
 .modelmenu .foot { margin: 4px 0 0; padding: 8px 12px 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; line-height: 1.45; }
+/* How much the model thinks, under the models. */
+.modelmenu .think { margin: 5px 0 0; padding: 10px 7px 7px; border-top: 1px solid var(--border); }
+.modelmenu .think p { margin: 0 5px 7px; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.modelmenu .think small { display: block; margin: 7px 5px 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.modelmenu .think .seg { display: flex; }
+.modelmenu .think .seg button { flex: 1 1 auto; justify-content: center; width: auto; min-height: 36px; padding: 4px 6px; border: 1px solid transparent; border-radius: 8px; font-size: 13px; white-space: nowrap; }
+.modelmenu .think .seg button[aria-checked="true"], .modelmenu .think .seg button[aria-checked="true"]:hover:not([aria-disabled="true"]) { background: var(--panel); border-color: var(--border); box-shadow: var(--shadow-sm); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; transition: background-color .3s, box-shadow .3s; }
 .dot.busy { animation: pulse 1.2s ease-in-out infinite; }
 .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
@@ -2082,8 +2089,52 @@ void main(){
       b.onclick = () => { if (!switchBlocked()) { closeModelMenu(true); pickModel(m.id); } };
       menu.append(b);
     }
+    const think = thinkRow(modelById(cur));
+    if (think) menu.append(think);
     if (why || !allModels().length) menu.append(Object.assign(document.createElement('p'), { className: 'foot', textContent: why || 'No models found on your PC.' }));
     if (focused !== undefined) { const b = [...menu.querySelectorAll('button')].find((x) => x.dataset.id === focused); if (b) b.focus(); }
+  }
+  // How much the model in use thinks before it answers. Its levels come from the bridge (bridge/thinking.js),
+  // which keeps the choice per person and model. It can be changed during a reply: the next message gets it.
+  const LEVELS = { none: 'Off', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+  function thinkRow(m) {
+    const t = m && m.thinking;
+    if (!t) return null;
+    const box = Object.assign(document.createElement('div'), { className: 'think' });
+    const seg = Object.assign(document.createElement('div'), { className: 'seg' });
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', 'Thinking');
+    for (const l of t.levels) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: LEVELS[l] || l });
+      b.dataset.id = 'think ' + l;
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(l === t.now));
+      b.onclick = () => pickLevel(m, l);
+      seg.append(b);
+    }
+    const usual = LEVELS[t.usual];
+    box.append(
+      Object.assign(document.createElement('p'), { textContent: 'Thinking' }),
+      seg,
+      Object.assign(document.createElement('small'), { textContent: `${usual ? `Normally ${usual.toLowerCase()}. ` : ''}More thinking is slower and helps with hard questions. After a change, a long conversation takes longer to answer once.` })
+    );
+    return box;
+  }
+  async function pickLevel(m, level) {
+    const was = m.thinking;
+    if (level === was.now) return;
+    const show = (t) => {
+      const now = modelById(m.id); // the status may have been read again meanwhile
+      if (now) now.thinking = t;
+      if (!$('modelMenu').hidden) renderModelMenu();
+    };
+    show({ ...was, now: level });
+    try {
+      show(await apiJson('/api/thinking', { method: 'POST', body: JSON.stringify({ model: m.id, level }) }));
+    } catch (e) {
+      show(was);
+      tell(`The thinking level wasn't changed: ${e.message}`);
+    }
   }
   // Why the model can't be switched right now ('' if it can).
   function switchBlocked() {
@@ -4058,6 +4109,13 @@ void main(){
     if (e.key === 'Enter' && e.target.matches && e.target.matches('.body img.pic:not(.wait)')) { e.preventDefault(); openPic(e.target); }
   });
 
+  // Links to other pages open in a new tab, so the conversation stays where it is.
+  DOMPurify.addHook('afterSanitizeAttributes', (el) => {
+    if (el.nodeName !== 'A' || !/^(?:https?:)?\/\/|^www\./i.test(el.getAttribute('href') || '')) return;
+    if (/^www\./i.test(el.getAttribute('href'))) el.setAttribute('href', 'https://' + el.getAttribute('href'));
+    el.setAttribute('target', '_blank');
+    el.setAttribute('rel', 'noopener noreferrer');
+  });
   // Markdown to safe HTML. Every code block gets a header with its language, its file if the reply
   // names one, and a Copy button; clicks are handled by one listener on the page (below), so the
   // buttons keep working while a reply streams and re-renders.

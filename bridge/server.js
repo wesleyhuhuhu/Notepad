@@ -97,15 +97,19 @@ const cfg = loadConfig();
 const second = require('./second-model')(cfg, log);
 const gaming = require('./gaming')(cfg, log); // is a game running? (low-memory settings beside it)
 const basalt = require('./basalt')(cfg, log, gaming);
+const thinking = require('./thinking')(path.join(__dirname, 'thinking.json'), httpError, log); // how much the models think
+basalt.onLevels = thinking.learn;
 const { shrinkImages, hasImages } = require('./images');
 const { weigh, fit } = require('./documents');
 const { loopWatcher, LOOP_NOTE } = require('./loops');
 const reddit = require('./reddit')(cfg, (code, message) => searchError(code, message));
 // Where requests for `model` go: the second model's llama-server or Basalt.
 // A request to a model (its "model" field says which). Basalt's go through its gate, so a model
-// isn't swapped while it answers; read or drop the reply's body.
-const modelFetch = async (route, body, { headers, signal, explicit } = {}) => {
+// isn't swapped while it answers; read or drop the reply's body. `level`: how much a model should think
+// (bridge/thinking.js), asked for here because only here it's certain which one answers.
+const modelFetch = async (route, body, { headers, signal, explicit, level } = {}) => {
   if (!explicit) body = { ...body, model: await follow(body.model, () => (route === '/v1/messages' ? anthropicTokens(body) : estimate(body.messages || [], body.tools).tokens) + (body.max_tokens || 0)) };
+  if (level) body = thinking.ask(route, body, level(body.model));
   return second.has(body.model)
     ? fetch(second.url + route, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal })
     : basalt.send(route, body, { headers, signal });
@@ -1027,7 +1031,7 @@ async function saveProgress(target, summary) {
 // Also sends { type: 'gen' } progress about twice a second: phase reading (before the first token,
 // with the prompt's estimated size), thinking or writing, tokens so far and tokens per second.
 // Returns timing { ttft, genSeconds } with the result.
-async function streamCompletion(payload, send, signal, promptEstimate) {
+async function streamCompletion(payload, send, signal, promptEstimate, level) {
   const t0 = Date.now();
   let tFirst = 0;
   let tLast = 0;
@@ -1060,7 +1064,7 @@ async function streamCompletion(payload, send, signal, promptEstimate) {
     else if (Date.now() - tLast >= 3000) gen('quiet', true);
   }, 1000);
   try {
-  const r = await modelFetch('/v1/chat/completions', { ...payload, stream: true, stream_options: { include_usage: true } }, { signal });
+  const r = await modelFetch('/v1/chat/completions', { ...payload, stream: true, stream_options: { include_usage: true } }, { signal, level });
   if (!r.ok) {
     const t = await r.text().catch(() => '');
     throw new Error(`The model server returned ${r.status}: ${t.slice(0, 400)}`);
@@ -1276,7 +1280,7 @@ async function chatCore(body, send, signal) {
     let stale = 0; // rounds in a row that brought nothing new
     for (let round = 0; ; round++) {
       const roundEst = estimate(messages, tools);
-      const { content, toolCalls, usage, timing } = await streamCompletion({ model, messages, tools, ...extra }, send, ac.signal, roundEst.tokens);
+      const { content, toolCalls, usage, timing } = await streamCompletion({ model, messages, tools, ...extra }, send, ac.signal, roundEst.tokens, body.level);
       if (usage) {
         if (round === 0) calibrate(roundEst, usage.prompt_tokens);
         const reasoning = (usage.completion_tokens_details && usage.completion_tokens_details.reasoning_tokens) || 0;
@@ -1385,7 +1389,7 @@ async function asideCore(body, onText, signal) {
   const messages = [{ role: 'system', content: systemFor(lastSummary(body.messages)) }, ...history, { role: 'user', content: `${ASIDE_NOTE}\n\n${body.question}` }];
   const est = estimate(messages, tools).tokens;
   if (ctxLen && est > ctxLen * 0.97) throw httpError(409, 'This chat is too long for a side question. Compact it first.');
-  const { content, toolCalls } = await streamCompletion({ model, messages, tools }, (ev) => { if (ev.type === 'token') onText(ev.text); }, signal, est);
+  const { content, toolCalls } = await streamCompletion({ model, messages, tools }, (ev) => { if (ev.type === 'token') onText(ev.text); }, signal, est, body.level);
   if (!stripThink(content).trim() && toolCalls.length) throw httpError(409, 'That needs a file or a search, which side questions can\'t do. Ask it as a normal message.');
   return stripThink(content);
 }
@@ -1808,7 +1812,7 @@ async function handleAnthropic(req, res, route) {
   });
   let upstream;
   try {
-    upstream = await modelFetch('/v1/messages', body, { headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal, explicit: !ofSession });
+    upstream = await modelFetch('/v1/messages', body, { headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal, explicit: !ofSession, level: ofSession && chats.levelOf(tag) });
   } catch (e) {
     return json(res, e.status || 502, { type: 'error', error: { type: 'api_error', message: friendlyError(e) } });
   }
@@ -2197,7 +2201,7 @@ async function prepareModel(model, onStatus = () => {}, images = false) {
 async function listModels(who) {
   // maxContext: the context a model has, or had when it was last loaded (the website compares it
   // with the conversation's size before switching).
-  return [...(await basalt.models()), ...(maySecond(who) ? await second.models() : [])].map((m) => ({ ...m, maxContext: rememberContext(m.id, m.context) || contexts[m.id] || m.maxContext || null }));
+  return [...(await basalt.models()), ...(maySecond(who) ? await second.models() : [])].map((m) => ({ ...m, maxContext: rememberContext(m.id, m.context) || contexts[m.id] || m.maxContext || null, thinking: thinking.show(who ? who.id : 'owner', m.id) }));
 }
 
 function friendlyError(e) {
@@ -2343,7 +2347,7 @@ const people = require('./people')({
 const publicUser = (u) => ({ id: u.id, name: u.name, admin: u.admin, codepad: people.level(u), guest: u.guest || undefined });
 
 const chats = require('./chats')({
-  cfg, log, friendlyError, httpError, readJson, json, openEventStream, getProjectDir, chatCore, compactCore, asideCore,
+  cfg, log, friendlyError, httpError, readJson, json, openEventStream, getProjectDir, chatCore, compactCore, asideCore, thinking,
   modelState: async (requested) => {
     const id = await resolveModel(requested);
     return { id, loaded: !!id && (await isLoaded(id)), parallel: basalt.parallel(id) };
@@ -2443,6 +2447,11 @@ const server = http.createServer(async (req, res) => {
       // The model every chat and session uses, picked in the model menu.
       case 'POST /api/model':
         return json(res, 200, await useModel((await readJson(req)).model));
+      // How much a model thinks, for everything this person asks it from now on.
+      case 'POST /api/thinking': {
+        const { model, level } = await readJson(req);
+        return json(res, 200, thinking.pick(req.user.id, String(model), level));
+      }
       // The second model (bridge/second-model.js): its state, and loading / unloading it.
       case 'GET /api/second-model':
         if (!maySecond(req.user)) return json(res, 403, { error: NOT_SECOND });
