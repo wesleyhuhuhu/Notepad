@@ -384,7 +384,9 @@ async function limitedTo(limit, cwd, env) {
   const shellEnv = path.join(limit.place, 'shell-env.sh');
   const unix = (p) => p.replace(/\\/g, '/');
   if (WIN) fs.writeFileSync(shellEnv, `export TEMP='${unix(temp)}' TMP='${unix(temp)}' TMPDIR='${unix(temp)}'\n`);
-  for (const k of Object.keys(env)) if (/^(ONEDRIVE\w*|PUBLIC|GH_\w+|GITHUB_\w+|SSH_\w+|AWS_\w+|AZURE_\w+|GOOGLE_\w+|HF_\w+|OPENAI\w*|NPM_\w+|\w*(TOKEN|SECRET|PASSWORD|API_?KEY)\w*)$/i.test(k) && !/^ANTHROPIC_/.test(k)) env[k] = undefined;
+  // Nothing secret. The context size and reply cap have TOKENS in their names too: without them Claude
+  // Code takes 200k for the context and compacts at 167k.
+  for (const k of Object.keys(env)) if (/^(ONEDRIVE\w*|PUBLIC|GH_\w+|GITHUB_\w+|SSH_\w+|AWS_\w+|AZURE_\w+|GOOGLE_\w+|HF_\w+|OPENAI\w*|NPM_\w+|\w*(TOKEN|SECRET|PASSWORD|API_?KEY)\w*)$/i.test(k) && !/^(ANTHROPIC_|CLAUDE_CODE_MAX_(CONTEXT|OUTPUT)_TOKENS$)/.test(k)) env[k] = undefined;
   Object.assign(env, {
     HOME: home, USERPROFILE: home, CLAUDE_CODE_TMPDIR: temp, ...(WIN ? { BASH_ENV: shellEnv, TMPDIR: undefined } : { TMPDIR: temp }),
     APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
