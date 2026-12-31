@@ -969,6 +969,20 @@ enum Phase: String { case idle, read, think, write, wait }
         if say, chat != nil, !messages.isEmpty { info(text) }
         return true
     }
+    // How much a model thinks, for everything this person asks it. A reply that is running keeps its level.
+    func think(_ level: String, model id: String) async {
+        guard let was = model(id)?.thinking, was.now != level else { return }
+        func show(_ t: Thinking) {
+            guard let i = status?.models.firstIndex(where: { $0.id == id }) else { return }
+            withAnimation(Move.snap) { status?.models[i].thinking = t }
+        }
+        var t = was
+        t.now = level
+        show(t)
+        do {
+            if let now = Thinking(try await api.json("/api/thinking", method: "POST", body: ["model": id, "level": level])) { show(now) }
+        } catch { show(was); info("The thinking level wasn't changed: \(error.localizedDescription)") }
+    }
     private func setPlain(_ v: String) { withAnimation(Move.soft) { plainModel = v }; Saved.set("model", model(v)?.second != nil ? v : "") }
 
     func setSessionModel(_ value: String) async {

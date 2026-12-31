@@ -148,6 +148,7 @@ struct ModelMenu: View {
                         Task { await store.pick(model: m.id) }
                     }
                 }
+                if !on.isEmpty, let t = store.model(on)?.thinking { ThinkRow(model: on, t: t) }
                 if !why.isEmpty || store.models.isEmpty {
                     Rectangle().fill(C.border).frame(height: 1).padding(.top, 4)
                     Text(why.isEmpty ? "No models found on your PC." : why).font(.g(12.5)).foregroundStyle(C.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 9)
@@ -160,6 +161,22 @@ struct ModelMenu: View {
     private func sub(_ m: ModelInfo, _ loading: Bool) -> String {
         [m.second != nil && m.gpu != nil ? "Secondary model on the \(m.gpu!)" : "", m.size.map { kTok($0) + " context" } ?? "",
          loading ? "loading…" : m.loaded == true ? "loaded" : m.loaded == false ? "not loaded" : "", loading ? "" : m.note ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+// How much the model in use thinks before it answers.
+private struct ThinkRow: View {
+    @Environment(Store.self) private var store
+    let model: String, t: Thinking
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Rectangle().fill(C.border).frame(height: 1).padding(.top, 4).padding(.bottom, 3)
+            Text("Thinking").font(.g(14.5, 600)).foregroundStyle(C.text).padding(.horizontal, 6)
+            Segments(options: t.levels.map { ($0, Thinking.label[$0] ?? $0) }, value: t.now) { l in Task { await store.think(l, model: model) } }
+            Text((Thinking.label[t.usual].map { "Normally \($0.lowercased()). " } ?? "") + "More thinking is slower and helps with hard questions. After a change, a long conversation takes longer to answer once.")
+                .font(.g(12.5)).foregroundStyle(C.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6)
+        }
+        .padding(.horizontal, 6).padding(.bottom, 8)
     }
 }
 

@@ -54,6 +54,8 @@ const pictures = (host) => {
   return `Here's your wallpaper:\n\n[![A custom wallpaper](${one})](${one})\n\nAnd one that links to a page:\n\n[![A second picture](${at}gone-${id}.png)](https://example.com/)\n\nClick the picture to open it. Both are made as soon as you look at them, so give them a few seconds to arrive.`;
 };
 let loaded = '', loading = false;
+// How much each model can think, as Basalt tells it. "how hard" answers with what was asked for.
+const LEVELS = { 'qwen4-35b': { supported_efforts: ['xhigh', 'medium', 'low', 'none'], default_effort: 'xhigh' }, nano: { supported_efforts: ['max', 'high', 'low'], default_effort: 'high' } };
 
 require('http').createServer((q, r) => {
   let d = '';
@@ -73,7 +75,7 @@ require('http').createServer((q, r) => {
       return r.end(png(960, 540));
     }
     if (q.url === '/health') return J({ status: 'ok', model: loaded, loaded: !!loaded, loading, max_context: sizes[loaded], images: loaded !== 'nano' });
-    if (q.url === '/v1/models') return J({ data: Object.keys(sizes).map((id) => ({ id, architecture: { input_modalities: /nano$/.test(id) ? ['text'] : ['text', 'image'] } })) });
+    if (q.url === '/v1/models') return J({ data: Object.keys(sizes).map((id) => ({ id, architecture: { input_modalities: /nano$/.test(id) ? ['text'] : ['text', 'image'] }, ...LEVELS[id] && { reasoning: LEVELS[id] } })) });
     if (q.url === '/v1/load') { loading = true; await sleep(1500); loaded = j.model; loading = false; return J({}); }
     if (q.url === '/v1/unload') { loaded = ''; return J({}); }
     const ms = j.messages || [], last = JSON.stringify(ms.filter((m) => m.role === 'user').at(-1) || '');
@@ -81,7 +83,7 @@ require('http').createServer((q, r) => {
     if (/boom/.test(last) && !side) return J({ error: { message: 'stand-in failure' } }, 400);
     const compact = /compact long conversations/i.test(JSON.stringify(ms));
     const usage = (n) => ({ prompt_tokens: 5000 + ms.length * 700 + Math.round(d.length / 4), completion_tokens: n });
-    const text = compact ? '## Goal\nA rate limiter for the bridge.\n\n## Progress\n- Explained the idea\n- Wrote the class' : side ? 'It refills at `perSecond` tokens, so 5 a second here.' : /three files/i.test(last) ? files : /wallpaper/i.test(last) ? pictures(q.headers.host) : /showcase|limiter/i.test(last) ? showcase : 'Sure. Here is a short answer with **bold**, *italics* and `code` in it.';
+    const text = compact ? '## Goal\nA rate limiter for the bridge.\n\n## Progress\n- Explained the idea\n- Wrote the class' : side ? 'It refills at `perSecond` tokens, so 5 a second here.' : /three files/i.test(last) ? files : /wallpaper/i.test(last) ? pictures(q.headers.host) : /showcase|limiter/i.test(last) ? showcase : /how hard/i.test(last) ? `Asked for: ${j.reasoning_effort || 'the usual'}. More at [the docs](https://example.com/docs) or www.example.com, and [below](#fn1).` : 'Sure. Here is a short answer with **bold**, *italics* and `code` in it.';
     if (!j.stream) return J({ choices: [{ message: { content: text }, finish_reason: 'stop' }], usage: usage(90) });
     r.writeHead(200, { 'content-type': 'text/event-stream' });
     const s = (delta, more) => r.write(`data: ${JSON.stringify({ choices: [{ delta, ...(more ? { finish_reason: 'stop' } : {}) }], ...more })}\n\n`);

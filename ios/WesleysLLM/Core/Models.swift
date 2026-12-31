@@ -1,5 +1,16 @@
 import SwiftUI
 
+// How much a model can think before it answers, least first (bridge/thinking.js).
+struct Thinking: Equatable {
+    static let label = ["none": "Off", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"]
+    let levels: [String], usual: String
+    var now: String
+    init?(_ j: J) {
+        levels = j["levels"] as? [String] ?? []; usual = j.str("usual") ?? ""; now = j.str("now") ?? ""
+        if levels.count < 2 { return nil }
+    }
+}
+
 struct ModelInfo: Identifiable, Equatable {
     let id: String
     var loaded: Bool?
@@ -9,6 +20,7 @@ struct ModelInfo: Identifiable, Equatable {
     var second: String? // set for the model on the other graphics card; "off" when unloaded by hand
     var gpu: String?
     var note: String?
+    var thinking: Thinking? // nil: nothing to choose
     var size: Double? { context ?? maxContext }
     init(_ j: J) {
         id = j.str("id") ?? ""
@@ -17,7 +29,7 @@ struct ModelInfo: Identifiable, Equatable {
         context = j.dbl("context").flatMap { $0 > 0 ? $0 : nil }
         maxContext = j.dbl("maxContext").flatMap { $0 > 0 ? $0 : nil }
         second = j.str("second") ?? (j.flag("second") == true ? "on" : nil)
-        gpu = j.str("gpu"); note = j.str("note")
+        gpu = j.str("gpu"); note = j.str("note"); thinking = j.obj("thinking").flatMap(Thinking.init)
     }
 }
 

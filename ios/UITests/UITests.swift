@@ -395,6 +395,10 @@ final class PhoneTests: Base {
         }
         see(label("Model: qwen4-35b"), "the loaded model", 60)
         open("Rate limiter"); see(label("Want me to add it"), "the chat"); snap("60 chat")
+        // How much it thinks: the next message asks the model for the level picked.
+        tap(el("model"), "model"); tap(app.buttons["Low"], "Low"); pause(1); XCTAssertTrue(app.buttons["Low"].isSelected, "low is picked"); snap("60b thinking")
+        label("Close menu").tap(); pause(); say("how hard do you think"); see(label("Asked for: low"), "the level reached the model", 30); idle(30)
+        tap(el("model"), "model"); tap(app.buttons["Extra high"], "Extra high"); pause(1); XCTAssertTrue(app.buttons["Extra high"].isSelected, "back to the usual one"); label("Close menu").tap(); pause()
         tap(el("model"), "model"); tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'nano'")).firstMatch, "nano"); see(label("Model switched to nano"), "switch line"); pause(1); snap("61 switched")
         say("And a short answer"); pause(1.5); snap("62 loading"); idle(60); pause(); snap("63 answered")
         // It's the model of every conversation now, until another one is picked.
