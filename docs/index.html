@@ -2443,7 +2443,7 @@ void main(){
     try {
       const j = await apiJson('/api/projects', { quiet: true });
       projects = j.projects;
-      $('npWhere').textContent = `Creates a folder in ${j.root} with starter project notes.`;
+      $('npWhere').textContent = `Creates a folder in ${shortPaths.home(j.root, j.root)} with starter project notes.`;
     } catch {
       projects = [];
     }
@@ -3710,6 +3710,111 @@ void main(){
     },
   } });
 
+  // Where a session's folder is on the PC isn't shown. A file in it goes by its path from there and can be
+  // opened, and the rest of the PC user's own folder is ~. `cwd` is the session's folder. (The same code is
+  // in the website, docs/index.html, and the app, Resources/web/render.js.)
+  const shortPaths = (() => {
+  const SEP = '(?:\\\\{1,2}|\\/)', REST = '[^\\s"\'<>|*?`)\\]]*';
+  const KIND = 'png|jpe?g|gif|webp|avif|bmp|ico|svg|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|log|json|jsonc|ya?ml|toml|ini|cfg|conf|xml|html?|css|s[ac]ss|less|m?js|cjs|jsx|m?ts|tsx|vue|svelte|py|ipynb|rb|php|java|kt|swift|cs|cpp|cc|hpp|[ch]|go|rs|lua|sql|sh|ps1|bat|cmd|zip|7z|tar|gz|mp[34]|wav|ogg|webm|mov|blend|stl|obj|glb|gltf|ttf|otf|woff2?|exe|dll|db|sqlite';
+  const FILE = new RegExp('\\.(?:' + KIND + ')(?:[:#]L?\\d+(?:[-:]L?\\d+)?)?$', 'i');
+  const NAMES = new RegExp('(?:[\\w@+-][\\w.@+-]*[\\\\/])*[\\w@+-][\\w.@+-]*\\.(?:' + KIND + ')(?![\\w.-])', 'gi');
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '(?: |%20)');
+  let made = null;
+  function forFolder(cwd) {
+    if (made && made.cwd === cwd) return made;
+    const parts = cwd.split(/[\\/]+/).filter(Boolean), win = /^[a-z]:$/i.test(parts[0] || '');
+    const drive = (d) => `(?:(?:file:\\/{2,3})?${d}:|\\/(?:mnt\\/)?${d}(?=\\/))`;
+    const root = win ? drive(parts.shift()[0]) + SEP : '(?:file:\\/\\/)?\\/';
+    const from = '(?<![\\w.])', end = '(?![\\w-]|\\.\\w)';
+    const at = /^(?:users|home)$/i.test(parts[0] || '') && parts.length > 1 ? 2 : 0; // the PC user's own folder
+    const folder = from + root + parts.map(esc).join(SEP), flags = win ? 'i' : '';
+    const home = at ? from + root + parts.slice(0, at).map(esc).join(SEP) + end : '(?!)';
+    return (made = {
+      cwd, name: parts[parts.length - 1] || cwd,
+      folder: new RegExp(`${folder}(?:(${SEP})(?=[^\\s"'<>|*?\`)\\]])|${SEP}(?=\\W|$)|${end})`, 'g' + flags),
+      home: new RegExp(home, 'g' + flags),
+      slug: at && win ? new RegExp(`\\b[a-z]--${parts.slice(0, at).map((x) => x.replace(/[^a-z0-9]/gi, '-')).join('-')}(?=-)`, 'gi') : /(?!)/g, // as some tools name their folders
+      any: new RegExp(`${folder}(?:${SEP}|${end})|${home}`, flags),
+      bare: new RegExp(`^(?:${folder}(?:${SEP}${REST}|${end})|${home}${REST})`, flags),
+    });
+  }
+  const api = {
+    // Only ~, for a command someone is asked to approve: that keeps saying exactly where.
+    home: (s, cwd) => (cwd && s ? String(s).replace(forFolder(cwd).home, '~') : s),
+    text(s, cwd) {
+      if (!cwd || !s) return s;
+      const p = forFolder(cwd);
+      return String(s).replace(p.folder, (_, more) => (more ? '' : p.name)).replace(p.home, '~').replace(p.slug, '~');
+    },
+    // A reply's Markdown, for Copy: code in a language stays as it is.
+    reply: (s, cwd) => (cwd ? String(s).split(/(^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\2[^\n]*$|(?![\s\S])))/m).filter((_, i) => i % 3 !== 2).map((x, i) => (i % 2 && !/^[ \t]*[`~]+[ \t]*(?:text|txt|plaintext)?[ \t]*\n/i.test(x) ? x : api.text(x, cwd))).join('') : s),
+    // The files that steps name, from what the steps were given: name (or its last part) -> path.
+    files(inputs, cwd) {
+      const out = new Map();
+      for (const s of inputs) for (const f of api.text(s, cwd).match(NAMES) || []) {
+        const path = f.replace(/^\.[\\/]/, ''), all = path.replace(/\\/g, '/').toLowerCase(), base = all.split('/').pop();
+        out.set(all, path);
+        if (!out.has(base)) out.set(base, path);
+      }
+      return out;
+    },
+    start(src, cwd) { const i = src.search(forFolder(cwd).any); return i < 0 ? undefined : i; },
+    // A path in running text: { raw, text, href (for a file) }.
+    bare(src, cwd) {
+      const m = forFolder(cwd).bare.exec(src);
+      if (!m) return null;
+      const raw = m[0].replace(/[.,;:!?]+$/, ''), text = api.text(raw, cwd);
+      return { raw, text, href: FILE.test(text) && !/^~/.test(text) ? text : '' };
+    },
+    // `code` that is a path, or the name of a file the steps had.
+    code(text, cwd, files) {
+      const s = text.trim(), p = forFolder(cwd), whole = new RegExp(`^(?:${p.any.source})`, p.any.flags).test(s), short = whole ? api.text(s, cwd) : s;
+      if (whole && FILE.test(short) && !/^~|[\n"|<>]|\s-/.test(short)) return { text: short, href: short };
+      const known = !whole && files && files.get(s.replace(/^\.[\\/]/, '').replace(/\\/g, '/').replace(/[:#]L?\d+(?:[-:]L?\d+)?$/, '').toLowerCase());
+      if (known) return { text: s, href: known };
+      return { text: api.text(text, cwd), href: '' };
+    },
+  };
+  return api;
+  })();
+  // The files the open session's steps had, for shortPaths.code. Gathered again when there's a new step.
+  let stepFiles = { chat: null, steps: 0, files: null };
+  function filesOfSteps() {
+    let steps = 0;
+    for (const m of messages) steps += m.blocks ? m.blocks.length : 0;
+    if (stepFiles.chat !== chat || stepFiles.steps !== steps) {
+      const inputs = [];
+      for (const m of messages) for (const b of m.blocks || []) if (b.type === 'tool') { const a = parseInput(b.input) || {}; for (const k of ['file_path', 'command', 'filename']) if (typeof a[k] === 'string') inputs.push(a[k]); }
+      stepFiles = { chat, steps, files: shortPaths.files(inputs, chat.cwd) };
+    }
+    return stepFiles.files;
+  }
+  const folderNow = () => (isCode() ? chat.cwd : '');
+  const shorter = (s) => shortPaths.text(s, folderNow());
+  let mdFolder = ''; // the folder of the session whose text is being formatted
+  const htmlOf = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  marked.use({ extensions: [{
+    name: 'pcPath', level: 'inline',
+    start: (src) => (mdFolder ? shortPaths.start(src, mdFolder) : undefined),
+    tokenizer(src) {
+      const p = mdFolder && shortPaths.bare(src, mdFolder);
+      if (!p) return;
+      const words = { type: 'text', raw: p.raw, text: htmlOf(p.text) };
+      return p.href && !this.lexer.state.inLink ? { type: 'link', raw: p.raw, href: p.href, title: null, text: p.text, tokens: [words] } : words;
+    },
+  }] });
+  // Paths in a reply: `code` that is a file of the session becomes a link to it, all others get short.
+  function tidyPaths(x) {
+    if (x.type === 'link' || x.type === 'image') x.href = shorter(x.href);
+    if (x.type === 'link') marked.walkTokens(x.tokens || [], (y) => { if (y.type === 'codespan') y.linked = true; });
+    if (x.type === 'code' && /^(?:|text|txt|plaintext)$/i.test(x.lang || '')) x.text = shorter(x.text);
+    if (x.type !== 'codespan' || x.tidy) return;
+    const p = shortPaths.code(x.text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'), mdFolder, filesOfSteps());
+    const text = htmlOf(p.text);
+    if (p.href && !x.linked) Object.assign(x, { type: 'link', href: p.href, title: null, text, tokens: [{ type: 'codespan', raw: x.raw, text, tidy: true }] });
+    else x.text = text;
+  }
+
   // Links to files on the PC: a full path, file:///…, or one from the project's folder. A browser can't
   // open those, so they become #file=… here, and the bridge sends the file when one is clicked.
   const isFileLink = (href) => !!href && !/^(?:#|\/\/|www\.|localhost\b|\d+\.\d+\.\d+\.\d+|(?!file:)[a-z][a-z\d+-]+:)/i.test(href);
@@ -3723,7 +3828,12 @@ void main(){
       const m = PATH_LINK.exec(src);
       if (!m || !/[\s\\]/.test(m[3])) return;
       const tok = { type: m[1] ? 'image' : 'link', raw: m[0], href: m[3].trim(), title: null, text: m[2] };
-      return m[1] ? tok : { ...tok, tokens: this.lexer.inlineTokens(m[2]) };
+      if (m[1]) return tok;
+      const was = this.lexer.state.inLink;
+      this.lexer.state.inLink = true; // no links in it
+      const tokens = this.lexer.inlineTokens(m[2]);
+      this.lexer.state.inLink = was;
+      return { ...tok, tokens };
     },
   }] });
   // `quiet`: the page wants it by itself, which doesn't wake a sleeping PC.
@@ -3864,10 +3974,10 @@ void main(){
           const cut = text.length > TEXT_SHOWN || file.size > bytes.length;
           if (cut) text = text.slice(0, TEXT_SHOWN);
           const ext = (/\.(\w+)$/.exec(file.name) || [, ''])[1].toLowerCase();
-          if (/^(md|markdown)$/.test(ext)) $('picText').innerHTML = md(text);
+          if (/^(md|markdown)$/.test(ext)) $('picText').innerHTML = md(text, '');
           else {
             const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((x) => x.length + 1)));
-            $('picText').innerHTML = md(`${fence}${ext || 'text'} file="${file.name.replace(/"/g, '')}"\n${text}\n${fence}`);
+            $('picText').innerHTML = md(`${fence}${ext || 'text'} file="${file.name.replace(/"/g, '')}"\n${text}\n${fence}`, '');
           }
           picShows('text', cut ? 'Only the beginning is shown. Save the file to get all of it.' : '');
           $('picText').scrollTop = 0;
@@ -3951,12 +4061,14 @@ void main(){
   // Markdown to safe HTML. Every code block gets a header with its language, its file if the reply
   // names one, and a Copy button; clicks are handled by one listener on the page (below), so the
   // buttons keep working while a reply streams and re-renders.
-  const md = (t) => {
+  const md = (t, folder = folderNow()) => {
     mathFound = [];
+    mdFolder = folder;
     const opts = { ...marked.defaults, gfm: true, breaks: true };
     const tokens = marked.lexer(t || '', opts);
     nameFiles(tokens);
     marked.walkTokens(tokens, (x) => {
+      if (mdFolder) tidyPaths(x);
       if (x.type === 'code') x.lang = (x.kind || '') + '\u0001' + (x.file || '');
       else if ((x.type === 'link' || x.type === 'image') && isFileLink(x.href)) x.href = '#file=' + encodeURIComponent(x.href.replace(/[\ud800-\udfff]/gu, ''));
     });
@@ -4167,7 +4279,7 @@ void main(){
         e = f.parts[i] = { text: div('part'), then: div('then') };
         f.box.append(e.text, e.then);
       }
-      if (e.key !== p.text) { e.key = p.text; e.text.textContent = p.text.trim(); }
+      if (e.key !== p.text) { e.key = p.text; e.text.textContent = shorter(p.text.trim()); }
       if (e.led !== p.then) { e.led = p.then; e.then.textContent = p.then ? '→ ' + p.then : ''; }
     });
     if (streaming) followBox(f.box);
@@ -4181,7 +4293,7 @@ void main(){
       const next = blocks.slice(i + 1).find((x) => x.type !== 'permission');
       out.push({
         text: b.text,
-        then: !next || next.type === 'thinking' ? '' : next.type === 'tool' ? toolLine(next.name, next.input).slice(0, 200) : 'wrote: ' + next.text.trim().slice(0, 300).replace(/\s+/g, ' ').slice(0, 120),
+        then: !next || next.type === 'thinking' ? '' : next.type === 'tool' ? toolLine(next.name, next.input).slice(0, 200) : 'wrote: ' + shorter(next.text.trim().slice(0, 300)).replace(/\s+/g, ' ').slice(0, 120),
       });
     });
     return out;
@@ -4563,7 +4675,7 @@ void main(){
   }
 
   // --------------------------------------------------------- try again --
-  const replyText = (m) => (m.blocks ? m.blocks.filter((b) => b.type === 'text').map((b) => b.text.trim()).filter(Boolean).join('\n\n') : splitThink(m.content || '').content.trim());
+  const replyText = (m) => (m.blocks ? shortPaths.reply(m.blocks.filter((b) => b.type === 'text').map((b) => b.text.trim()).filter(Boolean).join('\n\n'), folderNow()) : splitThink(m.content || '').content.trim());
   function lastReply(m) {
     let i = messages.length - 1;
     while (i >= 0 && messages[i].role !== 'user' && messages[i].role !== 'assistant') i--;
@@ -5553,7 +5665,7 @@ void main(){
       hn.className = 'host';
       hn.textContent = '· ' + ((h && h.name) || chat.hostName || chat.host);
       $('where').appendChild(hn);
-      $('where').title = chat.cwd;
+      $('where').title = shortPaths.home(chat.cwd, chat.cwd);
     }
     updateMdControls();
     updateAttach();
@@ -5581,7 +5693,7 @@ void main(){
     const terminal = chat.origin === 'terminal';
     const where = document.createElement('span');
     where.append(terminal ? 'Note on ' : 'Codepad on ', Object.assign(document.createElement('b'), { textContent: (h && h.name) || chat.hostName || chat.host }), ' in ');
-    where.appendChild(Object.assign(document.createElement('code'), { textContent: chat.cwd }));
+    where.appendChild(Object.assign(document.createElement('code'), { textContent: baseName(chat.cwd) }));
     bar.appendChild(where);
     if (terminal) bar.appendChild(Object.assign(document.createElement('span'), { textContent: '· running in a terminal there ·' }));
     bar.appendChild(modeSelect());
@@ -5791,7 +5903,8 @@ void main(){
       default: return what.replace(/_/g, ' ');
     }
   }
-  function toolLine(name, input) {
+  const toolLine = (name, input) => shorter(toolWords(name, input));
+  function toolWords(name, input) {
     const a = parseInput(input) || {};
     if (name.startsWith(BROWSER)) return 'Browser: ' + browserLine(name.slice(BROWSER.length), a);
     switch (name) {
@@ -5811,7 +5924,9 @@ void main(){
     }
   }
   // What an approval card shows: the command, or the file and the change.
-  function permDetail(name, input) {
+  // Exact, apart from ~ for the PC user's own folder.
+  const permDetail = (name, input) => shortPaths.home(permWords(name, input), folderNow());
+  function permWords(name, input) {
     const a = parseInput(input);
     if (!a) return String(input || '');
     if (name === 'Bash') return a.command + (a.description ? '\n\n# ' + a.description : '');
@@ -6022,7 +6137,8 @@ void main(){
         }
         it.sum.textContent = toolLine(b.name, b.input);
         it.sum.title = it.sum.textContent;
-        const res = b.result === undefined ? (b.later ? 'Loading…' : '(running…)') : b.result || '(no output)';
+        if (it.of !== b.result) { it.of = b.result; it.res = shorter(b.result); }
+        const res = b.result === undefined ? (b.later ? 'Loading…' : '(running…)') : it.res || '(no output)';
         if (it.pre.textContent !== res) it.pre.textContent = res;
         if (b.image && !it.img) {
           it.img = Object.assign(new Image(), { className: 'shot', src: b.image, alt: toolLine(b.name, b.input) });
@@ -6053,7 +6169,7 @@ void main(){
           const q = div('q');
           q.textContent = permQuestion(b.toolName);
           const pre = document.createElement('pre');
-          pre.textContent = permDetail(b.toolName, b.input) + (b.blockedPath ? '\n\n(outside the session folder: ' + b.blockedPath + ')' : '');
+          pre.textContent = permDetail(b.toolName, b.input) + (b.blockedPath ? '\n\n(outside the session folder: ' + shortPaths.home(b.blockedPath, folderNow()) + ')' : '');
           const row = div('row');
           const mk = (label, cls, fn) => { const x = document.createElement('button'); x.type = 'button'; x.textContent = label; if (cls) x.className = cls; x.onclick = fn; return x; };
           row.append(
@@ -6127,7 +6243,7 @@ void main(){
     for (const f of h ? h.folders : []) {
       const o = document.createElement('option');
       o.value = f;
-      o.textContent = h.roots.includes(f) ? f : baseName(f);
+      o.textContent = h.roots.includes(f) ? shortPaths.home(f, f) : baseName(f);
       sel.appendChild(o);
     }
     if (pick && h && !h.folders.includes(pick)) {
@@ -6273,7 +6389,7 @@ void main(){
       const j = await apiJson('/api/claude-md' + q(mdTargetProject()));
       mdLoaded = j.content;
       $('mdtext').value = j.content;
-      $('mdPath').textContent = j.path;
+      $('mdPath').textContent = shortPaths.home(j.path, j.path);
       $('mdNote').textContent = fromModel ? 'Updated by the model just now.' : j.exists ? '' : 'Not created yet. Save to create it.';
     } catch (e) {
       $('mdNote').textContent = 'Could not load: ' + e.message;
