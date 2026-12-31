@@ -22,6 +22,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { pipeline } = require('stream/promises');
 const dns = require('dns').promises;
 const net = require('net');
 
@@ -209,6 +210,60 @@ async function resolveInProject(dir, rel) {
   }
   if (real !== realBase && !real.startsWith(realBase + path.sep)) throw new Error('That path is outside the project.');
   return { real, base: realBase };
+}
+
+// A file that a reply links to, for the page to show or save. `asked` is the link as the reply has it:
+// a full path, file:///…, or one from the project's folder, maybe with a line number. Only files in the
+// conversation's own folder go out, and none that may hold secrets.
+const PICTURE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml' };
+const FILE_MAX = 200 * 1024 * 1024;
+async function sendFile(res, chat, user, asked) {
+  if (people.limited(user) && !chat.project) throw httpError(404, 'This conversation has no project folder to open files from.');
+  people.need(user, chat.project);
+  const dir = chat.project ? await getProjectDir(chat.project) : chat.kind === 'code' ? hosts.folderOf(chat) : null;
+  if (!dir) throw httpError(404, chat.kind === 'code' ? 'This session runs on another computer, so its files can\'t be opened here.' : 'This conversation has no project folder to open files from.');
+  const base = await fsp.realpath(dir).catch(() => { throw httpError(404, 'The project\'s folder is gone.'); });
+  const inside = (rel) => rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+  const plain = asked.trim().replace(/^file:\/*(?=[a-z]:)/i, '').replace(/^file:\/\//i, '').replace(/^\/(?=[a-z]:)/i, '');
+  const tries = [plain];
+  try { tries.push(decodeURIComponent(plain)); } catch { /* a % that is part of the name */ }
+  for (const t of [...tries]) tries.push(t.replace(/(?:[:#]L?\d+(?:[-:]L?\d+)?|[?#][^\\/]*)$/i, ''));
+  let real = '';
+  let outside = false;
+  for (const t of new Set(tries)) {
+    // A colon further on would be a hidden stream of a file, not a file.
+    if (!t || t.includes('\0') || (process.platform === 'win32' && t.replace(/^[a-z]:/i, '').includes(':'))) continue;
+    // Checked before looking, so nobody can ask what else is on this PC, and again for where a link leads.
+    const rel = [dir, base].map((d) => path.relative(d, path.resolve(d, t))).find(inside);
+    if (rel === undefined) { outside = true; continue; }
+    const r = await fsp.realpath(path.join(base, rel)).catch(() => '');
+    if (!r) continue;
+    if (!inside(path.relative(base, r))) { outside = true; continue; }
+    real = r;
+    break;
+  }
+  if (!real) throw outside ? httpError(403, 'That file is outside this conversation\'s project folder, so it can\'t be opened here.') : httpError(404, 'That file isn\'t in the project\'s folder. It may have been moved, renamed or deleted.');
+  const name = path.basename(real);
+  if (SECRET_FILE_RE.test(name)) throw httpError(403, 'That file may contain secrets, so it can\'t be opened here.');
+  const file = await fsp.open(real, 'r').catch((e) => { throw e.code === 'EISDIR' ? httpError(400, 'That\'s a folder, not a file.') : httpError(409, 'That file can\'t be opened right now. Another program may be using it.'); });
+  try {
+    const st = await file.stat();
+    if (st.isDirectory()) throw httpError(400, 'That\'s a folder, not a file.');
+    if (st.size > FILE_MAX) throw httpError(413, `That file is too large to open here (${fmtSize(st.size)}).`);
+    res.writeHead(200, {
+      'Content-Type': PICTURE_TYPES[path.extname(name).slice(1).toLowerCase()] || 'application/octet-stream',
+      'Content-Length': st.size,
+      'Content-Disposition': 'attachment',
+      'X-Content-Type-Options': 'nosniff',
+      'X-File-Name': encodeURIComponent(name),
+      'Cache-Control': 'no-store',
+    });
+    if (!st.size) return void res.end();
+    // Up to the size announced, also if the file grows meanwhile.
+    await pipeline(file.createReadStream({ autoClose: false, start: 0, end: st.size - 1 }), res).catch(() => res.destroy());
+  } finally {
+    await file.close().catch(() => {});
+  }
 }
 
 function fmtSize(n) {
@@ -2205,6 +2260,7 @@ function applyCors(req, res) {
   }
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, POST, PATCH, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Expose-Headers', 'X-File-Name');
   res.setHeader('Access-Control-Max-Age', '600');
 }
 
@@ -2296,6 +2352,7 @@ const chats = require('./chats')({
   modelFor,
   contextOf: knownContext,
   people,
+  sendFile,
 });
 // Computers that run Claude Code sessions for the website (bridge/hosts.js, host/claude-remote.mjs).
 // A folder directly inside projectsRoot is that project (Claude Code sessions in it belong to it).
@@ -2332,7 +2389,7 @@ const sleep = require('./sleep')(cfg, log, {
 });
 // What counts as someone using it: anything they do, and opening the page ("here") or a chat. Not
 // what an open page or a Codepad host asks by itself.
-const isUse = (req, url) => (req.method !== 'GET' ? !/^\/api\/(hosts\/|chats\/[a-z0-9]+\/read$)/.test(url.pathname) : url.searchParams.has('here') || /^\/api\/chats\/[a-z0-9]+$/.test(url.pathname));
+const isUse = (req, url) => (req.method !== 'GET' ? !/^\/api\/(hosts\/|chats\/[a-z0-9]+\/read$)/.test(url.pathname) : url.searchParams.has('here') || /^\/api\/chats\/[a-z0-9]+(\/file)?$/.test(url.pathname));
 
 const server = http.createServer(async (req, res) => {
   applyCors(req, res);

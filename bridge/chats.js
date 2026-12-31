@@ -1039,7 +1039,7 @@ module.exports = function createChats(d) {
       json(res, 200, msg.blocks ? { ...msg, blocks: await Promise.all(msg.blocks.map(pic)) } : msg);
       return true;
     }
-    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|queue|retry|stop|compact|stream|permission|mode|model|rewind|aside|read))?$/.exec(p);
+    const m = /^\/api\/chats\/([a-z0-9]+)(?:\/(messages|queue|retry|stop|compact|stream|permission|mode|model|rewind|aside|read|file))?$/.exec(p);
     if (!m) return false;
     const chat = getChat(m[1], req.user);
     const action = `${req.method} ${m[2] || ''}`;
@@ -1111,6 +1111,10 @@ module.exports = function createChats(d) {
         json(res, 200, { read: marks.at(chat.id) });
         return true;
       }
+      case 'GET file':
+        // A file a reply links to ({ path } as the reply has it).
+        await d.sendFile(res, chat, req.user, url.searchParams.get('path') || '');
+        return true;
       case 'GET stream':
         watch(req, res, chat, Number(url.searchParams.get('since')));
         return true;
