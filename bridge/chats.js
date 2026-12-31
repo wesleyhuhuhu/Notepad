@@ -144,6 +144,15 @@ module.exports = function createChats(d) {
     d.people.need(who, chat.project);
     return { project: chat.project || null, ...(d.people.limited(who) ? { who } : {}) };
   };
+  // How much a model should think in a chat: what its owner picked (bridge/thinking.js). It stays the same
+  // until the reply or task is done, or the model would read everything again halfway.
+  const levels = new WeakMap(); // run -> { model: level }
+  function levelIn(chat) {
+    const run = chat.run || {};
+    if (!levels.has(run)) levels.set(run, {});
+    const seen = levels.get(run);
+    return (model) => (model in seen ? seen[model] : (seen[model] = d.thinking.level(ownerOf(chat), model)));
+  }
   const inView = (view, c) => view === 'all' || ownerOf(c) === view;
 
   // -------------------------------------------------- opening a long chat --
@@ -448,6 +457,7 @@ module.exports = function createChats(d) {
           model: opts.model,
           allowEdits: opts.allowEdits,
           system: opts.system,
+          level: levelIn(chat),
         },
         send,
         signal
@@ -958,7 +968,7 @@ module.exports = function createChats(d) {
   async function chatAside(chat, m, opts, text, signal) {
     // Everything before the question, with what the reply in progress has written so far.
     const { summary, live } = sendable(chat.messages.slice(0, chat.messages.indexOf(m)));
-    return d.asideCore({ ...opts, messages: await payloadOf(chat, summary, live), ...reach(chat), question: m.question }, text, signal);
+    return d.asideCore({ ...opts, messages: await payloadOf(chat, summary, live), ...reach(chat), question: m.question, level: levelIn(chat) }, text, signal);
   }
 
   async function deleteChat(chat) {
@@ -1124,7 +1134,7 @@ module.exports = function createChats(d) {
   }
 
   return {
-    init, handle, chats, emit, listChanged, broadcastList, summaryOf, newId, saveNow, saveSoon, setRun, endRun, titleFrom, ownerOf, OWNER,
+    init, handle, chats, emit, listChanged, broadcastList, levelOf: (id) => (chats.has(id) ? levelIn(chats.get(id)) : undefined), summaryOf, newId, saveNow, saveSoon, setRun, endRun, titleFrom, ownerOf, OWNER,
     setCode: (c) => { code = c; },
     // The attachments of a session's latest message, in full, for "Try again".
     async keepSent(chat, id, list) {

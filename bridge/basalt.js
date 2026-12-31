@@ -270,15 +270,21 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     }
   }
 
-  // Which models take images (each has its own "vision" setting in Basalt's config).
+  // Which models take images (each has its own "vision" setting in Basalt's config), and how much they
+  // can think. A server knows only the models in its own config.
   const vision = {};
-  async function learnVision() {
-    if (!several || ids.every((id) => id in vision)) return;
+  const told = new Set(); // whose levels are known
+  async function learnModels() {
+    if (ids.every((id) => told.has(id) && (!several || id in vision))) return;
     try {
       const r = await fetch(url + '/v1/models', { signal: AbortSignal.timeout(2000) });
       for (const m of (await r.json()).data || []) {
         const inputs = m.architecture && m.architecture.input_modalities;
         if (ids.includes(m.id) && Array.isArray(inputs)) vision[m.id] = inputs.includes('image');
+        if (baseOf[m.id] && m.reasoning && !told.has(baseOf[m.id])) {
+          told.add(baseOf[m.id]);
+          api.onLevels(baseOf[m.id], m.reasoning);
+        }
       }
     } catch {}
   }
@@ -643,7 +649,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     },
     async models() {
       const h = await probe();
-      if (h) await learnVision();
+      if (h) await learnModels();
       return ids.map((id) => {
         const on = loaded(h, id);
         const low = on && aliasIn(h) !== id;
@@ -718,6 +724,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       if (ids.includes(id)) aim(id);
     },
     onUse() {}, // set by the bridge: another model is in use (id)
+    onLevels() {}, // set by the bridge: how much a model can think (id, what its server says)
     onSwap() {}, // set by the bridge: a swap nobody asked for began (id, promise)
     // At bridge start: load the model that was in use (or adopt one already running).
     start(isDefault, defaultId = c.id) {
