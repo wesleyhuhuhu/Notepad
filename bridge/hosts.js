@@ -582,7 +582,7 @@ module.exports = function createHosts(d) {
           b.ok = !!ev.ok;
           b.result = ev.result;
           if (typeof ev.image === 'string' && chats.keepShot(chat, b, ev.image)) out.image = ev.image;
-          if (checklist.follow(chat, turn, b)) chats.emit(chat, { type: 'checklist', id: turn.id, items: turn.checklist });
+          for (const m of checklist.follow(chat, turn, b)) chats.emit(chat, { type: 'checklist', id: m.id, items: m.checklist });
         }
         Object.assign(out, { toolId: ev.toolId, ok: !!ev.ok, result: ev.result });
         break;

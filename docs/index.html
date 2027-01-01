@@ -4552,12 +4552,41 @@ void main(){
 
   const elOf = new WeakMap(); // message object -> its element
   const num = (n) => Math.round(n || 0).toLocaleString();
-  // Live status while the model works, reading the prompt, thinking, writing.
-  function genText(g) {
+  // What the model is reading: what came in since it last wrote, mostly the result of a step. It still has
+  // the rest of the conversation in memory. When it takes long it may be reading all of that again.
+  function readingWhat(m) {
+    const g = m.gen;
+    if (g.waited >= 20) return `Reading the conversation${g.prompt ? ` (~${kTok(g.prompt)} tokens)` : ''}`;
+    const last = m.blocks ? m.blocks.findLast((b) => b.type !== 'permission') : (m.tools || []).at(-1);
+    if (!last) return 'Reading your message';
+    if (m.blocks && last.type !== 'tool') return 'Reading the conversation';
+    const denied = m.blocks && m.blocks.some((b) => b.type === 'permission' && b.requestId === last.id && b.state === 'denied');
+    if (denied || last.name === 'AskUserQuestion' || last.name === 'ExitPlanMode') return 'Reading your answer';
+    if (last.ok === false) return 'Reading the error message';
+    const a = parseInput(last.input || last.args) || {};
+    const file = String(a.file_path || a.path || '').split(/[\\/]/).pop().slice(0, 60);
+    if (last.name.startsWith(BROWSER)) return 'Reading the page in the browser';
+    switch (last.name) {
+      case 'Bash': return "Reading the command's output";
+      case 'Read': case 'read_project_file': case 'mcp__files__read_document': return 'Reading ' + (file || 'the file');
+      case 'Edit': return 'Reading the result of editing ' + (file || 'the file');
+      case 'Write': return 'Reading the result of writing ' + (file || 'the file');
+      case 'Grep': case 'Glob': case 'WebSearch': case 'web_search': case 'search_project': return 'Reading the search results';
+      case 'WebFetch': case 'web_fetch': return 'Reading the web page';
+      case 'list_project_files': return 'Reading the list of files';
+      case 'mcp__web__find_pictures': return 'Looking at the pictures';
+      case 'TaskCreate': case 'TaskUpdate': case 'TaskList': case 'TaskGet': return 'Reading the checklist';
+      case 'read_claude_md': case 'append_to_claude_md': case 'replace_in_claude_md': case 'write_claude_md': return 'Reading the notes';
+      default: return 'Reading the result of the last step';
+    }
+  }
+  // Live status while the model works: reading, thinking, writing.
+  function genText(m) {
+    const g = m.gen;
     if (!g) return '';
     if (g.phase === 'reading' && g.loading) return `Loading the model · ${Math.round(g.waited || 0)} s`;
     if (g.phase === 'reading' && g.ahead) return `Waiting for another reply to finish · ${Math.round(g.waited || 0)} s`;
-    if (g.phase === 'reading') return `Reading the prompt${g.prompt ? ` (~${kTok(g.prompt)} tokens)` : ''} · ${Math.round(g.waited || 0)} s`;
+    if (g.phase === 'reading') return `${readingWhat(m)} · ${Math.round(g.waited || 0)} s`;
     const rate = g.tps ? ` · ${g.tps.toFixed(1)} tok/s` : '';
     if (g.phase === 'done') return '';
     if (g.phase === 'thinking') return `Thinking · ${num(g.tokens)} tokens${rate}`;
@@ -5030,16 +5059,16 @@ void main(){
       else if (m && m.blocks) {
         const tool = [...m.blocks].reverse().find((b) => b.type === 'tool' && b.ok === undefined);
         const card = m.blocks.find((b) => b.type === 'permission' && b.state === 'pending');
-        text = m.notice || (card ? `Waiting for your ${card.toolName === 'AskUserQuestion' ? 'answer' : 'approval'}…` : genText(m.gen) || (tool ? `Running ${tool.name}…` : 'Working…'));
+        text = m.notice || (card ? `Waiting for your ${card.toolName === 'AskUserQuestion' ? 'answer' : 'approval'}…` : genText(m) || (tool ? `Running ${tool.name}…` : 'Working…'));
       } else if (m) {
         const tool = [...(m.tools || [])].reverse().find((t) => t.ok === undefined);
-        text = m.notice || genText(m.gen) || (tool ? `Running ${tool.name}…` : chat.run.state === 'queued' ? 'Waiting for the model…' : m.gen ? 'Working…' : 'Starting…');
+        text = m.notice || genText(m) || (tool ? `Running ${tool.name}…` : chat.run.state === 'queued' ? 'Waiting for the model…' : m.gen ? 'Working…' : 'Starting…');
       }
     }
     bar.hidden = !text;
     const waiting = /^Waiting for your/.test(text);
     document.body.classList.toggle('working', !!text);
-    document.body.dataset.phase = !text ? '' : waiting ? 'wait' : /^Reading|^Starting|^Waiting/.test(text) ? 'read' : /^Writing/.test(text) ? 'write' : 'think';
+    document.body.dataset.phase = !text ? '' : waiting ? 'wait' : /^Reading|^Looking|^Starting|^Waiting/.test(text) ? 'read' : /^Writing/.test(text) ? 'write' : 'think';
     if (!text || bar.textContent === text) return; // while it closes it keeps its last words
     if (!bar.firstElementChild) {
       const o = orb(26);

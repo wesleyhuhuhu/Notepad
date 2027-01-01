@@ -485,7 +485,7 @@ async function startSession(chatId, cmd) {
 
   // `requested` is the model the website picked ('' = the bridge's default); a different one
   // means a restart (Claude Code fixes the model and context size when it starts).
-  const s = { chatId, cwd, ctx, model, requested: cmd.model || '', inbox: [], wake: null, perms: new Map(), q: null, closed: false, deltas: new Set(), seen: new Set(), turnAt: 0, commandFailed: false, mode: siteMode(cmd.permissionMode), allow: allowSet(cmd.alwaysAllow) };
+  const s = { chatId, cwd, ctx, model, requested: cmd.model || '', inbox: [], wake: null, perms: new Map(), q: null, closed: false, deltas: new Set(), seen: new Set(), turnAt: 0, listed: new Map(), commandFailed: false, mode: siteMode(cmd.permissionMode), allow: allowSet(cmd.alwaysAllow) };
   s.limit = cmd.limit ? cmd.limit.place : '';
   const limited = cmd.limit ? await limitedTo(cmd.limit, cwd, env) : null;
   async function* input() {
@@ -497,6 +497,7 @@ async function startSession(chatId, cmd) {
   }
   s.push = (content, uuid) => {
     s.turnAt = Date.now();
+    s.listed.clear();
     s.commandFailed = false;
     s.busy = true;
     s.inbox.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, ...(uuid ? { uuid } : {}) });
@@ -520,6 +521,23 @@ async function startSession(chatId, cmd) {
   hooks.PreToolUse = [...(hooks.PreToolUse || []), { matcher: 'WebFetch|Bash|mcp__browser__browser_navigate|mcp__browser__browser_tabs', hooks: [async (h) => {
     const why = redditPage(h.tool_name, h.tool_input);
     return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } } : {};
+  }] }];
+
+  // A reply that ends with steps open on its checklist (s.listed: the ones it added or changed) is asked
+  // about them, once: models finish the work and forget to tick it off, or stop a step early.
+  hooks.PostToolUse = [...(hooks.PostToolUse || []), { matcher: 'TaskCreate|TaskUpdate', hooks: [async (h) => {
+    const a = h.tool_input || {}, made = h.tool_response?.task;
+    if (made) s.listed.set(String(made.id), { text: made.subject, open: true });
+    else if (a.taskId && h.tool_response?.success !== false) {
+      const t = s.listed.get(String(a.taskId)) || { open: true };
+      s.listed.set(String(a.taskId), { text: a.subject || t.text, open: a.status ? a.status !== 'completed' && a.status !== 'deleted' : t.open });
+    }
+    return {};
+  }] }];
+  hooks.Stop = [...(hooks.Stop || []), { hooks: [async (h) => {
+    const open = [...s.listed].filter(([, t]) => t.open);
+    if (h.stop_hook_active || !open.length || s.mode === 'plan' || s.tasks) return {}; // s.tasks: it goes on when those are done
+    return { decision: 'block', reason: `Your checklist still has open steps: ${open.map(([n, t]) => `#${n}${t.text ? ` (${t.text})` : ''}`).join(', ')}. Mark each one that is done as completed with TaskUpdate. If one isn't done and you can do it now, do it. If it has to wait, for example for the user's answer, leave it open. Then end with one short sentence about what is left, if anything; don't repeat your answer.` };
   }] }];
 
   s.q = query({

@@ -12,6 +12,7 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const documents = require('./documents');
+const checklist = require('./checklist');
 
 module.exports = function createChats(d) {
   const { cfg, log, friendlyError, httpError, readJson, json, openEventStream } = d;
@@ -103,6 +104,7 @@ module.exports = function createChats(d) {
             changed = true;
           }
         for (const q of chat.queued || []) if (q.now) { delete q.now; changed = true; } // they wait for you now
+        if (checklist.catchUp(chat)) changed = true;
         if (changed && !chat.run) await saveNow(chat);
         if (chat.run) {
           // The bridge stopped while this chat was replying or compacting.
