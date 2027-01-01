@@ -244,6 +244,16 @@ final class PhoneTests: Base {
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "todo").count, 3, "three steps"); XCTAssertFalse(words("Checklist: update").exists, "changes to it aren't listed one by one")
         idle(60); see(words("3 of 3 done"), "all done"); pause(1); XCTAssertFalse(el("todo").exists, "it folds when everything is done"); snap("101 all done")
         tap(el("checklist"), "the folded checklist"); see(el("todo"), "its steps"); pause(); snap("102 open again")
+        say("Leave a step open"); see(words("It still has to be checked"), "the reply", 60); idle(60); see(words("1 of 2 done"), "a step left open"); snap("102b left open")
+        say("Finish the step"); see(words("It is checked"), "the next reply", 60); idle(60); see(words("2 of 2 done"), "the earlier card follows"); XCTAssertFalse(words("1 of 2 done").exists, "nothing says it's open"); snap("102c the earlier card follows")
+    }
+    // The status line says what the model is reading.
+    func testPReading() {
+        start()
+        open("Cards")
+        say("Tell me what you read")
+        for t in ["Reading your message", "Reading server.js", "Reading the command's output", "Looking at the pictures", "Reading the error message", "Reading the conversation"] { see(label(t), t, 40); if t.hasPrefix("Looking") { snap("140 looking at pictures") } }
+        idle(60); see(label("Look at pictures of \"red panda\""), "the picture step in plain words"); snap("141 what it read")
     }
     // Trying a page in the browser: asked once, steps in plain words, and the screenshot; and a file in a chat.
     func testKBrowser() {

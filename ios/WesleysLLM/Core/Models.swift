@@ -138,9 +138,11 @@ struct Stats: Equatable {
 
 struct Gen: Equatable {
     var phase = "", prompt = 0.0, waited = 0.0, tps = 0.0, tokens = 0.0, thinking = 0.0, quiet = 0.0
+    var ahead = false, loading = false // it waits for another reply, or for the model to load
     init(_ j: J) {
         phase = j.str("phase") ?? ""; prompt = j.dbl("prompt") ?? 0; waited = j.dbl("waited") ?? 0; tps = j.dbl("tps") ?? 0
         tokens = j.dbl("tokens") ?? 0; thinking = j.dbl("thinking") ?? 0; quiet = j.dbl("quiet") ?? 0
+        ahead = (j.int("ahead") ?? 0) > 0; loading = j.flag("loading") ?? false
     }
 }
 
@@ -331,6 +333,7 @@ struct Question: Identifiable {
         case "Glob", "Grep": return name + " " + (a.str("pattern") ?? "") + (a.str("path").map { " in " + $0 } ?? "")
         case "WebFetch": return "WebFetch " + (a.str("url") ?? "")
         case "WebSearch": return "WebSearch \"" + (a.str("query") ?? "") + "\""
+        case "mcp__web__find_pictures": return "Look at pictures of \"" + (a.str("query") ?? "") + "\""
         case "TaskStop": return "Stop a command running in the background"
         case "TaskCreate": return "Checklist: add " + (a.str("subject") ?? "a step")
         case "TaskUpdate": return "Checklist: update a step"
@@ -349,6 +352,7 @@ struct Question: Identifiable {
         case "Write", "Edit", "NotebookEdit": return "pencil"
         case "Glob", "Grep": return "magnifyingglass"
         case "WebFetch", "WebSearch": return "globe"
+        case "mcp__web__find_pictures": return "photo"
         default: return "ellipsis"
         }
     }
@@ -551,11 +555,42 @@ func kTok(_ n: Double) -> String {
 }
 func num(_ n: Double) -> String { Int(n.rounded()).formatted() }
 
-func genText(_ g: Gen?) -> String {
-    guard let g else { return "" }
+// What the model is reading: what came in since it last wrote, mostly the result of a step. It still has
+// the rest of the conversation in memory. When it takes long it may be reading all of that again.
+@MainActor func readingWhat(_ m: Message, _ g: Gen) -> String {
+    if g.waited >= 20 { return "Reading the conversation" + (g.prompt > 0 ? " (~\(kTok(g.prompt)) tokens)" : "") }
+    let name: String, ok: Bool?, path: String
+    if let blocks = m.blocks {
+        guard let b = blocks.last(where: { $0.kind != .permission }) else { return "Reading your message" }
+        guard b.kind == .tool else { return "Reading the conversation" }
+        if b.name == "AskUserQuestion" || b.name == "ExitPlanMode" || blocks.contains(where: { $0.kind == .permission && $0.requestId == b.toolId && $0.state == "denied" }) { return "Reading your answer" }
+        if b.inBrowser, b.ok != false { return "Reading the page in the browser" }
+        name = b.name; ok = b.ok; path = b.input?.str("file_path") ?? b.input?.str("path") ?? ""
+    } else {
+        guard let t = m.tools.last else { return "Reading your message" }
+        name = t.name; ok = t.ok; path = t.path
+    }
+    if ok == false { return "Reading the error message" }
+    let last = String((path.split { $0 == "/" || $0 == "\\" }.last ?? "").prefix(60)), file = last.isEmpty ? "the file" : last
+    switch name {
+    case "Bash": return "Reading the command's output"
+    case "Read", "read_project_file", "mcp__files__read_document": return "Reading " + file
+    case "Edit": return "Reading the result of editing " + file
+    case "Write": return "Reading the result of writing " + file
+    case "Grep", "Glob", "WebSearch", "web_search", "search_project": return "Reading the search results"
+    case "WebFetch", "web_fetch": return "Reading the web page"
+    case "list_project_files": return "Reading the list of files"
+    case "mcp__web__find_pictures": return "Looking at the pictures"
+    case "TaskCreate", "TaskUpdate", "TaskList", "TaskGet": return "Reading the checklist"
+    case "read_claude_md", "append_to_claude_md", "replace_in_claude_md", "write_claude_md": return "Reading the notes"
+    default: return "Reading the result of the last step"
+    }
+}
+@MainActor func genText(_ m: Message) -> String {
+    guard let g = m.gen else { return "" }
     let rate = g.tps > 0 ? String(format: " · %.1f tok/s", g.tps) : ""
     switch g.phase {
-    case "reading": return "Reading the prompt" + (g.prompt > 0 ? " (~\(kTok(g.prompt)) tokens)" : "") + " · \(Int(g.waited.rounded())) s"
+    case "reading": return (g.loading ? "Loading the model" : g.ahead ? "Waiting for another reply to finish" : readingWhat(m, g)) + " · \(Int(g.waited.rounded())) s"
     case "done": return ""
     case "thinking": return "Thinking · \(num(g.tokens)) tokens" + rate
     case "quiet": return "Working · \(num(g.tokens)) tokens\(rate) · nothing new for \(Int(g.quiet.rounded())) s"

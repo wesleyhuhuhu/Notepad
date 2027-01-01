@@ -180,6 +180,27 @@ async function job(c) {
     await seen(22500);
     return end();
   }
+  // What the status line says while the model reads, step by step.
+  if (/what you read/.test(c.content)) {
+    const reads = async (more = {}) => { for (let i = 1; i <= 4 && !off(); i++) { await send(id, { type: 'gen', phase: 'reading', waited: i, ...more }); await sleep(700); } };
+    await reads();
+    await tool('r1', 'Read', { file_path: path.join(c.cwd, 'server.js') }, 'const a = 1;'); await reads();
+    await tool('r2', 'Bash', { command: 'npm test' }, 'ok'); await reads();
+    await tool('r3', 'mcp__web__find_pictures', { query: 'red panda' }, '4 pictures'); await reads();
+    await tool('r4', 'Read', { file_path: 'gone.js' }, 'File does not exist.', false); await reads();
+    await reads({ waited: 25 });
+    await say('That was all of it.');
+    return end();
+  }
+  // A step left open in one reply and finished in the next: the first card follows.
+  if (/leave a step open/i.test(c.content)) {
+    await tool('o1', 'TaskCreate', { subject: 'Draw it', description: 'd' }, 'Task #11 created successfully: Draw it');
+    await tool('o2', 'TaskCreate', { subject: 'Check it', description: 'd' }, 'Task #12 created successfully: Check it');
+    await tool('o3', 'TaskUpdate', { taskId: '11', status: 'completed' }, 'Updated task #11 status');
+    await say('It still has to be checked.');
+    return end();
+  }
+  if (/finish the step/i.test(c.content)) { await tool('o4', 'TaskUpdate', { taskId: '12', status: 'completed' }, 'Updated task #12 status'); await say('It is checked.'); return end(); }
   if (/checklist/.test(c.content)) {
     const names = ['Read the code', 'Write the fix', 'Run the tests'], step = (n, status) => tool(`u${n}${status}`, 'TaskUpdate', { taskId: String(n), status }, `Updated task #${n} status`);
     for (const [i, subject] of names.entries()) await tool('c' + i, 'TaskCreate', { subject, description: subject, activeForm: ['Reading the code', 'Writing the fix', 'Running the tests'][i] }, `Task #${i + 1} created successfully: ${subject}`);

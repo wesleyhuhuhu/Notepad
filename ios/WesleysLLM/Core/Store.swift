@@ -197,12 +197,12 @@ enum Phase: String { case idle, read, think, write, wait }
         if !m.notice.isEmpty { return m.notice }
         if let blocks = m.blocks {
             if let b = blocks.first(where: { $0.kind == .permission && $0.state == "pending" }) { return "Waiting for your \(b.name == "AskUserQuestion" ? "answer" : "approval")…" }
-            let g = genText(m.gen)
+            let g = genText(m)
             if !g.isEmpty { return g }
             if let t = blocks.last(where: { $0.kind == .tool && $0.ok == nil }) { return "Running \(t.name)…" }
             return "Working…"
         }
-        let g = genText(m.gen)
+        let g = genText(m)
         if !g.isEmpty { return g }
         if let t = m.tools.last(where: { $0.ok == nil }) { return "Running \(t.name)…" }
         return chat.runState == "queued" ? "Waiting for the model…" : m.gen != nil ? "Working…" : "Starting…"
@@ -211,7 +211,7 @@ enum Phase: String { case idle, read, think, write, wait }
         let t = liveText
         if t.isEmpty { return .idle }
         if t.hasPrefix("Waiting for your") { return .wait }
-        if t.hasPrefix("Reading") || t.hasPrefix("Starting") || t.hasPrefix("Waiting") { return .read }
+        if ["Reading", "Looking", "Loading", "Starting", "Waiting"].contains(where: { t.hasPrefix($0) }) { return .read }
         return t.hasPrefix("Writing") ? .write : .think
     }
 
