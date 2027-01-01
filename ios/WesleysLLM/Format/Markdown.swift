@@ -127,12 +127,15 @@ actor Formatter {
     private(set) var tick = 0 // goes up when formulas were drawn
     @ObservationIgnored private var want: (text: String, live: Bool)?
     @ObservationIgnored private var shown: String?
+    @ObservationIgnored private var at = Place() // the session and steps its links are for
     @ObservationIgnored private var busy = false
     @ObservationIgnored private let ours: Bool // from the open session, whose folder's paths are shortened
     init(ours: Bool = true) { self.ours = ours }
 
-    func show(_ text: String, live: Bool) {
-        guard text != shown || want != nil else { return }
+    // ended: it was live until now. Files that steps named meanwhile become links in it.
+    func show(_ text: String, live: Bool, ended: Bool = false) {
+        let now = ours ? Paths.place : Place()
+        guard text != shown || want != nil || (ended ? now != at : now.folder != at.folder) else { return }
         want = (text, live)
         guard !busy else { return }
         busy = true
@@ -151,21 +154,23 @@ actor Formatter {
         }
     }
     // For a chat being opened: formatted before it's on screen, so nothing jumps.
-    func ready(_ text: String, until: ContinuousClock.Instant) async {
-        guard shown != text, !busy else { return }
-        await format(text, live: false, until: until)
+    // That chat isn't the store's yet, so what its links are for is given.
+    func ready(_ text: String, in place: Place, until: ContinuousClock.Instant) async {
+        guard shown != text || at != place, !busy else { return }
+        await format(text, live: false, in: place, until: until)
     }
     // How long text waits for its formulas, so they are there from the start and nothing moves. The
     // hidden page that draws them can be slow to start; then they come in once they are drawn.
     nonisolated static var patience: ContinuousClock.Instant { ContinuousClock.now.advanced(by: .milliseconds(700)) }
-    private func format(_ text: String, live: Bool, until: ContinuousClock.Instant = BodyModel.patience) async {
-        let d = await Formatter.shared.doc(text, in: ours ? Paths.place : Place(), keep: !live)
+    private func format(_ text: String, live: Bool, in given: Place? = nil, until: ContinuousClock.Instant = BodyModel.patience) async {
+        let place = given ?? (ours ? Paths.place : Place())
+        let d = await Formatter.shared.doc(text, in: place, keep: !live)
         let missing = Array(Set(d.flatMap(\.formulas))).filter { MathStore.shared.drawn[$0] == nil }
         if !missing.isEmpty {
             Task { await draw(missing) }
             while !live, !Task.isCancelled, ContinuousClock.now < until, missing.contains(where: { MathStore.shared.drawn[$0] == nil }) { try? await Task.sleep(for: .milliseconds(15)) }
         }
-        shown = text
+        shown = text; at = place
         if blocks != d { blocks = d }
     }
     // Formulas the hidden page didn't get ready in time are asked for again, a little later each time.

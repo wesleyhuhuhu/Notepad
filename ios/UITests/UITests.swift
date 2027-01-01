@@ -361,6 +361,15 @@ final class PhoneTests: Base {
         link("drawing.svg"); see(el("pictureLarge"), "the drawing"); tap(el("pictureClose"), "Close"); pause(1)
         let full = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'llm-standin' AND NOT (label CONTAINS 'open(r')"))
         XCTAssertEqual(full.count, 0, full.firstMatch.exists ? full.firstMatch.label : "")
+        // The same when it's opened again, coming from no session and from one in another folder.
+        let list = ask("/api/chats")["chats"] as? [[String: Any]] ?? [], mine = list.filter { $0["kind"] as? String == "code" }.max { ($0["updatedAt"] as? Double ?? 0) < ($1["updatedAt"] as? Double ?? 0) }
+        guard let title = mine?["title"] as? String else { return XCTFail("the session isn't in the list") }
+        func opened(_ from: String) {
+            open(title); see(app.links["drawing.svg"].firstMatch, "the file's link, opened from \(from)"); pause(1); snap("142 opened from \(from)")
+            XCTAssertEqual(full.count, 0, "from \(from): " + (full.firstMatch.exists ? full.firstMatch.label : ""))
+        }
+        app.terminate(); start(); opened("nothing")
+        open("Elsewhere"); see(words("Nothing to change here"), "the other session"); opened("another folder")
     }
     func test4Sheets() {
         start()

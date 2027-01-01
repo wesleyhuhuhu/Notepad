@@ -19,7 +19,7 @@ struct MarkdownBody: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: text, initial: true) { _, t in model.show(t, live: live) }
-        .onChange(of: live) { _, l in if !l { model.show(text, live: false) } }
+        .onChange(of: live) { _, l in if !l { model.show(text, live: false, ended: true) } }
     }
 }
 

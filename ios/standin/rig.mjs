@@ -303,6 +303,7 @@ await chat("Alex's trip", {}, { ...H, Authorization: 'Bearer test-login-for-alex
 await chat('With a file', {}, H, 'short');
 await api(`/api/chats/${(await api('/api/chats')).chats.find((x) => x.title === 'With a file').id}/messages`, { content: 'What is in this?', attachments: [{ kind: 'file', name: 'notes.txt', data: Buffer.from('The code word is marigold.').toString('base64') }] });
 await chat('Cards', { kind: 'code', host: 'testpc', cwd: path.join(root, 'demo'), permissionMode: 'default' }, H, 'A short one');
+await chat('Elsewhere', { kind: 'code', host: 'testpc', cwd: path.join(root, 'Weather App'), permissionMode: 'default' }, H, 'A short one');
 await chat('Many steps', { kind: 'code', host: 'testpc', cwd: path.join(root, 'demo'), permissionMode: 'allowAll' }, H, 'Take many steps');
 await chat('Three files', {}, H, 'Show me the three files, fast');
 const long = await chat('Long chat', {}, H, ...Array.from({ length: 12 }, (_, i) => `Fast showcase number ${i + 1}: write the limiter again`));

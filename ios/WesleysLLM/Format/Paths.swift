@@ -14,12 +14,14 @@ struct Place: Equatable, Sendable {
     private static var made: (cwd: String, rules: Rules)?
     private static var cwd: String { Store.shared.chat.map { $0.kind == "code" ? $0.cwd : "" } ?? "" }
 
-    static var place: Place {
-        guard let c = Store.shared.chat, c.kind == "code" else { return Place() }
-        let steps = Store.shared.messages.reduce(0) { $0 + ($1.blocks?.count ?? 0) }
+    static var place: Place { Store.shared.chat.map { place(of: $0, Store.shared.messages) } ?? Place() }
+    // Also for a chat that is being opened, which isn't the store's yet.
+    static func place(of c: Chat, _ messages: [Message]) -> Place {
+        guard c.kind == "code" else { return Place() }
+        let steps = messages.reduce(0) { $0 + ($1.blocks?.count ?? 0) }
         if let p = last, p.chat == c.id, p.place.steps == steps { return p.place }
         var inputs: [String] = []
-        for m in Store.shared.messages { for b in m.blocks ?? [] where b.kind == .tool { for k in ["file_path", "command", "filename"] { if let s = b.input?.str(k) { inputs.append(s) } } } }
+        for m in messages { for b in m.blocks ?? [] where b.kind == .tool { for k in ["file_path", "command", "filename"] { if let s = b.input?.str(k) { inputs.append(s) } } } }
         let p = Place(folder: c.cwd, steps: steps, inputs: inputs)
         last = (c.id, p)
         return p
