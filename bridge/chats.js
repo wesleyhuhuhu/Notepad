@@ -164,24 +164,34 @@ module.exports = function createChats(d) {
   const SHORT = 200;
   const LINE = ['command', 'file_path', 'pattern', 'path', 'url', 'query', 'element', 'target', 'text', 'key']; // what the line of a step is made of
   const cut = (s, max) => (typeof s === 'string' && s.length > max ? s.slice(0, max) + '…' : s);
-  function briefInput(input) {
+  // The files named in the part of a command that's left out. The website and the app make links of the
+  // files that steps name, and read them from `filename` too.
+  function namesIn(s, cwd) {
+    const folder = String(cwd || '').split(/[\\/]+/).filter(Boolean).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const own = folder.length ? s.replace(new RegExp(folder.join('[\\\\/]+').replace(/^([a-z]):/i, '(?:$1:|/$1)') + '[\\\\/]+', 'gi'), ' ') : s;
+    const all = own.match(/(?<![\w.@+~:\\/-])(?:\.[\\/])?(?:[\w@+-][\w.@+-]*[\\/])*[\w@+-][\w.@+-]*\.[a-z]\w{0,5}(?![\w.-])/gi) || [];
+    return [...new Set(all)].join('\n').slice(0, 1500);
+  }
+  function briefInput(input, cwd) {
     let a = input;
     if (typeof a === 'string') try { a = JSON.parse(a); } catch { return cut(a, SHORT); }
     if (!a || typeof a !== 'object') return a;
-    return Object.fromEntries(LINE.filter((k) => a[k] !== undefined).map((k) => [k, cut(a[k], SHORT)]));
+    const out = Object.fromEntries(LINE.filter((k) => a[k] !== undefined).map((k) => [k, cut(a[k], SHORT)]));
+    const names = typeof a.filename === 'string' ? cut(a.filename, SHORT) : size(a.command) > SHORT ? namesIn(String(a.command).slice(SHORT - 80), cwd) : '';
+    return names ? { ...out, filename: names } : out;
   }
   const size = (v) => (v === undefined ? 0 : typeof v === 'string' ? v.length : JSON.stringify(v).length);
-  function briefBlock(b) {
+  function briefBlock(b, cwd) {
     if (b.type === 'thinking') return /\S/.test(b.text) ? { type: b.type, text: '', later: true } : b;
     if ((b.type !== 'tool' && b.type !== 'permission') || b.state === 'pending' || b.toolName === 'AskUserQuestion' || (!b.shot && size(b.input) + size(b.result) <= SHORT)) return b;
-    const out = { ...b, input: briefInput(b.input), later: true };
+    const out = { ...b, input: briefInput(b.input, cwd), later: true };
     if (size(b.result) > SHORT) delete out.result;
     return out;
   }
-  function briefMessage(m) {
+  function briefMessage(m, cwd) {
     if (m.blocks) {
       // The id of a step only matters until its output is there.
-      const blocks = m.blocks.map(briefBlock).map((b) => (b.type === 'tool' && b.ok !== undefined ? { ...b, id: undefined } : b));
+      const blocks = m.blocks.map((b) => briefBlock(b, cwd)).map((b) => (b.type === 'tool' && b.ok !== undefined ? { ...b, id: undefined } : b));
       return { ...m, blocks, later: blocks.some((b) => b.later) || undefined };
     }
     if (m.role !== 'assistant') return m;
@@ -194,7 +204,7 @@ module.exports = function createChats(d) {
   }
   function briefChat(chat) {
     const now = chat.run && chat.run.messageId; // still being written: its changes go on from what's there
-    const all = (list) => list.map((m) => (m.id === now ? m : briefMessage(m)));
+    const all = (list) => list.map((m) => (m.id === now ? m : briefMessage(m, chat.cwd)));
     return { ...chat, messages: all(chat.messages), ...(chat.rewound ? { rewound: { ...chat.rewound, messages: all(chat.rewound.messages) } } : {}) };
   }
 
