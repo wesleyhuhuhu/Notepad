@@ -1,7 +1,7 @@
 'use strict';
 // Notices when a game is running, for models that need a low-memory setting beside it (basalt.js).
 //
-//   "gaming": { "processes": ["cs2.exe"], "backAfterMinutes": 10 }
+//   "gaming": { "processes": ["cs2.exe"], "backAfterMinutes": 5 }
 //
 // active() is true while one of the processes runs and for "backAfterMinutes" after the last one
 // closed, so closing and reopening the game (or a crash) doesn't reload the model twice. It is also
@@ -16,7 +16,7 @@ const STATE_FILE = path.join(__dirname, 'gaming-state.json');
 module.exports = function gaming(cfg, log) {
   const c = cfg.gaming || {};
   const names = (Array.isArray(c.processes) ? c.processes : []).map((n) => String(n).toLowerCase()).filter(Boolean);
-  const wait = (c.backAfterMinutes === undefined ? 10 : Math.max(0, Number(c.backAfterMinutes) || 0)) * 60000;
+  const wait = (c.backAfterMinutes === undefined ? 5 : Math.max(0, Number(c.backAfterMinutes) || 0)) * 60000;
   const every = Number(c.checkMs) || 5000;
   let game = ''; // the game that is running, '' for none
   let until = 0; // after it closed: stay in low memory until then
@@ -86,6 +86,8 @@ module.exports = function gaming(cfg, log) {
     enabled: names.length > 0,
     names: names.map((n) => n.replace(/\.exe$/, '')),
     active: () => !!game || Date.now() < until,
+    // Low memory because of a game, not because Basalt ran short of RAM by itself.
+    played: () => !!game || (Date.now() < until && !!cause),
     // Why low memory is on, in words for the website.
     reason: () => (game ? `${label(game)} is running` : Date.now() < until ? (cause ? `${cause} closed less than ${wait / 60000} minutes ago` : 'other apps need the memory') : ''),
     pressure() {

@@ -249,6 +249,35 @@ function documentTools(s, refuse) {
   });
 }
 
+// Real pictures of something, from the bridge (bridge/pictures.js). Web search only has text, and a model
+// that draws from memory gets the looks of things wrong without noticing. What to do with them is said
+// here, where it is read at the right moment, not in a standing rule.
+let findsPictures = false; // whether the bridge can, said when registering
+const FIND_PICTURES = 'mcp__web__find_pictures';
+const pictureTools = () => createSdkMcpServer({
+  name: 'web',
+  tools: [
+    tool('find_pictures', 'Finds pictures on the web and shows them to you. Use it BEFORE you draw, design or build anything that has to look like something real: a character, person, animal, product, logo, place, game or style. Do it even when you think you remember how it looks: details from memory are often wrong.', {
+      query: z.string().describe('What to look for, with its full name and where it is from, e.g. "Totoro character Studio Ghibli"'),
+      count: z.number().int().min(1).max(6).optional().describe('How many pictures (default 4)'),
+    }, async ({ query, count }) => {
+      const say = (text, isError) => ({ content: [{ type: 'text', text }], isError });
+      try {
+        const r = await fetch(`${BRIDGE}/api/hosts/${HOST_ID}/pictures`, { method: 'POST', headers: H, body: JSON.stringify({ query, count }), signal: AbortSignal.timeout(40000) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return say(`The picture search didn't work: ${(j.error && j.error.message) || j.error || `error ${r.status}`}`, true);
+        if (!j.pictures.length) return say(`No pictures found for "${query}". Try other words.`);
+        return { content: [
+          ...j.pictures.flatMap((p, i) => [{ type: 'text', text: `Picture ${i + 1}: ${p.title || 'no title'} (${p.page})` }, { type: 'image', data: p.data, mimeType: p.mime }]),
+          { type: 'text', text: 'First write down what these have in common: shapes, proportions, colors, face, and what is NOT there. Leave out pictures of something else. Work from that list, also where it differs from what you remembered. When you are done, look at your result and go through the list again.' },
+        ] };
+      } catch (e) {
+        return say(`The picture search didn't work: ${e.message}`, true);
+      }
+    }, { annotations: { readOnlyHint: true } }),
+  ],
+});
+
 // A browser, to open and try the pages it makes (browser.mjs). Not for people with limited access: a
 // page can reach whatever this computer can.
 let browserFor = null;
@@ -384,7 +413,9 @@ async function limitedTo(limit, cwd, env) {
   const shellEnv = path.join(limit.place, 'shell-env.sh');
   const unix = (p) => p.replace(/\\/g, '/');
   if (WIN) fs.writeFileSync(shellEnv, `export TEMP='${unix(temp)}' TMP='${unix(temp)}' TMPDIR='${unix(temp)}'\n`);
-  for (const k of Object.keys(env)) if (/^(ONEDRIVE\w*|PUBLIC|GH_\w+|GITHUB_\w+|SSH_\w+|AWS_\w+|AZURE_\w+|GOOGLE_\w+|HF_\w+|OPENAI\w*|NPM_\w+|\w*(TOKEN|SECRET|PASSWORD|API_?KEY)\w*)$/i.test(k) && !/^ANTHROPIC_/.test(k)) env[k] = undefined;
+  // Nothing secret. The context size and reply cap have TOKENS in their names too: without them Claude
+  // Code takes 200k for the context and compacts at 167k.
+  for (const k of Object.keys(env)) if (/^(ONEDRIVE\w*|PUBLIC|GH_\w+|GITHUB_\w+|SSH_\w+|AWS_\w+|AZURE_\w+|GOOGLE_\w+|HF_\w+|OPENAI\w*|NPM_\w+|\w*(TOKEN|SECRET|PASSWORD|API_?KEY)\w*)$/i.test(k) && !/^(ANTHROPIC_|CLAUDE_CODE_MAX_(CONTEXT|OUTPUT)_TOKENS$)/.test(k)) env[k] = undefined;
   Object.assign(env, {
     HOME: home, USERPROFILE: home, CLAUDE_CODE_TMPDIR: temp, ...(WIN ? { BASH_ENV: shellEnv, TMPDIR: undefined } : { TMPDIR: temp }),
     APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
@@ -454,7 +485,7 @@ async function startSession(chatId, cmd) {
 
   // `requested` is the model the website picked ('' = the bridge's default); a different one
   // means a restart (Claude Code fixes the model and context size when it starts).
-  const s = { chatId, cwd, ctx, model, requested: cmd.model || '', inbox: [], wake: null, perms: new Map(), q: null, closed: false, deltas: new Set(), seen: new Set(), turnAt: 0, commandFailed: false, mode: siteMode(cmd.permissionMode), allow: allowSet(cmd.alwaysAllow) };
+  const s = { chatId, cwd, ctx, model, requested: cmd.model || '', inbox: [], wake: null, perms: new Map(), q: null, closed: false, deltas: new Set(), seen: new Set(), turnAt: 0, listed: new Map(), commandFailed: false, mode: siteMode(cmd.permissionMode), allow: allowSet(cmd.alwaysAllow) };
   s.limit = cmd.limit ? cmd.limit.place : '';
   const limited = cmd.limit ? await limitedTo(cmd.limit, cwd, env) : null;
   async function* input() {
@@ -466,6 +497,7 @@ async function startSession(chatId, cmd) {
   }
   s.push = (content, uuid) => {
     s.turnAt = Date.now();
+    s.listed.clear();
     s.commandFailed = false;
     s.busy = true;
     s.inbox.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, ...(uuid ? { uuid } : {}) });
@@ -477,6 +509,7 @@ async function startSession(chatId, cmd) {
     mcpServers.files = documentTools(s, (a) => (limited ? limited.refuse(READ_DOCUMENT, a) : null));
     env.MAX_MCP_OUTPUT_TOKENS = '50000'; // a part that is all numbers has many
   }
+  if (findsPictures) mcpServers.web = pictureTools();
   const browser = browserFor && !limited ? await browserFor(cwd).catch((e) => void log(`No browser for ${chatId}: ${e.message}`)) : null;
   if (browser) mcpServers.browser = browser.config;
   const { hooks = {}, settings = {}, ...limits } = limited ? limited.options : {};
@@ -488,6 +521,23 @@ async function startSession(chatId, cmd) {
   hooks.PreToolUse = [...(hooks.PreToolUse || []), { matcher: 'WebFetch|Bash|mcp__browser__browser_navigate|mcp__browser__browser_tabs', hooks: [async (h) => {
     const why = redditPage(h.tool_name, h.tool_input);
     return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } } : {};
+  }] }];
+
+  // A reply that ends with steps open on its checklist (s.listed: the ones it added or changed) is asked
+  // about them, once: models finish the work and forget to tick it off, or stop a step early.
+  hooks.PostToolUse = [...(hooks.PostToolUse || []), { matcher: 'TaskCreate|TaskUpdate', hooks: [async (h) => {
+    const a = h.tool_input || {}, made = h.tool_response?.task;
+    if (made) s.listed.set(String(made.id), { text: made.subject, open: true });
+    else if (a.taskId && h.tool_response?.success !== false) {
+      const t = s.listed.get(String(a.taskId)) || { open: true };
+      s.listed.set(String(a.taskId), { text: a.subject || t.text, open: a.status ? a.status !== 'completed' && a.status !== 'deleted' : t.open });
+    }
+    return {};
+  }] }];
+  hooks.Stop = [...(hooks.Stop || []), { hooks: [async (h) => {
+    const open = [...s.listed].filter(([, t]) => t.open);
+    if (h.stop_hook_active || !open.length || s.mode === 'plan' || s.tasks) return {}; // s.tasks: it goes on when those are done
+    return { decision: 'block', reason: `Your checklist still has open steps: ${open.map(([n, t]) => `#${n}${t.text ? ` (${t.text})` : ''}`).join(', ')}. Mark each one that is done as completed with TaskUpdate. If one isn't done and you can do it now, do it. If it has to wait, for example for the user's answer, leave it open. Then end with one short sentence about what is left, if anything; don't repeat your answer.` };
   }] }];
 
   s.q = query({
@@ -508,7 +558,7 @@ async function startSession(chatId, cmd) {
       // plan: plan only. Web searches and page reads never ask. Anything outside the session's
       // folder still asks.
       permissionMode: sdkMode(s.mode),
-      allowedTools: ['WebSearch', 'WebFetch'],
+      allowedTools: ['WebSearch', 'WebFetch', ...(findsPictures ? [FIND_PICTURES] : [])],
       includePartialMessages: true,
       ...(cmd.resume ? { resume: cmd.resume } : {}),
       // After a rewind: only the conversation up to this entry (findRewindPoint).
@@ -933,6 +983,7 @@ async function register() {
   });
   if (r.status === 401) throw Object.assign(new Error('The bridge rejected the access token.'), { fatal: !opt.managed });
   if (!r.ok) throw new Error('bridge returned ' + r.status);
+  findsPictures = !!(await r.json().catch(() => ({}))).pictures;
 }
 
 async function listen() {
