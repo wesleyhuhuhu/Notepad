@@ -183,11 +183,13 @@ async function modelInfo(requested) {
 // so a smaller model doesn't compact far earlier. CLAUDE_REMOTE_MAX_OUTPUT_TOKENS overrides it.
 const replyCap = (ctx) => Number(process.env.CLAUDE_REMOTE_MAX_OUTPUT_TOKENS) || (ctx >= 393216 ? 65536 : ctx >= 196608 ? 32768 : 16384);
 
-// Sessions should compact at (real context − reply cap − reserve), so the next request always has room
+// Sessions should compact at (real context − reply cap, at most 32,768 − reserve), so the next request always has room
 // for a full reply. The reserve covers Claude Code's own guess at the size of new tool results: 8k with
 // a 192k+ context, where files read are bigger, else 3k. CLAUDE_REMOTE_RESERVE_TOKENS overrides it.
+// A longer cap doesn't make them compact earlier: for the last stretch the bridge shortens a step to
+// what still fits, 32,768 or more (bridge/server.js stepThatFits).
 const compactPoint = (ctx) =>
-  ctx - replyCap(ctx) - (Number(process.env.CLAUDE_REMOTE_RESERVE_TOKENS) || (ctx >= 196608 ? 8000 : 3000));
+  ctx - Math.min(replyCap(ctx), 32768) - (Number(process.env.CLAUDE_REMOTE_RESERVE_TOKENS) || (ctx >= 196608 ? 8000 : 3000));
 // Claude Code compacts at (declared context − min(reply cap, 20,000) − 13,000): it never counts more
 // than 20,000 of the reply cap. So the context to declare is worked back from the point we want.
 // Checked in Claude Code 2.1.291. (With the 32,768 cap, declaring ctx + 10,000 compacted at 501k of

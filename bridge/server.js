@@ -1758,18 +1758,33 @@ function fixAnthropicUsage(u, promptEstimate) {
 // Basalt refuses a request whose prompt + max_tokens passes the context, in its own words. Claude Code
 // recovers by itself, but only from Anthropic's wording: it asks again for a shorter reply when there
 // is some room left, or compacts when there isn't. It needs 4,000 tokens for a shorter reply.
-function contextOverflow(status, text) {
+function overflowSizes(status, text) {
   if (status !== 400 || !/exceeds the context/i.test(text)) return null;
   const n = (re) => Number((text.match(re) || [])[1]) || 0;
   const prompt = n(/prompt \((\d+) tokens\)/i);
   const max = n(/max tokens \((\d+)\)/i);
   const ctx = n(/the context \((\d+)\)/i);
-  if (!prompt || !ctx) return null;
+  return prompt && ctx ? { prompt, max, ctx } : null;
+}
+function contextOverflow(status, text) {
+  const sizes = overflowSizes(status, text);
+  if (!sizes) return null;
+  const { prompt, max, ctx } = sizes;
   const message =
     max && ctx - prompt >= 4000
       ? `input length and \`max_tokens\` exceed context limit: ${prompt} + ${max} > ${ctx}, decrease input length or \`max_tokens\` and try again`
       : `prompt is too long: ${prompt} tokens > ${ctx} maximum`;
   return { type: 'error', error: { type: 'invalid_request_error', message } };
+}
+
+// Near the end of the context a step gets shorter instead: sessions compact where a step of SHORT_STEP
+// still fits (host/claude-remote.mjs compactPoint), so after Basalt refuses a longer one the bridge asks
+// again for what fits exactly. Returns that size, or 0 when even a short step doesn't fit.
+const SHORT_STEP = 32768;
+function stepThatFits(status, text, wanted) {
+  const sizes = overflowSizes(status, text);
+  const room = sizes ? sizes.ctx - sizes.prompt : 0;
+  return room >= SHORT_STEP && room < wanted ? room : 0;
 }
 
 // Claude Code gives up on a request after about 6 minutes without a sign of life, whatever its own time
@@ -1853,14 +1868,26 @@ async function handleAnthropic(req, res, route) {
     if (!res.writableEnded) ac.abort();
     if (counted && places.get(tag) && places.get(tag).place === place) places.delete(tag);
   });
+  const askModel = () => modelFetch('/v1/messages', body, { place, headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal, explicit: !ofSession, level: ofSession && chats.levelOf(tag) });
   let upstream;
+  let text = ''; // what it said when it refused
   try {
-    upstream = await modelFetch('/v1/messages', body, { place, headers: { 'anthropic-version': req.headers['anthropic-version'] || '2023-06-01' }, signal: ac.signal, explicit: !ofSession, level: ofSession && chats.levelOf(tag) });
+    upstream = await askModel();
+    if (!upstream.ok) {
+      text = await upstream.text().catch(() => '');
+      const room = stepThatFits(upstream.status, text, body.max_tokens);
+      if (room) {
+        log(`Claude Code: near the end of the context, this step can be up to ${room} tokens instead of ${body.max_tokens}`);
+        body.max_tokens = room;
+        if (body.thinking && body.thinking.budget_tokens >= room) body.thinking = { ...body.thinking, budget_tokens: room - 1 };
+        upstream = await askModel();
+        text = upstream.ok ? '' : await upstream.text().catch(() => '');
+      }
+    }
   } catch (e) {
     return failed(e.status || 502, { type: 'error', error: { type: 'api_error', message: friendlyError(e) } });
   }
   if (!upstream.ok) {
-    const text = await upstream.text().catch(() => '');
     log(`Claude Code: ${basalt.has(model) ? 'Basalt' : 'the second model'} returned ${upstream.status}: ${text.slice(0, 300)}`);
     const overflow = contextOverflow(upstream.status, text);
     if (overflow) return failed(400, overflow);
