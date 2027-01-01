@@ -179,9 +179,9 @@ async function modelInfo(requested) {
   return { model: model.trim(), ctx };
 }
 
-// Longest reply, thinking included: 32,768 with a 192k+ context (Qwen4 in Basalt at 262k), else 16,384,
+// Longest reply, thinking included: 65,536 with a 384k+ context (Qwen4 and Nano), 32,768 with 192k+, else 16,384,
 // so a smaller model doesn't compact far earlier. CLAUDE_REMOTE_MAX_OUTPUT_TOKENS overrides it.
-const replyCap = (ctx) => Number(process.env.CLAUDE_REMOTE_MAX_OUTPUT_TOKENS) || (ctx >= 196608 ? 32768 : 16384);
+const replyCap = (ctx) => Number(process.env.CLAUDE_REMOTE_MAX_OUTPUT_TOKENS) || (ctx >= 393216 ? 65536 : ctx >= 196608 ? 32768 : 16384);
 
 // Sessions should compact at (real context − reply cap − reserve), so the next request always has room
 // for a full reply. The reserve covers Claude Code's own guess at the size of new tool results: 8k with

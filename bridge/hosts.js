@@ -376,9 +376,9 @@ module.exports = function createHosts(d) {
   // the same conversation (from the next message). If the conversation is past the point where
   // Claude Code would compact on the new model, it is compacted on the current model first, as
   // its own turn, and the switch happens when that turn finishes.
-  // Claude Code compacts at about context − reply cap − reserve: 32,768 and 8,000 with a 192k+
-  // context, else 16,384 and 3,000 (host/claude-remote.mjs compactPoint).
-  const compactMargin = (ctx) => (ctx >= 196608 ? 32768 + 8000 : 16384 + 3000);
+  // Claude Code compacts at about context − reply cap − reserve: 65,536 and 8,000 with a 384k+ context, 32,768 and 8,000 with 192k+,
+  // else 16,384 and 3,000 (host/claude-remote.mjs compactPoint).
+  const compactMargin = (ctx) => (ctx >= 393216 ? 65536 + 8000 : ctx >= 196608 ? 32768 + 8000 : 16384 + 3000);
 
   // How big the conversation is now: what the latest turn reported (the number the website shows),
   // else the size of its last model call (server.js handleAnthropic), else the last number there is.

@@ -2048,7 +2048,7 @@ void main(){
   // move there as it is. Codepad sessions: context − reply cap − reserve (compactMargin in
   // bridge/hosts.js). Ordinary chats: the bridge's compactAt share of the context.
   function compactLimit(ctx, code) {
-    return code ? ctx - (ctx >= 196608 ? 32768 + 8000 : 16384 + 3000) : ctx * ((status && status.compactAt) || 0.8);
+    return code ? ctx - (ctx >= 393216 ? 65536 + 8000 : ctx >= 196608 ? 32768 + 8000 : 16384 + 3000) : ctx * ((status && status.compactAt) || 0.8);
   }
   function needsCompact(id) {
     const ctx = maxContext(id);
