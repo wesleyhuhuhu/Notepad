@@ -369,7 +369,7 @@ final class PhoneTests: Base {
             XCTAssertEqual(full.count, 0, "from \(from): " + (full.firstMatch.exists ? full.firstMatch.label : ""))
         }
         app.terminate(); start(); opened("nothing")
-        open("Elsewhere"); see(words("Nothing to change here"), "the other session"); opened("another folder")
+        open("Elsewhere"); see(label("Nothing to change here"), "the other session"); opened("another folder")
     }
     func test4Sheets() {
         start()
