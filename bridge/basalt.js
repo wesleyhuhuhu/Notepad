@@ -23,6 +23,10 @@
 // RAM ("freeGB"). To everything outside this file it is still the same model. Once the game's time is
 // over, the next request brings the better settings back, also in the middle of long tasks.
 //
+// The RAM can also run short without a game. The model then comes back once nobody has used it for a
+// minute, or between two steps of a session that keeps going, after "backAfterShortMinutes" (15) and
+// only with enough RAM.
+//
 // A low-memory setting can run in another build of Basalt, such as SSDamn, which is faster when part
 // of a model stays on the SSD:
 //   "engines": { "ssdamn": { "name": "SSDamn", "exe": "C:/ssdamn/.../bin/ssdamn.exe", "config": "C:/ssdamn/ssdamn_config.json" } }
@@ -144,7 +148,23 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   // Pictures: which model had them last, and whether what is loaded was loaded for them.
   const pictures = {}; // id -> { at, running }: when the last one was needed, how many run or wait
   let forImages = false;
-  let forGame = false; // what is loaded was loaded beside a game, or stayed loaded beside one
+  // What is loaded was loaded beside a game, or stayed loaded beside one: once no game runs, the model
+  // itself is due back at the next request. Also set when it is due back after RAM ran short by itself.
+  let forGame = false;
+  // RAM ran short without a game: when, how long the model itself stays away at least, when it last came
+  // back from that during a session, and when to look for enough RAM again. Each switch makes the model
+  // read its conversation again, so the wait doubles each time it doesn't last (KEPT), up to MOST.
+  const shortBase = (c.backAfterShortMinutes === undefined ? 15 : Math.max(0, Number(c.backAfterShortMinutes) || 0)) * 60000;
+  const KEPT = 2 * shortBase;
+  const MOST = 8 * shortBase;
+  let shortAt = 0;
+  let shortWait = shortBase;
+  let cameBack = 0;
+  let lookAt = 0;
+  let toldShort = false;
+  // wouldBeFree() comes out about 6 GB too low (measured: drivers give back more when the engine ends),
+  // and squeezing other apps brings about 3 more.
+  const ROOM_SLACK = 9;
   const imagesMs = (c.imagesMinutes === undefined ? 5 : Math.max(0, Number(c.imagesMinutes) || 0)) * 60000;
   const picturing = (id) => !!pictures[id] && (pictures[id].running > 0 || Date.now() - pictures[id].at < imagesMs);
   let lastError = '';
@@ -338,6 +358,13 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   // other apps for it. For a model in "freeRamGB", squeeze-ram.ps1 does that first (up to about
   // 25 s, only when RAM is short). The model loads anyway if there still isn't enough.
   const freeGB = () => os.freemem() / 2 ** 30;
+  // How much would be free at least without the setting that is loaded: what is free now, and what its
+  // engine's processes hold.
+  async function wouldBeFree(alias) {
+    const out = await run('tasklist', ['/FI', `IMAGENAME eq ${path.basename(engines[engineOf[alias]].exe)}`, '/FO', 'CSV', '/NH']);
+    const kb = out.split(/\r?\n/).reduce((sum, l) => sum + (Number((l.match(/"([^"]*)"\s*$/) || ['', ''])[1].replace(/\D/g, '')) || 0), 0);
+    return freeGB() + kb / 2 ** 20;
+  }
   const squeeze = (need) => new Promise((resolve) => {
     execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'squeeze-ram.ps1'),
       // Beside a game only the light part: the heavy one leaves the PC without free RAM for some seconds.
@@ -375,6 +402,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
     }
     loadingAlias = await choose(id, images);
     forImages = loadingAlias !== id && !gaming.active();
+    if (!gaming.active()) shortAt = 0; // not in low memory any more
     forGame = loadingAlias !== id && gaming.active() && gaming.played();
     await useEngine(engineOf[loadingAlias]);
     return control('/v1/load', loadingAlias);
@@ -572,13 +600,17 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       limit = Math.min(limit, Math.max(...less));
     }
     log(`${engines[engine].name}: ${alias} ran short of RAM: using less from now on`);
+    if (!shortAt) shortWait = cameBack && Date.now() - cameBack < KEPT ? Math.min(shortWait * 2, MOST) : shortBase;
+    shortAt = Date.now();
+    toldShort = false;
     gaming.pressure();
     return gaming.active();
   }
 
   // A game started: swap to low memory now, not at the next request, so the game gets the RAM.
   // It is over, or nobody needed pictures for a while: the full one, as soon as no reply runs. In low
-  // memory for another reason (RAM ran short by itself), only once nobody has used it for a minute.
+  // memory for another reason (RAM ran short by itself), once nobody has used it for a minute, or after
+  // shortWait if there is enough RAM: then the next request brings it back, also between two steps.
   let settling = false;
   async function settle() {
     if (settling || swap || !health) return;
@@ -590,6 +622,21 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       if (!id || (!tiers[id] && !pics[id]) || swap) return;
       // In low memory before the game started (RAM ran short by itself): the end of the game counts too.
       if (tiers[id] && alias !== id && gaming.active() && gaming.played()) forGame = true;
+      if (shortAt && !forGame && !gaming.active() && tiers[id] && alias !== id && Date.now() >= Math.max(shortAt + shortWait, lookAt)) {
+        lookAt = Date.now() + (Number(c.lookMs) || 60000);
+        const need = (Number((c.freeRamGB || {})[id]) || 0) - ROOM_SLACK;
+        const room = await wouldBeFree(alias);
+        if (swap) return;
+        if (room >= need) {
+          log(`Basalt: ${id} can come back, about ${room.toFixed(0)} GB of RAM would be free: after the running step`);
+          forGame = true;
+          shortAt = 0;
+          cameBack = Date.now();
+        } else if (!toldShort) {
+          toldShort = true;
+          log(`Basalt: ${id} stays in low memory for now: about ${room.toFixed(0)} GB of RAM would be free, it takes ${need.toFixed(0)}`);
+        }
+      }
       const due = forGame || (forImages && !picturing(id));
       const free = !line.length && (due || Date.now() - lastUse > (Number(c.quietMs) || 60000));
       const low = !!tiers[id] && gaming.active();
