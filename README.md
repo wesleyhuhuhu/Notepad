@@ -209,7 +209,7 @@ Both are saved (Windows: `%APPDATA%\claude-local\config.json`, macOS/Linux: `~/.
   - **Links to threads:** Reddit pages are refused at once in chats and Codepad, and the model is told to search for the thread's title instead. Without that, a model loses minutes on other ways in, which Reddit blocks too. A short link (`/s/...`) has no title, so there the model asks for it, or for the text.
   - `"redditTokens"` (8192) is about how much text a search for Reddit brings, at most 32768.
 
-**Room to work.** Sessions compact at the real context minus the reply cap (32,768 at a 192k+ context, else 16,384) minus a reserve (8,000 or 3,000). That is about **483.5k** with Qwen4 (524k) and **680.1k** with Nano (721k). Codepad steps can be longer, 65,536 at a 384k+ context, without compacting earlier: when one no longer fits, Basalt refuses it with the exact sizes, and the bridge asks again for what does fit, never less than 32,768 (`stepThatFits` in `bridge/server.js`). A compaction's summary is such a step too (checked in Claude Code 2.1.291). The `claude-local` launchers stay at 32,768 from 192k up (`--max-output` changes it). Claude Code itself compacts at its *declared* context minus 13,000 minus the reply cap, but it counts at most 20,000 of the cap, so the launchers and `host/claude-remote.mjs` work the declared context back from the point we want. Until 2026-12-25 they didn't allow for that limit: compaction was due at 501k, after requests had stopped fitting at 491.5k, and a session failed with "request exceeds the context window". If a request still doesn't fit, the bridge rewrites Basalt's error into Anthropic's wording (`contextOverflow` in `bridge/server.js`), and Claude Code asks for a shorter reply or compacts by itself.
+**Room to work.** Sessions compact at the real context minus the reply cap (32,768 at a 192k+ context, else 16,384) minus a reserve (8,000 or 3,000). That is about **680.1k** with both Qwen4 and Nano (721k). Codepad steps can be longer, 65,536 at a 384k+ context, without compacting earlier: when one no longer fits, Basalt refuses it with the exact sizes, and the bridge asks again for what does fit, never less than 32,768 (`stepThatFits` in `bridge/server.js`). A compaction's summary is such a step too (checked in Claude Code 2.1.291). The `claude-local` launchers stay at 32,768 from 192k up (`--max-output` changes it). Claude Code itself compacts at its *declared* context minus 13,000 minus the reply cap, but it counts at most 20,000 of the cap, so the launchers and `host/claude-remote.mjs` work the declared context back from the point we want. Until 2026-12-25 they didn't allow for that limit: compaction was due at 501k, after requests had stopped fitting at 491.5k, and a session failed with "request exceeds the context window". If a request still doesn't fit, the bridge rewrites Basalt's error into Anthropic's wording (`contextOverflow` in `bridge/server.js`), and Claude Code asks for a shorter reply or compacts by itself.
 
 **Token counts are checked.** Some servers report the whole prompt as `input_tokens` and repeat the part they reused from their cache as `cache_read_input_tokens`. Claude Code adds them up, so it would see a session at nearly twice its size and compact far too early. The bridge subtracts the reused part when a server does that (`fixAnthropicUsage` in `bridge/server.js`).
 
@@ -276,7 +276,7 @@ The website calls these sessions **Codepad**; underneath, they are Claude Code. 
   - In every mode, web searches and page reads never ask, reading files in the folder never asks, and changing a file outside the session's folder always asks.
   - Commands that name a path outside the folder ask too, but that check can't be complete: `cd .. && …` or a program the command starts can still reach outside once commands are allowed.
 - **Attachments:** the paperclip (or paste or drag) takes images, videos and any other file, up to 10 MB each and 25 MB per message. Images and video frames go to the model directly. Other files are saved in the session's folder under `uploads/` (never overwriting) and Claude Code is told where they are.
-- **Context meter:** shows how much of the context the session's last model call used. Right after a compaction it shows an estimate (`~`): Claude Code's count of what's left plus the system prompt and tools, which that count leaves out. The next call replaces it with the exact size. Claude Code compacts the session by itself one reply cap plus a reserve before the end: ~41k with Qwen4 and Nano (at ~483.5k of 524k and ~680.1k of 721k). `CLAUDE_REMOTE_RESERVE_TOKENS` sets the reserve (default 8000 with a 192k+ context, else 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which Basalt refuses.
+- **Context meter:** shows how much of the context the session's last model call used. Right after a compaction it shows an estimate (`~`): Claude Code's count of what's left plus the system prompt and tools, which that count leaves out. The next call replaces it with the exact size. Claude Code compacts the session by itself one reply cap plus a reserve before the end: ~41k with Qwen4 and Nano (at ~680.1k of 721k). `CLAUDE_REMOTE_RESERVE_TOKENS` sets the reserve (default 8000 with a 192k+ context, else 3000). Lowering the reserve compacts later, but risks a turn overflowing the real context, which Basalt refuses.
 - **Keeps working:** the session continues while the page is closed. The chat list shows an orange dot while it waits for you.
 - **Stop and resume:** **Stop** interrupts it. If that computer or the bridge restarts, the next message resumes the same session with its memory.
 - **Tools:** sessions get Read, Edit, Write, Bash, Grep, Glob, WebFetch and WebSearch, and the ones below, with the same model settings as `claude-local`. The list is `TOOLS` in `host/claude-remote.mjs`. Left out: subagents, schedules, worktrees, skills, workflows, notebooks and the PowerShell tool (2.4k tokens by itself, and Bash runs PowerShell too).
@@ -335,7 +335,7 @@ The bridge shrinks bigger images to 1600 px on the long side before they reach t
 - `C:\basalt\basalt-v0.11.0-windows-x64\` (since 2026-12-25; 0.7.2 is kept beside it for going back): the release archive, with a `.venv` holding its Python packages and NVIDIA's CUDA 13 runtime and cuBLAS (`pip install nvidia-cuda-runtime==13.* nvidia-cublas==13.*`).
 - `C:\basalt\models\Qwen4-35B-A3B-Unbound-NVFP4.basalt` (34.4 GB, from `nokeepai/Qwen4-35B-A3B-Unbound-Basalt`).
 - `C:\basalt\models\NemoChonk-Nano-95B-A7B-Heretic-MXFP4.basalt` (59.2 GB, from `L3Digital/NemoChonk-Nano-95B-A7B-Heretic-Basalt`).
-- `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 524,288 context, `"vision": "dynamic"`, `"max-running": 2` (for side questions). Nano (several entries, some with images): `"kv": "fp8"`, 720,896 context, `"vision": "off"` (`"dynamic"` for the ones with images). The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
+- `C:\basalt\basalt_config.json`: each model's alias (must match `"id"` and `"models"` in the bridge config) and settings. Qwen4: `"kv": "nvfp4"`, 720,896 context, `"vision": "dynamic"`, `"max-running": 2` (for side questions). Nano (several entries, some with images): `"kv": "fp8"`, 720,896 context, `"vision": "off"` (`"dynamic"` for the ones with images). The earlier 262k int8 setup is saved beside it as `basalt_config.262k-int8.json`.
 - `C:\basalt\start-basalt.ps1` runs it by hand (stop the bridge first). The bridge doesn't use it.
 
 **How the bridge runs it:** the bridge starts `basalt.exe serve` itself (log: `bridge/logs/basalt.log`) and sends requests for its models to it on port 8090. A model name the bridge does not know, such as one that has been deleted, gets the model in use.
@@ -468,7 +468,21 @@ General knowledge and refusals were not tested.
   - 369k-token prompt: read in 28 s, generated at 200 tok/s. 444k-token prompt: read in 40 s, 194 tok/s (expert cache hits 91%).
   - int8 at 262k, same test at 108k tokens: 8.6 s, 207 tok/s. So NVFP4 at 444k generates as fast as int8 did at 108k; short replies stayed at 310–350 tok/s.
   - Cost: Basalt measured NVFP4 KV at KLD +0.006 and top-1 agreement −0.23 points against int8 (its quality suite, ordinary-length conversations). Not measured at very long context.
-  - Claude Code compacts at about 483.5k. Reading a whole 450k conversation again after a compaction or restart takes about 40 s.
+  - Reading a whole 450k conversation again after a compaction or restart takes about 40 s.
+- **720k context (since 2027-01-02):** the same as Nano's; the model goes up to 1M. One run on a separate engine with the same settings, with codes hidden in a growing conversation:
+
+  | Conversation | Writing speed | Codes found |
+  |---|---|---|
+  | Short | 266–340 tok/s | – |
+  | 235k tokens | 291 tok/s | 4/4 |
+  | 455k tokens | 294 tok/s | 7/7 |
+  | 603k tokens | 207 tok/s | 9/9 |
+  | 694k tokens | 193–223 tok/s | 12/12 |
+
+  - Short replies are as fast as with the 524k limit (269–321 tok/s right before).
+  - Reading all 694k took about a minute in total. A 130k conversation beside the 694k one worked, at about 60 and 100 tok/s.
+  - Not measured: two nearly full conversations at once, and quality beyond finding the codes.
+  - Claude Code compacts at about 680.1k. The setup before is saved as `basalt_config.before-qwen-720k.json`.
 
 **Sampling:** Basalt uses the model's own defaults (temperature 1.0, top-p 0.95, top-k 20), which is what Qwen recommends for thinking. The loop breaker works the same way, since it reads the streamed reply.
 
