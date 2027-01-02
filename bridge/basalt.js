@@ -144,7 +144,7 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
   // Pictures: which model had them last, and whether what is loaded was loaded for them.
   const pictures = {}; // id -> { at, running }: when the last one was needed, how many run or wait
   let forImages = false;
-  let forGame = false; // what is loaded was loaded beside a game
+  let forGame = false; // what is loaded was loaded beside a game, or stayed loaded beside one
   const imagesMs = (c.imagesMinutes === undefined ? 5 : Math.max(0, Number(c.imagesMinutes) || 0)) * 60000;
   const picturing = (id) => !!pictures[id] && (pictures[id].running > 0 || Date.now() - pictures[id].at < imagesMs);
   let lastError = '';
@@ -588,6 +588,8 @@ module.exports = function basalt(cfg, log, gaming = NO_GAMES) {
       const alias = aliasIn(h);
       const id = baseOf[alias];
       if (!id || (!tiers[id] && !pics[id]) || swap) return;
+      // In low memory before the game started (RAM ran short by itself): the end of the game counts too.
+      if (tiers[id] && alias !== id && gaming.active() && gaming.played()) forGame = true;
       const due = forGame || (forImages && !picturing(id));
       const free = !line.length && (due || Date.now() - lastUse > (Number(c.quietMs) || 60000));
       const low = !!tiers[id] && gaming.active();

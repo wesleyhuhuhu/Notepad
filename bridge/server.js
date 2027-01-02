@@ -1758,13 +1758,17 @@ function fixAnthropicUsage(u, promptEstimate) {
 // Basalt refuses a request whose prompt + max_tokens passes the context, in its own words. Claude Code
 // recovers by itself, but only from Anthropic's wording: it asks again for a shorter reply when there
 // is some room left, or compacts when there isn't. It needs 4,000 tokens for a shorter reply.
+// Basalt keeps a few tokens of the context for itself, so `ctx` is what it really takes: the prompt plus
+// the longest reply it names ("at most 41843 here").
+const BASALT_SLACK = 8; // what it keeps, for an answer that doesn't name the longest reply
 function overflowSizes(status, text) {
   if (status !== 400 || !/exceeds the context/i.test(text)) return null;
   const n = (re) => Number((text.match(re) || [])[1]) || 0;
   const prompt = n(/prompt \((\d+) tokens\)/i);
   const max = n(/max tokens \((\d+)\)/i);
   const ctx = n(/the context \((\d+)\)/i);
-  return prompt && ctx ? { prompt, max, ctx } : null;
+  const room = n(/at most (\d+) here/i);
+  return prompt && ctx ? { prompt, max, ctx: room ? prompt + room : ctx - BASALT_SLACK } : null;
 }
 function contextOverflow(status, text) {
   const sizes = overflowSizes(status, text);
